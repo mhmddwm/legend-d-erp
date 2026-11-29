@@ -186,3 +186,7 @@
 - frontend/rfq_ui.css: IBM Plex Sans Arabic for the RFQ screen (lighter weights, numerals in the text font), wider spacing, fixed offer-entry table column widths (no clipped total / shifted numbers), compare layout no longer forces page-level horizontal scroll.
 - frontend/rfq_ui.js: RFQ screen split into 4 tabs (request / send & offers / compare & decision / records); existing IDs and logic untouched; opening an offer or the comparison switches tab automatically.
 - rfq_smart.js: per-item analysis details collapsible (open by default only for high/critical items).
+
+## RFQ price comparison + PO creation fix (v39)
+- Fixed: "تحليل سعر المنتج" compared the offer LINE TOTAL (incl. tax, whole quantity) with the item's per-unit pre-tax average. It now compares unit price vs unit price, pre-tax vs pre-tax, converting history from the base unit to the ordered unit (e.g. حبة -> كرتون) and also reads purchase-invoice history from the system.
+- Fixed: "إنشاء أمر شراء" / "اعتماد ترشيح AI" / "اختيار مورد آخر" failed silently because script.js defined empty stubs for rfqDecisionScores() (returned undefined) and taxRateById() (returned 0). Real implementations now live in the RFQ module.
