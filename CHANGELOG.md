@@ -181,3 +181,8 @@
 ## RFQ AI summary (v37)
 - New: POST /api/ai/rfq-insights (backend/app/routers/ai_insights.py), guarded by the central permission check (module: purchasing).
 - The frontend sends computed figures only; the model writes an Arabic summary and cannot invent numbers. Without ANTHROPIC_API_KEY the endpoint returns enabled=false and the numeric panel keeps working.
+
+## RFQ UI refresh (v38)
+- frontend/rfq_ui.css: IBM Plex Sans Arabic for the RFQ screen (lighter weights, numerals in the text font), wider spacing, fixed offer-entry table column widths (no clipped total / shifted numbers), compare layout no longer forces page-level horizontal scroll.
+- frontend/rfq_ui.js: RFQ screen split into 4 tabs (request / send & offers / compare & decision / records); existing IDs and logic untouched; opening an offer or the comparison switches tab automatically.
+- rfq_smart.js: per-item analysis details collapsible (open by default only for high/critical items).

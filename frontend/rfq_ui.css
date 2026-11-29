@@ -1,0 +1,57 @@
+/* ===== RFQ UI refresh (v16): خط أوضح، مسافات أوسع، جدول عروض الموردين، تبويبات ===== */
+.rfq-page{
+  --rfq-font:'IBM Plex Sans Arabic','Cairo',system-ui,sans-serif;
+  font-family:var(--rfq-font);
+  font-variant-numeric:lining-nums tabular-nums;
+}
+.rfq-page input,.rfq-page select,.rfq-page textarea,.rfq-page button,.rfq-page table,.rfq-page th,.rfq-page td{font-family:var(--rfq-font)}
+/* الأرقام بنفس خط النص بدل monospace */
+.rfq-page .num,.rfq-page td.linetotal,.rfq-page .totals-box .row span:last-child,.rfq-page [id^="rfqOfferTax"],.rfq-page [id^="rfqOfferTotal"]{font-family:var(--rfq-font);font-weight:600}
+
+/* أوزان أخف: العناوين 700 والباقي 500-600 بدل 800/900 */
+.rfq-page h2{font-weight:700;font-size:22px}
+.rfq-page h3{font-weight:700;font-size:16px;color:#0f2748}
+.rfq-page label{font-weight:600;font-size:12.5px;color:#475569}
+.rfq-page .btn,.rfq-page button{font-weight:600}
+.rfq-page .rfq-timeline span{font-weight:600;font-size:13px;padding:6px 12px}
+.rfq-page th{font-weight:600;font-size:12.5px;color:#475569;background:#f4f7fb}
+.rfq-page td{font-size:13.5px;font-weight:500}
+.rfq-page .rfq-status-pill,.rfq-page .rfq-section-head span#rfqStatusBadge{font-weight:600}
+
+/* مسافات أوسع */
+.rfq-page .rfq-card{padding:22px 24px;margin-top:18px}
+.rfq-page .rfq-section-head{margin-bottom:18px}
+.rfq-page .rfq-main-grid{gap:18px;align-items:start}
+.rfq-page .rfq-bottom-grid{gap:18px;margin-top:18px}
+.rfq-page .rfq-main-grid>*{min-width:0}
+.rfq-page .rfq-offer-meta-grid{gap:14px;margin:14px 0 20px}
+.rfq-page table.grid th,.rfq-page table.grid td{padding:11px 12px}
+
+/* جدول إدخال عرض المورد: أعمدة بعرض محدد وأرقام تحت عناوينها */
+.rfq-page .rfq-offer-table{table-layout:auto!important;width:100%;min-width:940px}
+.rfq-page .rfq-offer-table th,.rfq-page .rfq-offer-table td{text-align:center;vertical-align:middle;white-space:nowrap}
+.rfq-page .rfq-offer-table th:first-child,.rfq-page .rfq-offer-table td:first-child{text-align:right;white-space:normal;width:auto!important;min-width:220px}
+.rfq-page .rfq-offer-table th:nth-child(2),.rfq-page .rfq-offer-table td:nth-child(2){width:80px}
+.rfq-page .rfq-offer-table th:nth-child(3),.rfq-page .rfq-offer-table td:nth-child(3){width:90px}
+.rfq-page .rfq-offer-table th:nth-child(4),.rfq-page .rfq-offer-table td:nth-child(4),
+.rfq-page .rfq-offer-table th:nth-child(5),.rfq-page .rfq-offer-table td:nth-child(5){width:120px}
+.rfq-page .rfq-offer-table th:nth-child(6),.rfq-page .rfq-offer-table td:nth-child(6){width:210px}
+.rfq-page .rfq-offer-table th:nth-child(7),.rfq-page .rfq-offer-table td:nth-child(7){width:120px}
+.rfq-page .rfq-offer-table th:nth-child(8),.rfq-page .rfq-offer-table td:nth-child(8){width:130px;font-weight:700;color:#0f3768}
+.rfq-page .rfq-offer-table input.rfq-price-input{width:100px;text-align:center;direction:ltr;margin:0 auto;display:block}
+.rfq-page .rfq-offer-table select{min-width:0;width:100%}
+
+/* المقارنة: لا تفرض عرضًا أدنى يسبب تمرير أفقي للصفحة */
+.rfq-page .rfq-compare-layout{grid-template-columns:minmax(0,1fr) 340px}
+.rfq-page .rfq-compare-main{min-width:0}
+@media(max-width:1500px){.rfq-page .rfq-compare-layout{grid-template-columns:minmax(0,1fr)}.rfq-page .rfq-purchase-intel{position:static}}
+@media(max-width:1100px){.rfq-page .rfq-main-grid{grid-template-columns:minmax(0,1fr)}}
+.rfq-page{max-width:100%;overflow-x:clip}
+
+/* التبويبات */
+.rfq-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:16px 0 4px;padding:6px;background:#eef3fa;border-radius:14px;position:sticky;top:58px;z-index:5}
+.rfq-tabs button{flex:1;min-width:150px;border:0;background:transparent;border-radius:10px;padding:10px 14px;cursor:pointer;color:#475569;font-size:14px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px}
+.rfq-tabs button i{font-style:normal;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#cbd5e1;color:#fff;font-size:12px;font-weight:700}
+.rfq-tabs button.active{background:#fff;color:#0f3768;box-shadow:0 2px 8px rgba(15,55,104,.12)}
+.rfq-tabs button.active i{background:#0f3768}
+.rfq-step[hidden]{display:none!important}

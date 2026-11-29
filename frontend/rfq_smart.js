@@ -187,6 +187,8 @@
     grid.insertAdjacentHTML('afterend', '<div class="formcard rfq-card" id="rfqSmartCard"></div>');
     return document.getElementById('rfqSmartCard');
   }
+  const openMap = {};
+  root.rfqSmartToggle = (i, o) => { openMap[i] = o; };
   const kpi = (l, v, s) => '<div class="rs-kpi"><span>' + l + '</span><b>' + v + '</b>' + (s ? '<small>' + s + '</small>' : '') + '</div>';
 
   function lineHtml(a, i, line) {
@@ -198,6 +200,7 @@
     h += '<div class="rs-kpis">' + kpi('المخزون الحالي', fmt(a.stock)) + kpi('مبيعات 30 يوم', fmt(a.sales.d30), a.trend != null ? (a.trend >= 0 ? '▲ ' : '▼ ') + fmt(Math.abs(a.trend) * 100) + '%' : '')
       + kpi('المتوسط اليومي', fmt(a.avgDaily, 1)) + kpi('يكفي', a.coverDays != null ? fmt(a.coverDays) + ' يوم' : '-', a.coverAfter != null ? 'بعد الطلب: ' + fmt(a.coverAfter) + ' يوم' : '')
       + kpi('فئة الصنف', a.sales.abc, 'دقة التقدير: ' + a.confidence) + '</div>';
+    h += '<details class="rs-details"' + (openMap[i] === undefined ? (a.score >= 50 ? ' open' : '') : (openMap[i] ? ' open' : '')) + ' ontoggle="rfqSmartToggle(' + i + ',this.open)"><summary>الأسباب والتوصية ومقارنة الموردين</summary>';
     if (a.reasons.length) h += '<ul class="rs-reasons">' + a.reasons.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>';
     a.warnings.forEach(w => { h += '<div class="rs-warn">⚠ ' + esc(w) + '</div>'; });
     if (a.recQty != null && a.qtyVerdict !== 'ok' && a.recQty > 0 && Number(a.recQty) !== a.qtyReq)
@@ -213,7 +216,7 @@
       if (a.wac > 0) bits.push('متوسط التكلفة المرجّح بالمخزون: ' + money(a.wac) + ' / ' + esc(line.unit || 'وحدة'));
       if (bits.length) h += '<div class="rs-note">💡 ' + bits.join(' — ') + '</div>';
     }
-    return h + '</div>';
+    return h + '</details></div>';
   }
 
   let lastLines = [], lastRes = [], aiState = { busy: false, text: '', error: '' };
@@ -269,7 +272,7 @@
     + '.rs-head small{color:#64748b;font-weight:700}.rs-badge{color:#fff;border-radius:999px;padding:4px 12px;font-weight:900;font-size:12px}'
     + '.rs-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:10px 0}.rs-kpi{background:#f8fafc;border-radius:10px;padding:8px}.rs-kpi span{display:block;font-size:11px;color:#64748b;font-weight:800}.rs-kpi b{font-size:16px}.rs-kpi small{display:block;color:#64748b;font-size:11px}'
     + '.rs-reasons{margin:6px 0;padding-inline-start:18px;font-size:13px;color:#334155}.rs-warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:10px;padding:6px 10px;margin:6px 0;font-size:13px;font-weight:700}'
-    + '.rs-table .rs-best td{background:#f0fdf4}.rs-tag{background:#16a34a;color:#fff;border-radius:6px;padding:1px 6px;font-size:10px;font-weight:900}.rs-tag.old{background:#94a3b8}.rs-ai{background:#faf5ff;border:1px solid #e9d5ff;border-radius:12px;padding:10px 14px;margin:8px 0;line-height:1.9;font-size:14px;color:#3b0764}.rs-ai small{display:block;color:#7e22ce;margin-top:6px}.rs-note{margin-top:8px;font-size:13px;color:#166534;font-weight:700}';
+    + '.rs-table .rs-best td{background:#f0fdf4}.rs-tag{background:#16a34a;color:#fff;border-radius:6px;padding:1px 6px;font-size:10px;font-weight:900}.rs-tag.old{background:#94a3b8}.rs-details>summary{cursor:pointer;font-weight:600;color:#0f3768;font-size:13px;padding:6px 0;list-style:revert}.rs-details[open]>summary{margin-bottom:6px}.rs-ai{background:#faf5ff;border:1px solid #e9d5ff;border-radius:12px;padding:10px 14px;margin:8px 0;line-height:1.9;font-size:14px;color:#3b0764}.rs-ai small{display:block;color:#7e22ce;margin-top:6px}.rs-note{margin-top:8px;font-size:13px;color:#166534;font-weight:700}';
   document.head.appendChild(css);
   document.addEventListener('DOMContentLoaded', () => setTimeout(() => { try { root.rfqSmartRender(); } catch (e) { } }, 400));
 })(typeof window !== 'undefined' ? window : globalThis);
