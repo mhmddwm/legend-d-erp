@@ -573,6 +573,8 @@ def create_purchase_order(
             supplier_code=payload.supplier_code,
             status="draft",
             total=0,
+            tax_type_code=(payload.tax_type_code or None),
+            tax_calc_method=(payload.tax_calc_method or "exclusive"),
         )
         db.add(purchase_order)
         db.flush()

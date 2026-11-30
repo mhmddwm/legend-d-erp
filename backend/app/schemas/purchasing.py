@@ -12,6 +12,8 @@ class POLineIn(BaseModel):
 class PurchaseOrderIn(BaseModel):
     po_date: date
     supplier_code: str
+    tax_type_code: Optional[str] = None
+    tax_calc_method: Optional[str] = "exclusive"
     lines: List[POLineIn]
 
 
@@ -32,6 +34,8 @@ class PurchaseOrderOut(BaseModel):
     status: str
     total: float
     approved_by: Optional[str] = None
+    tax_type_code: Optional[str] = None
+    tax_calc_method: Optional[str] = "exclusive"
     lines: List[POLineOut] = []
 
     class Config:

@@ -31,6 +31,21 @@
       .sort(function (a, b) { return (b.po_number ? 1 : 0) - (a.po_number ? 1 : 0) || String(b.grn_date).localeCompare(String(a.grn_date)); });
   }
 
+  /* ---------- ضريبة أمر الشراء ---------- */
+  var lastTaxGrn = '';
+  function localPo(num) { try { return (JSON.parse(localStorage.getItem('purchase_orders_demo') || '[]') || []).find(function (p) { return String(p.number) === String(num); }) || null; } catch (e) { return null; } }
+  function resolvePoTax(po, grn) {
+    var types = g('taxTypes') || [];
+    if (po && po.tax_type_code) { var t = types.find(function (x) { return x.code === po.tax_type_code; }); if (t) return { type: t, rate: Number(t.rate) || 0 }; }
+    var lp = localPo(grn.po_number), rate = 0;   // أوامر أُنشئت قبل حفظ الضريبة في الخادم
+    if (lp) { rate = Number((lp.lines || []).map(function (l) { return Number(l.taxRate) || 0; }).find(function (r) { return r > 0; }) || 0); if (!rate && Number(lp.tax) > 0 && Number(lp.subtotal) > 0) rate = Math.round(Number(lp.tax) / Number(lp.subtotal) * 10000) / 100; }
+    if (rate > 0) {
+      var m = types.find(function (x) { return Number(x.rate) === rate && /القيمة|VAT/i.test((x.name_ar || '') + ' ' + x.code); }) || types.find(function (x) { return Number(x.rate) === rate; });
+      return { type: m || null, rate: rate };
+    }
+    return { type: null, rate: 0 };
+  }
+
   /* ---------- 1) لوحة الاستلامات بانتظار الفوترة ---------- */
   function pendingBox() {
     var b = $('pinvPending'); if (b) return b;
@@ -99,10 +114,17 @@
         + '<td>' + fmt(Number(l.qty) * Number(l.unit_cost)) + '</td><td>' + flags.join(' ') + '</td></tr>';
     }).join('');
 
+    var ti = resolvePoTax(po, grn), selT = $('pinvTaxType'), selM = $('pinvTaxCalcMethod');
+    if (selT && selT.options.length <= 1 && typeof window.populatePinvTaxTypeSelects === 'function') window.populatePinvTaxTypeSelects();
+    if (ti.type && selT && lastTaxGrn !== grn.grn_number) { selT.value = ti.type.code; if (selM) selM.value = 'exclusive'; }
+    lastTaxGrn = grn.grn_number;
+    var taxNote = ti.type ? '🧮 الضريبة: <b>' + esc(ti.type.name_ar || ti.type.code) + ' ' + fmt(ti.rate) + '%</b> — من أمر الشراء، وتُحسب فوق إجمالي الاستلام قبل الضريبة'
+      : (ti.rate ? '<span class="pf-exc" style="display:inline-block;margin:0">⚠ ضريبة الأمر ' + fmt(ti.rate) + '% ولا يوجد نوع ضريبة مطابق في إعدادات الضرائب — اختر نوع الضريبة يدويًا</span>' : 'أمر الشراء بدون ضريبة');
     var meta = [];
     meta.push('<b>المورد:</b> ' + esc(sup ? sup.name : grn.supplier_code) + ' <small>(' + esc(grn.supplier_code) + ')</small>');
     if (sup && sup.phone) meta.push('<b>الهاتف:</b> ' + esc(sup.phone));
     meta.push('<b>سداد:</b> ' + (sup ? (sup.payment_terms_days || 0) : 0) + ' يوم');
+    meta.push(taxNote);
     var banner = '<div class="pf-banner"><div class="pf-title">🔗 فاتورة مرتبطة بأمر الشراء <b>' + esc(grn.po_number) + '</b> · الاستلام <b>' + esc(grn.grn_number) + '</b>'
       + (po ? ' <span class="pf-tag ok">' + esc(({ draft: 'مسودة', approved: 'معتمد', partial: 'مستلم جزئيًا', received: 'مستلم بالكامل' })[po.status] || po.status) + '</span>' : '') + '</div>'
       + '<div class="pf-meta">' + meta.join(' · ') + '</div>'

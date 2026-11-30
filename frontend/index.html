@@ -6435,13 +6435,14 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
     const sourcePR=document.getElementById('rfqPrRef')?.value||'';
     const supplierCode=sup.supplierCode||((getSuppliers().find(s=>(s.trade_name||s.name)===sup.supplierName)||{}).code)||'';
     if(!supplierCode){alert('هذا المورد غير مسجّل في إدارة الموردين (لا يوجد له كود). سجّله أولاً ثم أعد المحاولة.');return;}
-    const serverLines=[]; const missing=[];
+    const serverLines=[]; const missing=[]; let taxRate=0;
     rfqLines.forEach((l,i)=>{
       const o=(sup.offer||[])[i]||{}; if(!l.productName||!isOfferLineAnswered(o))return;
       const p=rfqLineProduct(l); if(!p){missing.push(l.productName);return;}
       const factor=rfqFactor(p,l.unit); const qtyOrd=parseNum(l.qty)||0; if(qtyOrd<=0)return;
       const tax=taxByOffer(o); const rate=Number(tax.rate)||0; const included=String(tax.included||'')==='متضمنة';
       const unitAmt=offerLineNet(o,l)/qtyOrd; const netUnit=included?unitAmt/(1+rate/100):unitAmt;
+      if(rate>0&&!taxRate)taxRate=rate;
       serverLines.push({item_code:p.code,qty:Number((qtyOrd*factor).toFixed(4)),unit_price:Number((netUnit/factor).toFixed(4))});
     });
     if(missing.length){alert('أصناف غير مسجّلة في المنتجات ولا يمكن إدراجها في أمر الشراء:\n- '+missing.join('\n- '));return;}
@@ -6449,7 +6450,9 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
     window.__poCreating=true;
     let num='';
     try{
-      const created=await api('POST','/api/purchase-orders',{po_date:today(),supplier_code:supplierCode,lines:serverLines});
+      const sysTax=(typeof taxTypes!=='undefined'&&Array.isArray(taxTypes))?taxTypes:[];
+      const tt=taxRate>0?(sysTax.find(x=>Number(x.rate)===taxRate&&/القيمة|VAT/i.test((x.name_ar||'')+' '+x.code))||sysTax.find(x=>Number(x.rate)===taxRate)):null;
+      const created=await api('POST','/api/purchase-orders',{po_date:today(),supplier_code:supplierCode,tax_type_code:tt?tt.code:null,tax_calc_method:'exclusive',lines:serverLines});
       num=created.po_number;
     }catch(e){
       window.__poCreating=false;
@@ -8176,6 +8179,7 @@ input,select,textarea,button,table{font-family:inherit!important;}
 <script src="rfq_smart.js?v=20261129"></script>
 <script src="rfq_ui.js?v=20261129"></script>
 <script src="po_receipt_flow.js?v=20261129"></script>
-<script src="pinv_from_po.js?v=20261130"></script>
+<script src="pinv_from_po.js?v=20261201"></script>
+<script src="doc_status.js?v=20261201"></script>
 </body>
 </html>

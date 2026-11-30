@@ -175,3 +175,13 @@ def test_cannot_receive_against_unapproved_po(client):
     po = make_po(client, approve=False)
     r = grn(client, po, [L("A", 10)])
     assert r.status_code == 400 and "لم يُعتمد" in r.json()["detail"]
+
+
+def test_po_keeps_tax_type_for_invoice(client):
+    r = client.post("/api/purchase-orders", json={"po_date": "2026-11-29", "supplier_code": "S1", "tax_type_code": "VAT15",
+                    "lines": [{"item_code": "A", "qty": 10, "unit_price": 5}]})
+    assert r.status_code == 201, r.text
+    po = r.json()
+    assert po["tax_type_code"] == "VAT15" and po["tax_calc_method"] == "exclusive"
+    listed = [p for p in client.get("/api/purchase-orders").json() if p["po_number"] == po["po_number"]][0]
+    assert listed["tax_type_code"] == "VAT15"

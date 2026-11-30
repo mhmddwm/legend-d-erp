@@ -387,6 +387,8 @@ class PurchaseOrder(Base):
 
     approved_by = Column(String(80))
     approved_at = Column(DateTime(timezone=True))
+    tax_type_code = Column(String(30))
+    tax_calc_method = Column(String(12), nullable=False, default="exclusive")
 
     lines = relationship(
         "PurchaseOrderLine",

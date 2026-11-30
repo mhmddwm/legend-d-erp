@@ -206,3 +206,8 @@
 ## Purchase invoice linked to PO (v42)
 - frontend/pinv_from_po.js: "استلامات بانتظار الفوترة" panel on the invoices screen (one click opens the invoice pre-filled from the receipt); PO-aware invoice form (PO banner, supplier data, ordered vs received vs PO price vs invoice price in the ordering unit, flags for over-receipt / extra item / price variance > 0.5%, receipt exceptions shown). Direct/opening receipts keep the original behaviour.
 - Goods-receipt success message now links to "إنشاء فاتورة لهذا الاستلام".
+
+## PO tax in invoice + live document statuses (v43)
+- Migration 040_po_tax.sql (run BEFORE deploying): purchase_orders.tax_type_code / tax_calc_method.
+- RFQ -> PO now saves the offer's tax type on the PO; the purchase invoice from a receipt pre-selects it (calc method exclusive, since PO prices/costs are pre-tax). Older POs fall back to the tax recorded in the local PO.
+- frontend/doc_status.js: PR / RFQ / PO lists show the real chain status (draft, sent, replies n/m, PO created, approved, partially received, received, invoiced) and each screen gets a bar with the saved-documents count and a jump-to-list button.
