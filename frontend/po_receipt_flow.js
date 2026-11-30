@@ -207,7 +207,7 @@
     };
     try {
       var res = await api('POST', '/api/grn', body);
-      err.style.color = '#166534'; err.textContent = '✅ تم الاستلام ' + (res.grn_number || '') + (res.exception_notes ? ' — سُجّلت الاستثناءات: ' + res.exception_notes : '');
+      err.style.color = '#166534'; err.innerHTML = '✅ تم الاستلام ' + esc(res.grn_number || '') + (res.exception_notes ? ' — سُجّلت الاستثناءات: ' + esc(res.exception_notes) : '') + (res.grn_number && typeof window.pinvStartFromGrn === 'function' ? ' &nbsp;<a href="#" style="font-weight:600" onclick="pinvStartFromGrn(\'' + esc(res.grn_number) + '\');return false">🧾 إنشاء فاتورة لهذا الاستلام</a>' : '');
       exitMode(); var sel = document.getElementById('grnPO'); if (sel) sel.value = '';
       try { grnLines = []; addGrnLine(); } catch (e) { }
       var ref = document.getElementById('grnRef'); if (ref) ref.value = '';

@@ -202,3 +202,7 @@
 ## GRN PO dropdown refresh (v41)
 - Fixed: the goods-receipt "طلب الشراء المرتبط" list was only built at page load, so a PO created/approved afterwards never appeared. It now refreshes from the server when the receipt screen opens and right after approval.
 - Added a hint listing POs still awaiting approval (they are intentionally not receivable).
+
+## Purchase invoice linked to PO (v42)
+- frontend/pinv_from_po.js: "استلامات بانتظار الفوترة" panel on the invoices screen (one click opens the invoice pre-filled from the receipt); PO-aware invoice form (PO banner, supplier data, ordered vs received vs PO price vs invoice price in the ordering unit, flags for over-receipt / extra item / price variance > 0.5%, receipt exceptions shown). Direct/opening receipts keep the original behaviour.
+- Goods-receipt success message now links to "إنشاء فاتورة لهذا الاستلام".
