@@ -68,7 +68,7 @@
   window.poFlowApprove = async function () {
     if (!confirm('اعتماد أمر الشراء ' + currentPo + '؟ بعد الاعتماد يمكن الاستلام عليه.')) return;
     try { await api('POST', '/api/purchase-orders/' + encodeURIComponent(currentPo) + '/approve'); } catch (e) { alert('تعذّر الاعتماد: ' + e.message); return; }
-    renderBar();
+    renderBar(); refreshGrnPoUi();
   };
   window.poFlowReceive = async function (number) {
     await loadPOs();
@@ -216,6 +216,34 @@
     } catch (e) { err.textContent = e.message; }
   };
 
+  /* قائمة أوامر الاستلام لا تتحدث إلا عند تحميل الصفحة؛ نحدّثها عند فتح الشاشة وبعد الاعتماد */
+  function grnHint() {
+    var sel = document.getElementById('grnPO'); if (!sel) return;
+    var h = document.getElementById('grnPoHint');
+    if (!h) { sel.insertAdjacentHTML('afterend', '<small id="grnPoHint" class="po-flow-hint" style="display:block;margin-top:6px"></small>'); h = document.getElementById('grnPoHint'); }
+    var drafts = serverPOs.filter(function (p) { return p.status === 'draft'; });
+    h.textContent = drafts.length ? ('⚠ ' + drafts.length + ' أمر شراء بانتظار الاعتماد (' + drafts.map(function (p) { return p.po_number; }).join('، ') + ') ولا يظهر هنا قبل اعتماده من شاشة أوامر الشراء.') : '';
+  }
+  var refreshing = false;
+  async function refreshGrnPoUi() {
+    if (refreshing) return; refreshing = true;
+    try { var sel = document.getElementById('grnPO'), keep = sel ? sel.value : ''; await loadPOs(); window.refreshGrnPoOptions(); grnHint(); if (sel && keep && !mode) sel.value = ''; } finally { refreshing = false; }
+  }
+  function hookGrnScreen() {
+    var f = window.activateTab;
+    if (typeof f === 'function' && !f.__poFlow) {
+      window.activateTab = function (t) { var r = f.apply(this, arguments); if (t === 'goods_receipt') setTimeout(refreshGrnPoUi, 80); return r; };
+      window.activateTab.__poFlow = true;
+    }
+    var panel = document.getElementById('panel-goods_receipt');
+    if (panel && !panel.__poObs && window.MutationObserver) {
+      var was = false;
+      new MutationObserver(function () { var vis = panel.classList.contains('active') || (panel.offsetParent !== null); if (vis && !was) refreshGrnPoUi(); was = vis; })
+        .observe(panel, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+      panel.__poObs = true;
+    }
+  }
+
   /* ================= ربط شاشة PO ================= */
   function hookPoScreen() {
     var f = window.openPurchaseOrderByNumber; if (typeof f !== 'function' || f.__poFlow) return false;
@@ -231,7 +259,7 @@
     + '.po-row-exc td{background:#fffbf5}.po-exc-box{margin-top:12px;background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:10px 14px;color:#9a3412}.po-exc-box textarea{width:100%;margin-top:8px;border:1px solid #fdba74;border-radius:10px;padding:8px;font-family:inherit}';
   document.head.appendChild(css);
 
-  function init() { hookPoScreen(); }
+  function init() { hookPoScreen(); hookGrnScreen(); }
   document.addEventListener('DOMContentLoaded', function () { setTimeout(init, 400); });
   if (document.readyState !== 'loading') setTimeout(init, 400);
   window.__poFlow = { bestUnit: bestUnit, rowAnalysis: rowAnalysis };

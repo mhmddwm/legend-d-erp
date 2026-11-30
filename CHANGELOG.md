@@ -198,3 +198,7 @@
 - GRN against a PO: over-receipt and items not on the PO are exceptions: need purchasing:approve + written reason; over-receipt capped by GRN_OVER_RECEIPT_MAX_PCT (default 10%). Enforced server-side on create and on full edit; GET /api/grn/policy feeds the UI.
 - Frontend po_receipt_flow.js: PO status bar (approve / convert to receipt) and a locked-fields receipt screen showing ordered / previously received / remaining, live notes, extra-item rows.
 - Tests: backend/tests/test_grn_rules.py, backend/tests/test_grn_po_flow.py (real SQLite integration).
+
+## GRN PO dropdown refresh (v41)
+- Fixed: the goods-receipt "طلب الشراء المرتبط" list was only built at page load, so a PO created/approved afterwards never appeared. It now refreshes from the server when the receipt screen opens and right after approval.
+- Added a hint listing POs still awaiting approval (they are intentionally not receivable).
