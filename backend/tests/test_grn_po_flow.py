@@ -1,0 +1,177 @@
+# -*- coding: utf-8 -*-
+"""اختبار تكاملي حقيقي (SQLite في الذاكرة) لمسار: أمر شراء ← اعتماد ← استلام جزئي/زائد/صنف خارج الأمر."""
+import os, sys, datetime
+os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
+os.environ.setdefault("JWT_SECRET_KEY", "x" * 48)
+os.environ.setdefault("JWT_SECRET", "x" * 48)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+os.environ.pop("GRN_OVER_RECEIPT_MAX_PCT", None)
+
+import pytest
+from sqlalchemy import Boolean, Date, DateTime, Integer, Numeric, String, Text
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
+
+from app.database import Base, engine, get_db
+import app.models.models as M
+import app.models.user, app.models.warehouse, app.models.location, app.models.warehouse_stock, app.models.audit_log  # noqa
+from app.core.security import get_current_user
+from app.routers import purchasing
+
+# تهيئة المابرات مبكراً: ملفات اختبار أخرى تستبدل sqlalchemy ببدائل وهمية أثناء الجمع
+from sqlalchemy.orm import configure_mappers
+configure_mappers()
+
+Session = sessionmaker(bind=engine, autoflush=False)
+
+
+def mk(model, **kw):
+    for col in model.__table__.columns:
+        if col.name in kw or col.nullable or col.default is not None or col.server_default is not None or col.primary_key and isinstance(col.type, Integer):
+            continue
+        if col.foreign_keys:
+            continue
+        t = col.type
+        kw[col.name] = (0 if isinstance(t, (Integer, Numeric)) else True if isinstance(t, Boolean)
+                        else datetime.date.today() if isinstance(t, Date) else "x")
+    return model(**kw)
+
+
+class FakeRole:
+    is_active = True
+    def __init__(self, perms): self.permissions = perms
+
+
+class FakeUser:
+    is_active = True
+    def __init__(self, uid, name, perms): self.id, self.full_name, self.role_rel = uid, name, FakeRole(perms)
+
+
+APPROVER = FakeUser(1, "المعتمِد", {"purchasing": ["view", "create", "edit", "approve"]})
+CLERK = FakeUser(2, "أمين المخزن", {"purchasing": ["view", "create"]})
+current = {"user": APPROVER}
+
+
+@pytest.fixture()
+def client():
+    Base.metadata.drop_all(engine); Base.metadata.create_all(engine)
+    db = Session()
+    for code, name in (("123", "مخزون"), ("217", "GRNI")):
+        db.add(mk(M.Account, code=code, name_ar=name))
+    db.add(mk(M.Supplier, code="S1", name="مورد", is_active=True))
+    for code in ("A", "B", "Z"):
+        db.add(mk(M.Item, code=code, name=code, is_active=True, qty=0, avg_cost=0))
+    from app.models.warehouse import Warehouse
+    db.add(mk(Warehouse, code="MAIN", name="رئيسي", is_default=True, is_active=True))
+    db.commit(); db.close()
+
+    app = FastAPI()
+    app.include_router(purchasing.po_router); app.include_router(purchasing.grn_router)
+    def _db():
+        d = Session()
+        try: yield d
+        finally: d.close()
+    app.dependency_overrides[get_db] = _db
+    app.dependency_overrides[get_current_user] = lambda: current["user"]
+    current["user"] = APPROVER
+    return TestClient(app)
+
+
+def make_po(c, qty_a=100, qty_b=50, approve=True):
+    r = c.post("/api/purchase-orders", json={"po_date": "2026-11-29", "supplier_code": "S1", "lines": [
+        {"item_code": "A", "qty": qty_a, "unit_price": 10}, {"item_code": "B", "qty": qty_b, "unit_price": 4}]})
+    assert r.status_code == 201, r.text
+    po = r.json()["po_number"]
+    if approve:
+        prev = current["user"]; current["user"] = APPROVER
+        assert c.post(f"/api/purchase-orders/{po}/approve").status_code == 200
+        current["user"] = prev
+    return po
+
+
+def grn(c, po, lines, reason=None):
+    return c.post("/api/grn", json={"grn_date": "2026-11-29", "supplier_code": "S1", "po_number": po,
+                                    "exception_reason": reason, "lines": lines})
+
+
+def L(code, qty, cost=10): return {"item_code": code, "qty": qty, "unit_cost": cost}
+
+
+def test_approve_requires_permission_and_draft(client):
+    po = make_po(client, approve=False)
+    current["user"] = CLERK
+    assert client.post(f"/api/purchase-orders/{po}/approve").status_code == 403
+    current["user"] = APPROVER
+    r = client.post(f"/api/purchase-orders/{po}/approve")
+    assert r.status_code == 200 and r.json()["status"] == "approved" and r.json()["approved_by"] == "المعتمِد"
+    assert client.post(f"/api/purchase-orders/{po}/approve").status_code == 400
+
+
+def test_partial_then_full_receipt_updates_status_and_received(client):
+    po = make_po(client)
+    assert grn(client, po, [L("A", 60)]).status_code == 201
+    o = [p for p in client.get("/api/purchase-orders").json() if p["po_number"] == po][0]
+    assert o["status"] == "partial" and [l["received_qty"] for l in o["lines"]] == [60, 0]
+    assert grn(client, po, [L("A", 40), L("B", 50)]).status_code == 201
+    o = [p for p in client.get("/api/purchase-orders").json() if p["po_number"] == po][0]
+    assert o["status"] == "received"
+
+
+def test_over_receipt_without_permission_is_403(client):
+    po = make_po(client); current["user"] = CLERK
+    r = grn(client, po, [L("A", 105)], reason="سبب")
+    assert r.status_code == 403 and "صلاحية" in r.json()["detail"]
+
+
+def test_over_receipt_with_permission_needs_reason_then_succeeds_and_is_logged(client):
+    po = make_po(client)
+    r = grn(client, po, [L("A", 105)])
+    assert r.status_code == 400 and "سبب الاستثناء" in r.json()["detail"]
+    r = grn(client, po, [L("A", 105)], reason="الشاحنة وصلت بزيادة")
+    assert r.status_code == 201, r.text
+    j = r.json()
+    assert j["exceptions_approved_by"] == "المعتمِد" and "زيادة" in j["exception_notes"] and "الشاحنة" in j["exception_notes"]
+    assert j["lines"][0]["over_qty"] == 5 and j["lines"][0]["ordered_qty"] == 100
+
+
+def test_over_cap_blocked_even_for_approver(client):
+    po = make_po(client)
+    r = grn(client, po, [L("A", 115)], reason="x")
+    assert r.status_code == 400 and "الحد المسموح" in r.json()["detail"]
+
+
+def test_extra_item_permission_and_flag(client):
+    po = make_po(client)
+    current["user"] = CLERK
+    assert grn(client, po, [L("Z", 3)], reason="x").status_code == 403
+    current["user"] = APPROVER
+    assert grn(client, po, [L("Z", 3)]).status_code == 400
+    r = grn(client, po, [L("A", 10), L("Z", 3)], reason="طلب عاجل من الفرع")
+    assert r.status_code == 201, r.text
+    lines = {l["item_id"]: l for l in r.json()["lines"]}
+    assert sorted(l["is_extra"] for l in lines.values()) == [False, True]
+
+
+def test_policy_endpoint(client):
+    r = client.get("/api/grn/policy").json()
+    assert r["over_receipt_max_pct"] == 10.0 and r["can_approve_exceptions"] is True
+    current["user"] = CLERK
+    assert client.get("/api/grn/policy").json()["can_approve_exceptions"] is False
+
+
+def test_edit_grn_cannot_bypass_rules(client):
+    po = make_po(client)
+    g = grn(client, po, [L("A", 50)]).json()["grn_number"]
+    current["user"] = CLERK
+    r = client.put(f"/api/grn/{g}", json={"grn_date": "2026-11-29", "supplier_code": "S1", "lines": [L("A", 90), L("Z", 1)]})
+    assert r.status_code == 403
+    current["user"] = APPROVER
+    r = client.put(f"/api/grn/{g}", json={"grn_date": "2026-11-29", "supplier_code": "S1", "lines": [L("A", 90)]})
+    assert r.status_code == 200, r.text
+
+
+def test_cannot_receive_against_unapproved_po(client):
+    po = make_po(client, approve=False)
+    r = grn(client, po, [L("A", 10)])
+    assert r.status_code == 400 and "لم يُعتمد" in r.json()["detail"]

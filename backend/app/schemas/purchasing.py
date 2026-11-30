@@ -19,6 +19,7 @@ class POLineOut(BaseModel):
     item_id: int
     qty: float
     unit_price: float
+    received_qty: float = 0
 
     class Config:
         from_attributes = True
@@ -30,6 +31,7 @@ class PurchaseOrderOut(BaseModel):
     supplier_code: str
     status: str
     total: float
+    approved_by: Optional[str] = None
     lines: List[POLineOut] = []
 
     class Config:
@@ -50,6 +52,7 @@ class GoodsReceiptIn(BaseModel):
     reference: Optional[str] = None
     warehouse_id: Optional[int] = None
     location_id: Optional[int] = None
+    exception_reason: Optional[str] = None
     lines: List[GRNLineIn]
 
 
@@ -58,6 +61,9 @@ class GRNLineOut(BaseModel):
     item_id: int
     qty: float
     unit_cost: float
+    is_extra: bool = False
+    ordered_qty: Optional[float] = None
+    over_qty: float = 0
 
     class Config:
         from_attributes = True
@@ -74,6 +80,8 @@ class GoodsReceiptOut(BaseModel):
     total: float
     invoice_status: str
     journal_entry_id: Optional[int] = None
+    exception_notes: Optional[str] = None
+    exceptions_approved_by: Optional[str] = None
     lines: List[GRNLineOut] = []
 
     class Config:

@@ -385,6 +385,9 @@ class PurchaseOrder(Base):
         server_default=func.now()
     )
 
+    approved_by = Column(String(80))
+    approved_at = Column(DateTime(timezone=True))
+
     lines = relationship(
         "PurchaseOrderLine",
         backref="po",
@@ -448,6 +451,9 @@ class GoodsReceipt(Base):
         default=0
     )
 
+    exception_notes = Column(Text)
+    exceptions_approved_by = Column(String(80))
+
     invoice_status = Column(
         String(20),
         nullable=False,
@@ -497,6 +503,10 @@ class GoodsReceiptLine(Base):
         Numeric(18,4),
         nullable=False
     )
+
+    is_extra = Column(Boolean, nullable=False, default=False)
+    ordered_qty = Column(Numeric(18,4))
+    over_qty = Column(Numeric(18,4), nullable=False, default=0)
 
 
 class PurchaseInvoice(Base):

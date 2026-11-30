@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -6,6 +6,9 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.account_defaults import get_default_account
+from app.core.grn_rules import evaluate_receipt, over_receipt_cap_pct, po_status
+from app.core.permissions import has_permission
+from app.core.security import get_current_user, require_permission, user_permissions
 from app.database import get_db
 from app.models.models import (
     Account,
@@ -421,9 +424,76 @@ def list_stock_moves(
 # =========================================================
 # PURCHASE ORDERS
 # =========================================================
+# =========================================================
+# PO <-> GRN helpers (الاستلام المرتبط بأمر شراء)
+# =========================================================
+def _user_label(user) -> str:
+    return (
+        getattr(user, "full_name", None)
+        or getattr(user, "username", None)
+        or getattr(user, "email", None)
+        or str(getattr(user, "id", ""))
+    )
+
+
+def _can_approve(user) -> bool:
+    return bool(user) and has_permission(user_permissions(user), "purchasing", "approve")
+
+
+def _po_receipt_state(db: Session, po_number: str, exclude_grn: Optional[str] = None):
+    """يرجع (ordered, received): الكميات المطلوبة والمستلمة سابقاً لكل صنف (وحدة أساسية)."""
+    ordered = {}
+    for ln in db.query(PurchaseOrderLine).filter(PurchaseOrderLine.po_number == po_number).all():
+        ordered[ln.item_id] = ordered.get(ln.item_id, 0.0) + float(ln.qty or 0)
+    q = (
+        db.query(GoodsReceiptLine.item_id, func.sum(GoodsReceiptLine.qty))
+        .join(GoodsReceipt, GoodsReceipt.grn_number == GoodsReceiptLine.grn_number)
+        .filter(GoodsReceipt.po_number == po_number)
+    )
+    if exclude_grn:
+        q = q.filter(GoodsReceipt.grn_number != exclude_grn)
+    received = {item_id: float(total or 0) for item_id, total in q.group_by(GoodsReceiptLine.item_id).all()}
+    return ordered, received
+
+
+def _attach_received(db: Session, orders):
+    for po in orders:
+        _, received = _po_receipt_state(db, po.po_number)
+        for ln in po.lines:
+            ln.received_qty = received.get(ln.item_id, 0.0)
+    return orders
+
+
+def _refresh_po_status(db: Session, po: PurchaseOrder):
+    ordered, received = _po_receipt_state(db, po.po_number)
+    po.status = po_status(ordered, received, po.status)
+
+
+def _enforce_po_receipt_rules(db, po_number, prepared_lines, current_user, reason, exclude_grn=None):
+    ordered, received = _po_receipt_state(db, po_number, exclude_grn)
+    incoming = [{"item_id": it.id, "code": it.code, "qty": q} for it, q, _c in prepared_lines]
+    res = evaluate_receipt(ordered, received, incoming, over_receipt_cap_pct(), _can_approve(current_user))
+    if res["cap_errors"]:
+        raise HTTPException(status_code=400, detail="؛ ".join(res["cap_errors"]))
+    if res["permission_errors"]:
+        raise HTTPException(status_code=403, detail="؛ ".join(res["permission_errors"]))
+    if res["exceptions"] and not (reason or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail="يوجد استثناء في الاستلام (زيادة أو صنف خارج الأمر): اكتب سبب الاستثناء قبل الاعتماد",
+        )
+    return res
+
+
+def _exception_notes(res, reason) -> Optional[str]:
+    if not res or not res["exceptions"]:
+        return None
+    return "؛ ".join(e["text"] for e in res["exceptions"]) + " — السبب: " + (reason or "").strip()
+
+
 @po_router.get("", response_model=list[PurchaseOrderOut])
 def list_purchase_orders(db: Session = Depends(get_db)):
-    return (
+    orders = (
         db.query(PurchaseOrder)
         .order_by(
             PurchaseOrder.po_date.desc(),
@@ -431,6 +501,28 @@ def list_purchase_orders(db: Session = Depends(get_db)):
         )
         .all()
     )
+    return _attach_received(db, orders)
+
+
+@po_router.post("/{po_number}/approve", response_model=PurchaseOrderOut)
+def approve_purchase_order(
+    po_number: str,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_permission("purchasing", "approve")),
+):
+    """اعتماد أمر شراء (مسودة ← معتمد). يتطلب صلاحية «اعتماد» على المشتريات."""
+    po = db.query(PurchaseOrder).filter(PurchaseOrder.po_number == po_number).first()
+    if not po:
+        raise HTTPException(status_code=404, detail="أمر الشراء غير موجود")
+    if po.status != "draft":
+        raise HTTPException(status_code=400, detail=f"لا يمكن اعتماد أمر حالته الحالية: {po.status}")
+    po.status = "approved"
+    po.approved_by = _user_label(current_user)
+    po.approved_at = datetime.utcnow()
+    db.commit()
+    db.refresh(po)
+    _attach_received(db, [po])
+    return po
 
 
 @po_router.post("", response_model=PurchaseOrderOut, status_code=201)
@@ -500,6 +592,7 @@ def create_purchase_order(
         purchase_order.total = total
         db.commit()
         db.refresh(purchase_order)
+        _attach_received(db, [purchase_order])
         return purchase_order
 
     except HTTPException:
@@ -525,12 +618,22 @@ def list_grn(db: Session = Depends(get_db)):
     )
 
 
+@grn_router.get("/policy")
+def grn_policy(current_user=Depends(get_current_user)):
+    """سياسة الاستلام للواجهة: الحد الأقصى للزيادة، وهل المستخدم يملك صلاحية اعتماد الاستثناءات."""
+    return {
+        "over_receipt_max_pct": over_receipt_cap_pct(),
+        "can_approve_exceptions": _can_approve(current_user),
+    }
+
+
 @grn_router.post("", response_model=GoodsReceiptOut, status_code=201)
 def create_grn(
     payload: GoodsReceiptIn,
     db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
 ):
-    return _create_grn_core(payload, db, post_journal=True)
+    return _create_grn_core(payload, db, post_journal=True, current_user=current_user)
 
 
 def _post_grn_journal(db: Session, grn: GoodsReceipt, total: float):
@@ -662,6 +765,7 @@ def _create_grn_core(
     payload: GoodsReceiptIn,
     db: Session,
     post_journal: bool = True,
+    current_user=None,
 ):
     """المنطق الفعلي لإنشاء إذن استلام. post_journal=True يرحّل قيد
     الاستلام التلقائي (مدين المخزون / دائن بضاعة مستلمة غير مفوترة).
@@ -702,6 +806,11 @@ def _create_grn_core(
                 status_code=400,
                 detail="المورد في إذن الاستلام لا يطابق مورد طلب الشراء",
             )
+        if purchase_order.status == "draft":
+            raise HTTPException(
+                status_code=400,
+                detail="أمر الشراء لم يُعتمد بعد — اعتمده أولاً ثم سجّل الاستلام",
+            )
 
     prepared_lines = []
     for line in payload.lines:
@@ -722,22 +831,15 @@ def _create_grn_core(
         qty = _validate_positive(line.qty, "الكمية المستلمة")
         unit_cost = _validate_non_negative(line.unit_cost, "تكلفة الوحدة")
 
-        if purchase_order:
-            po_line = (
-                db.query(PurchaseOrderLine)
-                .filter(
-                    PurchaseOrderLine.po_number == purchase_order.po_number,
-                    PurchaseOrderLine.item_id == item.id,
-                )
-                .first()
-            )
-            if not po_line:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"الصنف {item.code} غير موجود في طلب الشراء",
-                )
-
         prepared_lines.append((item, qty, unit_cost))
+
+    # قواعد الأمر: زيادة عن المتبقي أو صنف خارج الأمر = استثناء يتطلب صلاحية اعتماد وسبباً مكتوباً
+    rules = None
+    if purchase_order:
+        rules = _enforce_po_receipt_rules(
+            db, purchase_order.po_number, prepared_lines, current_user, payload.exception_reason
+        )
+    per_item = (rules or {}).get("per_item", {})
 
     warehouse, location = _resolve_warehouse_and_location(db, payload.warehouse_id, payload.location_id)
 
@@ -753,10 +855,14 @@ def _create_grn_core(
             total=0,
             invoice_status="not_invoiced",
         )
+        if rules and rules["exceptions"]:
+            grn.exception_notes = _exception_notes(rules, payload.exception_reason)
+            grn.exceptions_approved_by = _user_label(current_user)
         db.add(grn)
         db.flush()
 
         total = 0.0
+        over_given = set()
         for item, qty, unit_cost in prepared_lines:
             old_qty = _to_float(item.qty)
             old_avg_cost = _to_float(item.avg_cost)
@@ -774,8 +880,12 @@ def _create_grn_core(
                     item_id=item.id,
                     qty=qty,
                     unit_cost=unit_cost,
+                    is_extra=bool(per_item.get(item.id, {}).get("is_extra")),
+                    ordered_qty=per_item.get(item.id, {}).get("ordered"),
+                    over_qty=(per_item.get(item.id, {}).get("over") or 0) if item.id not in over_given else 0,
                 )
             )
+            over_given.add(item.id)
 
             item.qty = new_qty
             item.avg_cost = new_avg_cost
@@ -800,7 +910,8 @@ def _create_grn_core(
         grn.total = total
 
         if purchase_order:
-            purchase_order.status = "received"
+            db.flush()
+            _refresh_po_status(db, purchase_order)
 
         if post_journal:
             _post_grn_journal(db, grn, total)
@@ -862,6 +973,7 @@ def update_grn(
     grn_number: str,
     payload: GoodsReceiptIn,
     db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
 ):
     """تعديل كامل لإذن استلام غير مفوتر: يعكس أثر الأصناف القديمة على
     الكمية والتكلفة المتوسطة للأصناف (بأمان فقط، عبر _is_grn_edit_safe)،
@@ -910,6 +1022,13 @@ def update_grn(
         qty = _validate_positive(line.qty, "الكمية المستلمة")
         unit_cost = _validate_non_negative(line.unit_cost, "تكلفة الوحدة")
         prepared_lines.append((item, qty, unit_cost))
+
+    rules = None
+    if grn.po_number:
+        rules = _enforce_po_receipt_rules(
+            db, grn.po_number, prepared_lines, current_user, payload.exception_reason, exclude_grn=grn.grn_number
+        )
+    per_item = (rules or {}).get("per_item", {})
 
     try:
         old_warehouse_id = grn.warehouse_id
@@ -979,6 +1098,9 @@ def update_grn(
 
             db.add(GoodsReceiptLine(
                 grn_number=grn.grn_number, item_id=item.id, qty=qty, unit_cost=unit_cost,
+                is_extra=bool(per_item.get(item.id, {}).get("is_extra")),
+                ordered_qty=per_item.get(item.id, {}).get("ordered"),
+                over_qty=per_item.get(item.id, {}).get("over") or 0,
             ))
             item.qty = new_qty
             item.avg_cost = new_avg_cost
@@ -992,6 +1114,11 @@ def update_grn(
 
         grn.total = total
         grn.invoice_status = "not_invoiced"
+        if grn.po_number:
+            grn.exception_notes = _exception_notes(rules, payload.exception_reason)
+            grn.exceptions_approved_by = _user_label(current_user) if grn.exception_notes else None
+            db.flush()
+            _refresh_po_status(db, db.query(PurchaseOrder).filter(PurchaseOrder.po_number == grn.po_number).first())
 
         if had_journal:
             _post_grn_journal(db, grn, total)

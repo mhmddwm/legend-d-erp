@@ -190,3 +190,11 @@
 ## RFQ price comparison + PO creation fix (v39)
 - Fixed: "تحليل سعر المنتج" compared the offer LINE TOTAL (incl. tax, whole quantity) with the item's per-unit pre-tax average. It now compares unit price vs unit price, pre-tax vs pre-tax, converting history from the base unit to the ordered unit (e.g. حبة -> كرتون) and also reads purchase-invoice history from the system.
 - Fixed: "إنشاء أمر شراء" / "اعتماد ترشيح AI" / "اختيار مورد آخر" failed silently because script.js defined empty stubs for rfqDecisionScores() (returned undefined) and taxRateById() (returned 0). Real implementations now live in the RFQ module.
+
+## PO approval + PO-linked goods receipt with exceptions (v40)
+- Migration 039_po_approval_grn_exceptions.sql (run BEFORE deploying): approved_by/approved_at on purchase_orders; exception_notes/exceptions_approved_by on goods_receipts; is_extra/ordered_qty/over_qty on goods_receipt_lines.
+- RFQ -> "إنشاء أمر شراء" now saves the PO on the server (base unit, pre-tax price). Status flow: draft -> approved -> partial -> received.
+- POST /api/purchase-orders/{n}/approve (needs purchasing:approve). Receiving against a draft PO is rejected.
+- GRN against a PO: over-receipt and items not on the PO are exceptions: need purchasing:approve + written reason; over-receipt capped by GRN_OVER_RECEIPT_MAX_PCT (default 10%). Enforced server-side on create and on full edit; GET /api/grn/policy feeds the UI.
+- Frontend po_receipt_flow.js: PO status bar (approve / convert to receipt) and a locked-fields receipt screen showing ordered / previously received / remaining, live notes, extra-item rows.
+- Tests: backend/tests/test_grn_rules.py, backend/tests/test_grn_po_flow.py (real SQLite integration).
