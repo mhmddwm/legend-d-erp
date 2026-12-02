@@ -448,7 +448,7 @@ def _po_receipt_state(db: Session, po_number: str, exclude_grn: Optional[str] = 
     q = (
         db.query(GoodsReceiptLine.item_id, func.sum(GoodsReceiptLine.qty))
         .join(GoodsReceipt, GoodsReceipt.grn_number == GoodsReceiptLine.grn_number)
-        .filter(GoodsReceipt.po_number == po_number)
+        .filter(GoodsReceipt.po_number == po_number, GoodsReceipt.invoice_status != "cancelled")
     )
     if exclude_grn:
         q = q.filter(GoodsReceipt.grn_number != exclude_grn)
@@ -536,7 +536,9 @@ def delete_purchase_order(
         raise HTTPException(status_code=404, detail="أمر الشراء غير موجود")
     grns = [
         g[0]
-        for g in db.query(GoodsReceipt.grn_number).filter(GoodsReceipt.po_number == po_number).all()
+        for g in db.query(GoodsReceipt.grn_number)
+        .filter(GoodsReceipt.po_number == po_number, GoodsReceipt.invoice_status != "cancelled")
+        .all()
     ]
     if grns or po.status in ("partial", "received"):
         raise HTTPException(
@@ -546,6 +548,13 @@ def delete_purchase_order(
             + ". يمكنك نسخه لإنشاء أمر جديد.",
         )
     try:
+        cancelled = db.query(GoodsReceipt).filter(
+            GoodsReceipt.po_number == po_number, GoodsReceipt.invoice_status == "cancelled"
+        ).all()
+        for g in cancelled:      # استلامات ملغاة: تبقى للأثر ويُفك ارتباطها بالأمر المحذوف
+            g.po_number = None
+        _log_activity(db, "purchase_order", po_number, "deleted", None,
+                      ("استلامات ملغاة سابقًا: " + "، ".join(g.grn_number for g in cancelled)) if cancelled else None)
         db.delete(po)
         db.commit()
     except Exception:
@@ -1014,6 +1023,8 @@ def update_grn(
     grn = db.query(GoodsReceipt).filter(GoodsReceipt.grn_number == grn_number).first()
     if not grn:
         raise HTTPException(status_code=404, detail="إذن الاستلام غير موجود")
+    if grn.invoice_status == "cancelled":
+        raise HTTPException(status_code=400, detail="إذن الاستلام ملغى ولا يمكن تعديله")
     if grn.invoice_status == "opening":
         raise HTTPException(status_code=400, detail="إذن رصيد افتتاحي منشأ من النظام — لا يُعدَّل (عدّل الصنف أو احذفه)")
     if grn.invoice_status == "invoiced":
@@ -1158,6 +1169,91 @@ def update_grn(
         db.refresh(grn)
         return grn
 
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+
+@grn_router.post("/{grn_number}/cancel", response_model=GoodsReceiptOut)
+def cancel_grn(
+    grn_number: str,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_permission("purchasing", "delete")),
+):
+    """إلغاء إذن استلام (بديل الحذف حفاظاً على الأثر والترقيم).
+
+    الترتيب العكسي للدورة: فاتورة ← استلام ← أمر شراء ← عرض سعر ← طلب شراء.
+    - مرفوض إن كان مفوتراً (ألغِ الفاتورة أولاً) أو رصيداً افتتاحياً.
+    - مرفوض إن تأثرت أصنافه بحركة مخزون لاحقة (استخدم مرتجع مشتريات).
+    - يعكس الكمية والتكلفة المتوسطة والمخزون بالمستودع، ويُلغي قيد الاستلام،
+      ويُرجع حالة أمر الشراء (لا يبقى «مستلماً»).
+    """
+    grn = db.query(GoodsReceipt).filter(GoodsReceipt.grn_number == grn_number).first()
+    if not grn:
+        raise HTTPException(status_code=404, detail="إذن الاستلام غير موجود")
+    if grn.invoice_status == "cancelled":
+        raise HTTPException(status_code=400, detail="إذن الاستلام ملغى بالفعل")
+    if grn.invoice_status == "opening":
+        raise HTTPException(status_code=400, detail="إذن رصيد افتتاحي منشأ من النظام — لا يُلغى من هنا")
+    if grn.invoice_status == "invoiced":
+        inv = (
+            db.query(PurchaseInvoice.inv_number)
+            .filter(PurchaseInvoice.grn_number == grn.grn_number, PurchaseInvoice.status != "cancelled")
+            .first()
+        )
+        raise HTTPException(
+            status_code=400,
+            detail="لا يمكن إلغاء الاستلام: مرتبط بفاتورة" + (f" {inv[0]}" if inv else "") + ". ألغِ الفاتورة أولاً.",
+        )
+    safe, reason = _is_grn_edit_safe(db, grn)
+    if not safe:
+        raise HTTPException(status_code=400, detail=reason.replace("التعديل الكامل", "إلغاء الاستلام"))
+
+    try:
+        for old_line in db.query(GoodsReceiptLine).filter(GoodsReceiptLine.grn_number == grn.grn_number).all():
+            item = db.query(Item).filter(Item.id == old_line.item_id).first()
+            new_avg_after_reversal = 0.0
+            if item:
+                old_qty, old_avg = _to_float(item.qty), _to_float(item.avg_cost)
+                line_qty, line_cost = _to_float(old_line.qty), _to_float(old_line.unit_cost)
+                new_qty = old_qty - line_qty
+                if new_qty < -0.0001:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"لا يمكن إلغاء الاستلام: رصيد الصنف {item.code} الحالي أقل من الكمية المستلمة",
+                    )
+                new_qty = max(new_qty, 0)
+                remaining_value = (old_qty * old_avg) - (line_qty * line_cost)
+                new_avg_after_reversal = (remaining_value / new_qty) if new_qty > 0 else 0
+                item.qty = new_qty
+                item.avg_cost = new_avg_after_reversal
+            db.query(StockMove).filter(
+                StockMove.item_id == old_line.item_id,
+                StockMove.reference == f"GRN-{grn.grn_number}",
+            ).delete()
+            if grn.warehouse_id:
+                _adjust_warehouse_stock(
+                    db, old_line.item_id, grn.warehouse_id, grn.location_id,
+                    -_to_float(old_line.qty), new_avg_after_reversal,
+                )
+        if grn.journal_entry_id:
+            entry = db.query(JournalEntry).filter(JournalEntry.id == grn.journal_entry_id).first()
+            if entry and entry.status == "posted":
+                entry.status = "cancelled"
+        grn.invoice_status = "cancelled"
+        _log_activity(db, "goods_receipt", grn.grn_number, "cancelled", _user_label(current_user),
+                      f"أمر الشراء: {grn.po_number}" if grn.po_number else None)
+        db.flush()
+        if grn.po_number:
+            po = db.query(PurchaseOrder).filter(PurchaseOrder.po_number == grn.po_number).first()
+            if po:
+                _refresh_po_status(db, po)
+        db.commit()
+        db.refresh(grn)
+        return grn
     except HTTPException:
         db.rollback()
         raise
@@ -1455,6 +1551,9 @@ def create_purchase_invoice(
             status_code=404,
             detail=f"إذن الاستلام {payload.grn_number} غير موجود",
         )
+
+    if grn.invoice_status == "cancelled":
+        raise HTTPException(status_code=400, detail="إذن الاستلام ملغى ولا يمكن فوترته")
 
     if grn.invoice_status == "opening":
         raise HTTPException(status_code=400, detail="إذن رصيد افتتاحي لا يُفوتر")

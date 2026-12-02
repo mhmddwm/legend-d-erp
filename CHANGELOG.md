@@ -216,3 +216,11 @@
 - DELETE /api/purchase-orders/{n}: refused (409) once any receipt exists or status is partial/received. (+ test)
 - frontend/doc_locks.js: PR locked when linked to an RFQ/PO; RFQ locked when linked to a PO (no delete, no save of the form or of supplier offers, no second PO); PO locked after any receipt. Locked rows show "🔒 مقفل" + "نسخ". Copy: PR (new draft), RFQ (new draft, replies/offers cleared), PO (new draft PO saved on the server).
 - RFQ saved list now always visible at the bottom of the screen (tabs are now 3). PO list also shows server POs created from another browser. A PR whose RFQ/PO no longer exists reverts to draft.
+
+## Reverse-order deletion + action buttons (v45)  — no new migration
+- POST /api/grn/{n}/cancel (needs purchasing:delete): reverses stock, weighted-average cost, warehouse stock and the receipt journal; marks the GRN cancelled (kept for audit); PO falls back to approved/partial. Refused if invoiced (cancel the invoice first), opening balance, or a later stock movement hit the item (use a purchase return).
+- Cancelled GRNs are ignored by PO received totals, the invoice picker and "pending invoicing"; PO delete detaches them. Cancelled GRNs can't be edited or invoiced.
+- Full reverse chain now works: cancel invoice -> cancel receipt -> delete PO -> delete RFQ -> delete PR.
+- Locked documents explain the order: "الفاتورة PI-… ← الاستلام GRN-… ← أمر الشراء … ← عرض السعر … ← ثم الطلب".
+- New professional action buttons in the PR / RFQ / PO lists (view, send-to-RFQ, copy, delete / lock) and a "إجراءات" column with cancel in the receipts list.
+- Tests: +4 backend (68 total).

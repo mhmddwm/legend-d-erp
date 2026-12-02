@@ -22,25 +22,42 @@
 
   async function refreshServer() { try { serverPOs = await api('GET', '/api/purchase-orders'); } catch (e) { } return serverPOs; }
 
+  /* ---------- سلسلة المستندات اللاحقة ---------- */
+  var ACTIVE = function (x) { return String(x.status || '').toLowerCase() !== 'cancelled'; };
+  function downstream(type, num) {
+    num = String(num);
+    var rfqs = read(KEYS.rfq), pos = read(KEYS.po), grns = (g('grns') || []).filter(function (x) { return x.invoice_status !== 'cancelled'; }), invs = (g('invoices') || []).filter(ACTIVE);
+    var chain = { rfq: [], po: [], grn: [], inv: [] };
+    if (type === 'pr') chain.rfq = rfqs.filter(function (x) { return String(x.prRef) === num; }).map(function (x) { return x.number; });
+    var rfqNums = type === 'rfq' ? [num] : chain.rfq;
+    if (type === 'pr' || type === 'rfq') {
+      chain.po = pos.filter(function (x) { return (type === 'pr' && String(x.sourcePR) === num) || rfqNums.indexOf(String(x.sourceRFQ)) >= 0; }).map(function (x) { return x.number; });
+    } else if (type === 'po') chain.po = [num];
+    var poSet = chain.po.map(String);
+    chain.grn = grns.filter(function (x) { return poSet.indexOf(String(x.po_number)) >= 0; }).map(function (x) { return x.grn_number; });
+    chain.inv = invs.filter(function (x) { return chain.grn.indexOf(x.grn_number) >= 0; }).map(function (x) { return x.inv_number; });
+    if (type === 'po') chain.po = [];
+    return chain;
+  }
+  /* نص الترتيب العكسي: الأحدث أولًا */
+  function reverseSteps(chain) {
+    var out = [];
+    if (chain.inv.length) out.push('فاتورة ' + chain.inv.join('، '));
+    if (chain.grn.length) out.push('استلام ' + chain.grn.join('، '));
+    if (chain.po.length) out.push('أمر الشراء ' + chain.po.join('، '));
+    if (chain.rfq.length) out.push('عرض السعر ' + chain.rfq.join('، '));
+    return out;
+  }
+
   /* ---------- القواعد ---------- */
   function info(type, num) {
     num = String(num);
-    var res = { locked: false, links: [], reason: '' };
-    if (type === 'pr') {
-      var viaRfq = read(KEYS.rfq).filter(function (x) { return String(x.prRef) === num; }).map(function (x) { return x.number; });
-      var viaPo = read(KEYS.po).filter(function (x) { return String(x.sourcePR) === num; }).map(function (x) { return x.number; });
-      res.links = viaRfq.concat(viaPo);
-      if (res.links.length) { res.locked = true; res.reason = NAME.pr + ' ' + num + ' مرتبط بـ ' + res.links.join('، ') + ' ولا يمكن حذفه أو تعديله. يمكنك نسخه فقط.'; }
-    } else if (type === 'rfq') {
-      res.links = read(KEYS.po).filter(function (x) { return String(x.sourceRFQ) === num; }).map(function (x) { return x.number; });
-      if (res.links.length) { res.locked = true; res.reason = NAME.rfq + ' ' + num + ' مرتبط بأمر الشراء ' + res.links.join('، ') + ' ولا يمكن حذفه أو تعديله. يمكنك نسخه فقط.'; }
-    } else if (type === 'po') {
-      var srv = serverPOs.filter(function (p) { return p.po_number === num; })[0];
-      var grns = (g('grns') || []).filter(function (x) { return x.po_number === num; }).map(function (x) { return x.grn_number; });
-      res.links = grns;
-      if (grns.length || (srv && (srv.status === 'partial' || srv.status === 'received'))) {
-        res.locked = true; res.reason = NAME.po + ' ' + num + ' تم الاستلام عليه' + (grns.length ? ' (' + grns.join('، ') + ')' : '') + ' ولا يمكن حذفه أو تعديله. يمكنك نسخه فقط.';
-      }
+    var ch = downstream(type, num), res = { locked: false, links: [], reason: '', chain: ch };
+    res.links = ch.rfq.concat(ch.po, ch.grn, ch.inv);
+    res.locked = type === 'po' ? ch.grn.length > 0 : res.links.length > 0;
+    if (res.locked) {
+      var steps = reverseSteps(ch);
+      res.reason = NAME[type] + ' ' + num + ' مرتبط بمستندات لاحقة، فلا يُحذف الآن. لحذفه امسح بالترتيب العكسي: ' + steps.join(' ← ') + ' ← ثم ' + NAME[type] + '. (أو انسخه فقط.)';
     }
     return res;
   }
@@ -105,11 +122,49 @@
   }
 
   /* ---------- أزرار الصفوف ---------- */
+  var ICON = {
+    eye: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+    copy: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>',
+    trash: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>',
+    lock: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+    send: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>',
+    undo: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></svg>'
+  };
+  var OPEN = { pr: 'openPurchaseRequestByNumber', rfq: 'openRfqByNumber', po: 'openPurchaseOrderByNumber' };
+  var btn = function (cls, icon, label, title, onclick, disabled) {
+    return '<button type="button" class="ds-btn ' + cls + '"' + (disabled ? ' disabled' : '') + ' title="' + esc(title || label) + '"' + (onclick ? ' onclick="' + onclick + '"' : '') + '>' + icon + (label ? '<span>' + label + '</span>' : '') + '</button>';
+  };
   function rowActions(type, num) {
-    var n = esc(num), i = info(type, num);
-    var copy = '<button class="ds-copy" onclick="DocLocks.copy(\'' + type + '\',\'' + n + '\')">نسخ</button>';
-    if (i.locked) return '<button class="ds-lock" disabled title="' + esc(i.reason) + '">🔒 مقفل</button>' + copy;
-    return '<button onclick="DocLocks.deleteRow(\'' + type + '\',\'' + n + '\')">حذف</button>' + copy;
+    var n = esc(num), i = info(type, num), h = [];
+    h.push(btn('view', ICON.eye, 'عرض', 'عرض ' + NAME[type], OPEN[type] + '(\'' + n + '\')'));
+    if (type === 'pr' && !i.locked) h.push(btn('send', ICON.send, 'إلى عرض سعر', 'تحويل إلى طلب عرض سعر', 'window.sendPurchaseRequestToRFQ(\'' + n + '\')'));
+    h.push(btn('icon', ICON.copy, '', 'نسخ كمسودة جديدة', 'DocLocks.copy(\'' + type + '\',\'' + n + '\')'));
+    if (i.locked) h.push(btn('icon locked', ICON.lock, '', i.reason, null, true));
+    else h.push(btn('icon danger', ICON.trash, '', 'حذف', 'DocLocks.deleteRow(\'' + type + '\',\'' + n + '\')'));
+    return '<div class="ds-actions">' + h.join('') + '</div>';
+  }
+
+  /* ---------- إلغاء الاستلام (الحلقة بين الفاتورة وأمر الشراء) ---------- */
+  function grnActions(grn) {
+    var st = grn.invoice_status;
+    if (st === 'opening' || st === 'cancelled') return '<div class="ds-actions"><span class="ds-muted">' + (st === 'cancelled' ? 'ملغي' : '—') + '</span></div>';
+    var n = esc(grn.grn_number);
+    if (st === 'invoiced') {
+      var inv = (g('invoices') || []).filter(function (x) { return x.grn_number === grn.grn_number && ACTIVE(x); })[0];
+      return '<div class="ds-actions">' + btn('locked', ICON.lock, 'مفوتر', 'مرتبط بفاتورة' + (inv ? ' ' + inv.inv_number : '') + '. ألغِ الفاتورة أولًا ثم يمكن إلغاء الاستلام.', null, true) + '</div>';
+    }
+    return '<div class="ds-actions">' + btn('danger', ICON.undo, 'إلغاء الاستلام', 'يعكس المخزون والتكلفة والقيد المحاسبي', 'DocLocks.cancelGrn(\'' + n + '\')') + '</div>';
+  }
+  async function cancelGrn(num) {
+    if (!confirm('إلغاء الاستلام ' + num + '؟\nسيُعكس أثره على المخزون والتكلفة المتوسطة والقيد المحاسبي، ويعود أمر الشراء المرتبط به إلى حالته قبل الاستلام.')) return;
+    try { await api('POST', '/api/grn/' + encodeURIComponent(num) + '/cancel', {}); }
+    catch (e) { alert('تعذّر إلغاء الاستلام: ' + e.message); return; }
+    if (typeof window.loadAll === 'function') await window.loadAll();
+    await refreshServer();
+    afterChange('po');
+    if (typeof window.renderGRNs === 'function') window.renderGRNs();
+    if (window.__docStatus) window.__docStatus.sync();
+    alert('تم إلغاء الاستلام ' + num + '. يمكنك الآن حذف أمر الشراء إن لم يكن له استلام آخر.');
   }
   function copy(type, num) {
     if (type === 'po') return copyPo(num);
@@ -124,10 +179,18 @@
   }
 
   var css = document.createElement('style');
-  css.textContent = '.ds-lock{opacity:.75;cursor:not-allowed!important;background:#f1f5f9!important;color:#64748b!important}.ds-copy{margin-inline-start:4px}';
+  css.textContent = '.ds-actions{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}'
+    + '.ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border:1px solid #d3dcea;border-radius:9px;background:#fff;color:#1e3a5f;font:600 12.5px inherit;font-family:inherit;cursor:pointer;transition:background .15s,border-color .15s,color .15s;line-height:1}'
+    + '.ds-btn:hover:not(:disabled){background:#f0f5fc;border-color:#9db8dd}.ds-btn.icon{width:32px;padding:0}'
+    + '.ds-btn.view{background:#0f3768;border-color:#0f3768;color:#fff}.ds-btn.view:hover:not(:disabled){background:#14478a;border-color:#14478a}'
+    + '.ds-btn.send{color:#0f5132;border-color:#b7dfc7;background:#f3fbf6}.ds-btn.send:hover:not(:disabled){background:#e3f6ea;border-color:#86c9a3}'
+    + '.ds-btn.danger{color:#b42318;border-color:#f1c4bf;background:#fff}.ds-btn.danger:hover:not(:disabled){background:#fdeeed;border-color:#e59a92}'
+    + '.ds-btn.locked{background:#f3f5f8;border-style:dashed;border-color:#cdd5e0;color:#8795a8;cursor:not-allowed}'
+    + '.ds-muted{color:#94a3b8;font-size:12.5px}'
+    + 'td:has(>.ds-actions){width:1%}';
   document.head.appendChild(css);
 
-  window.DocLocks = { info: info, rowActions: rowActions, deleteRow: deleteRow, deleteSelected: deleteSelected, copy: copy, copyPo: copyPo, blockIfLocked: blockIfLocked, refreshServer: refreshServer, stubFromServer: stubFromServer, setServerPOs: function (a) { serverPOs = a || []; } };
+  window.DocLocks = { info: info, rowActions: rowActions, grnActions: grnActions, cancelGrn: cancelGrn, deleteRow: deleteRow, deleteSelected: deleteSelected, copy: copy, copyPo: copyPo, blockIfLocked: blockIfLocked, refreshServer: refreshServer, stubFromServer: stubFromServer, setServerPOs: function (a) { serverPOs = a || []; } };
   document.addEventListener('DOMContentLoaded', function () { setTimeout(refreshServer, 600); });
   if (document.readyState !== 'loading') setTimeout(refreshServer, 600);
 })();

@@ -18,7 +18,7 @@
   /* ---- اشتقاق الحالات (دوال نقية على البيانات) ---- */
   function poLabel(po, grns, invoices) {
     if (!po) return null;
-    var mine = (grns || []).filter(function (x) { return x.po_number === po.po_number; });
+    var mine = (grns || []).filter(function (x) { return x.po_number === po.po_number && x.invoice_status !== 'cancelled'; });
     var invd = new Set((invoices || []).map(function (i) { return i.grn_number; }));
     if (po.status === 'received' && mine.length && mine.every(function (x) { return x.invoice_status === 'invoiced' || invd.has(x.grn_number); })) return 'مفوتر';
     return PO_AR[po.status] || po.status;

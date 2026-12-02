@@ -2607,7 +2607,7 @@ html[dir="ltr"] .brand-center{direction:ltr;}
 
     <div class="formcard rfq-card" style="margin-top:14px">
       <div class="rfq-saved-toolbar"><div><h3 style="margin:0">الاستلامات المسجّلة</h3><small id="grnSavedCount">0 استلام</small></div><input id="grnSearch" placeholder="بحث برقم الاستلام أو المورد أو رقم أمر الشراء" oninput="renderGRNs()"></div>
-      <div class="scrollx"><table class="grid po-list-table"><thead><tr><th>رقم الاستلام</th><th>التاريخ</th><th>المورد</th><th>أمر الشراء</th><th>المستودع</th><th>الإجمالي</th><th>حالة الفوترة</th></tr></thead><tbody id="grnBody"></tbody></table></div>
+      <div class="scrollx"><table class="grid po-list-table"><thead><tr><th>رقم الاستلام</th><th>التاريخ</th><th>المورد</th><th>أمر الشراء</th><th>المستودع</th><th>الإجمالي</th><th>حالة الفوترة</th><th>إجراءات</th></tr></thead><tbody id="grnBody"></tbody></table></div>
       <div id="grnEmpty" class="pr-list-empty" style="display:none">لا توجد استلامات مسجّلة حتى الآن</div>
     </div>
   </div>
@@ -7820,8 +7820,6 @@ input,select,textarea,button,table{font-family:inherit!important;}
         <td>${fmtDate(r.date)}</td><td>${fmtDate(r.dueDate)}</td><td>${esc(r.creator||'-')}</td>
         <td>${(r.lines||[]).length}</td><td><span class="pr-status-pill">${esc(r.status||'مسودة')}</span></td>
         <td><div class="pr-mini-actions">
-          <button onclick="openPurchaseRequestByNumber('${esc(r.number||'')}')">عرض</button>
-          <button class="send-rfq-btn" onclick="window.sendPurchaseRequestToRFQ('${esc(r.number||'')}')">إرسال لطلب عرض سعر</button>
           ${window.DocLocks?window.DocLocks.rowActions('pr',r.number):''}
         </div></td>
       </tr>`;
@@ -7977,7 +7975,6 @@ input,select,textarea,button,table{font-family:inherit!important;}
         <td>${(r.suppliers||[]).length}</td><td>${(r.lines||[]).length}</td>
         <td><span class="rfq-status-pill">${esc(r.status||'مسودة')}</span></td>
         <td><div class="rfq-mini-actions">
-          <button onclick="openRfqByNumber('${esc(r.number)}')">عرض</button>
           ${window.DocLocks?window.DocLocks.rowActions('rfq',r.number):''}
         </div></td>
       </tr>`;
@@ -8132,7 +8129,7 @@ input,select,textarea,button,table{font-family:inherit!important;}
         <td>${esc(p.supplierName||'-')}</td><td>${esc(p.sourcePR||'-')}</td><td>${esc(p.sourceRFQ||'-')}</td>
         <td>${fmtDate(p.date)}</td><td><span class="po-status-pill">${esc(p.status||'مسودة')}</span></td>
         <td><b>${fmtNum(p.total)} ${esc(p.currency||'SAR')}</b></td>
-        <td><button class="btn secondary" onclick="openPurchaseOrderByNumber('${esc(p.number)}')">عرض</button> ${window.DocLocks?window.DocLocks.rowActions('po',p.number):''}</td>
+        <td>${window.DocLocks?window.DocLocks.rowActions('po',p.number):''}</td>
       </tr>`;
     }).join('');
 
@@ -8178,7 +8175,7 @@ input,select,textarea,button,table{font-family:inherit!important;}
 <script src="form_focus.js?v=20261128"></script>
 <script src="rfq_smart.js?v=20261129"></script>
 <script src="rfq_ui.js?v=20261129"></script>
-<script src="doc_locks.js?v=20261202"></script>
+<script src="doc_locks.js?v=20261203"></script>
 <script src="po_receipt_flow.js?v=20261129"></script>
 <script src="pinv_from_po.js?v=20261201"></script>
 <script src="doc_status.js?v=20261201"></script>

@@ -27,7 +27,7 @@
   }
   function pendingGrns() {
     var invoiced = new Set((g('invoices') || []).map(function (i) { return i.grn_number; }));
-    return grns().filter(function (x) { return x.invoice_status !== 'invoiced' && x.invoice_status !== 'opening' && !invoiced.has(x.grn_number); })
+    return grns().filter(function (x) { return x.invoice_status !== 'invoiced' && x.invoice_status !== 'opening' && x.invoice_status !== 'cancelled' && !invoiced.has(x.grn_number); })
       .sort(function (a, b) { return (b.po_number ? 1 : 0) - (a.po_number ? 1 : 0) || String(b.grn_date).localeCompare(String(a.grn_date)); });
   }
 

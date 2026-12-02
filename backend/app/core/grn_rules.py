@@ -80,4 +80,5 @@ def po_status(ordered: Dict[int, float], received: Dict[int, float], current: st
         return "received"
     if any(v > EPS for v in received.values()):
         return "partial"
-    return current
+    # لا استلام فعلي (مثلاً بعد إلغاء الاستلام): يعود الأمر «معتمداً» بدل بقائه مستلماً
+    return "approved" if current in ("partial", "received") else current

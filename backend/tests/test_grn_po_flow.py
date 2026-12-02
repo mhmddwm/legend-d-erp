@@ -48,8 +48,9 @@ class FakeUser:
     def __init__(self, uid, name, perms): self.id, self.full_name, self.role_rel = uid, name, FakeRole(perms)
 
 
-APPROVER = FakeUser(1, "المعتمِد", {"purchasing": ["view", "create", "edit", "approve"]})
+APPROVER = FakeUser(1, "المعتمِد", {"purchasing": ["view", "create", "edit", "delete", "approve"]})
 CLERK = FakeUser(2, "أمين المخزن", {"purchasing": ["view", "create"]})
+FULL = FakeUser(3, "مدير", {"purchasing": ["view", "create", "edit", "delete", "approve"]})
 current = {"user": APPROVER}
 
 
@@ -198,3 +199,63 @@ def test_delete_po_only_before_receipt(client):
     r = client.delete(f"/api/purchase-orders/{po3}")
     assert r.status_code == 409 and "تم الاستلام" in r.json()["detail"]
     assert any(p["po_number"] == po3 for p in client.get("/api/purchase-orders").json())
+
+
+# ---------- الحذف بالترتيب العكسي: استلام ← أمر شراء ----------
+def _item_qty(code):
+    d = Session(); q = float(d.query(M.Item).filter(M.Item.code == code).first().qty); d.close(); return q
+
+
+def test_cancel_grn_reverses_stock_and_reopens_po_then_po_deletable(client):
+    po = make_po(client)
+    g = grn(client, po, [L("A", 100), L("B", 50)]).json()["grn_number"]
+    assert _item_qty("A") == 100
+    r = client.post(f"/api/grn/{g}/cancel")
+    assert r.status_code == 200 and r.json()["invoice_status"] == "cancelled"
+    assert _item_qty("A") == 0 and _item_qty("B") == 0
+    o = [p for p in client.get("/api/purchase-orders").json() if p["po_number"] == po][0]
+    assert o["status"] == "approved" and [l["received_qty"] for l in o["lines"]] == [0, 0]
+    assert client.post(f"/api/grn/{g}/cancel").status_code == 400                    # لا يُلغى مرتين
+    assert client.delete(f"/api/purchase-orders/{po}").status_code == 200             # الآن يُحذف الأمر
+    listed = [x for x in client.get("/api/grn").json() if x["grn_number"] == g][0]
+    assert listed["invoice_status"] == "cancelled" and listed["po_number"] is None
+
+
+def test_cancel_partial_grn_goes_back_to_approved(client):
+    po = make_po(client)
+    g1 = grn(client, po, [L("A", 60)]).json()["grn_number"]
+    o = [p for p in client.get("/api/purchase-orders").json() if p["po_number"] == po][0]
+    assert o["status"] == "partial"
+    assert client.post(f"/api/grn/{g1}/cancel").status_code == 200
+    o = [p for p in client.get("/api/purchase-orders").json() if p["po_number"] == po][0]
+    assert o["status"] == "approved"
+    # بعد الإلغاء يمكن الاستلام الكامل من جديد (الإلغاء لا يُحتسب مستلماً)
+    assert grn(client, po, [L("A", 100), L("B", 50)]).status_code == 201
+
+
+def test_cancel_grn_blocked_when_invoiced_or_later_movement(client):
+    po = make_po(client)
+    g1 = grn(client, po, [L("A", 40)]).json()["grn_number"]
+    g2 = grn(client, po, [L("A", 30)]).json()["grn_number"]
+    r = client.post(f"/api/grn/{g1}/cancel")                                          # حركة لاحقة على نفس الصنف
+    assert r.status_code == 400 and "لاحقة" in r.json()["detail"]
+    assert client.post(f"/api/grn/{g2}/cancel").status_code == 200                    # الأحدث أولاً (ترتيب عكسي)
+    assert client.post(f"/api/grn/{g1}/cancel").status_code == 200
+    d = Session(); gg = d.query(M.GoodsReceipt).filter(M.GoodsReceipt.grn_number == g1).first(); gg.invoice_status = "invoiced"; d.commit(); d.close()
+    # (مفوتر بعد الإلغاء ليس واقعاً؛ نختبر الرفض على استلام جديد)
+    po2 = make_po(client)
+    g3 = grn(client, po2, [L("B", 10)]).json()["grn_number"]
+    d = Session(); gg = d.query(M.GoodsReceipt).filter(M.GoodsReceipt.grn_number == g3).first(); gg.invoice_status = "invoiced"; d.commit(); d.close()
+    r = client.post(f"/api/grn/{g3}/cancel")
+    assert r.status_code == 400 and "ألغِ الفاتورة" in r.json()["detail"]
+
+
+def test_cancelled_grn_cannot_be_edited_and_needs_permission(client):
+    po = make_po(client)
+    g = grn(client, po, [L("A", 10)]).json()["grn_number"]
+    current["user"] = CLERK
+    assert client.post(f"/api/grn/{g}/cancel").status_code == 403                    # بلا صلاحية «حذف»
+    current["user"] = FULL
+    assert client.post(f"/api/grn/{g}/cancel").status_code == 200
+    r = client.put(f"/api/grn/{g}", json={"grn_date": "2026-11-29", "supplier_code": "S1", "lines": [L("A", 5)]})
+    assert r.status_code == 400 and "ملغى" in r.json()["detail"]

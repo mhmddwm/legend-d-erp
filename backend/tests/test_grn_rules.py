@@ -64,6 +64,7 @@ def test_po_status_transitions():
     assert po_status(ORD, {1: 100, 2: 50}, "approved") == "received"
     assert po_status(ORD, {1: 120, 2: 50}, "approved") == "received"
     assert po_status(ORD, {1: 100}, "approved") == "partial"
+    assert po_status(ORD, {}, "received") == "approved" and po_status(ORD, {}, "partial") == "approved" and po_status(ORD, {}, "draft") == "draft"
 
 
 def test_cap_env(monkeypatch=None):

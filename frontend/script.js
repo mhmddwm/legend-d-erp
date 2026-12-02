@@ -3364,8 +3364,9 @@ function grnEsc(s){ return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&
 function getGrnInvoiceBadge(grn){
   const opening = grn && grn.invoice_status==='opening';
   const invoiced = grn && grn.invoice_status==='invoiced';
-  const color = opening ? '#1d4ed8' : (invoiced ? '#2e7d32' : '#b45309');
-  const text = opening ? 'رصيد افتتاحي' : (invoiced ? 'مفوترة' : 'لم تُفوتر بعد');
+  const cancelled = grn && grn.invoice_status==='cancelled';
+  const color = cancelled ? '#64748b' : (opening ? '#1d4ed8' : (invoiced ? '#2e7d32' : '#b45309'));
+  const text = cancelled ? 'ملغي' : (opening ? 'رصيد افتتاحي' : (invoiced ? 'مفوترة' : 'لم تُفوتر بعد'));
   return `<span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;background:${color}22;color:${color};border:1px solid ${color}55;">${text}</span>`;
 }
 
@@ -3436,6 +3437,7 @@ function renderGRNs(){
       <td>${grnEsc(wh?wh.code+' — '+wh.name:'-')}</td>
       <td>${fmt(g.total)}</td>
       <td>${getGrnInvoiceBadge(g)}</td>
+      <td>${window.DocLocks?window.DocLocks.grnActions(g):''}</td>
     </tr>`;
   }).join('');
 
@@ -3547,7 +3549,7 @@ function refreshPinvGrnOptions(){
   if(!sel) return;
   const current=sel.value;
   const invoicedGrnNumbers=new Set((invoices||[]).map(i=>i.grn_number));
-  const available=(grns||[]).filter(g=> g.invoice_status!=='invoiced' && g.invoice_status!=='opening' && !invoicedGrnNumbers.has(g.grn_number));
+  const available=(grns||[]).filter(g=> g.invoice_status!=='invoiced' && g.invoice_status!=='opening' && g.invoice_status!=='cancelled' && !invoicedGrnNumbers.has(g.grn_number));
   sel.innerHTML='<option value="">— اختر استلامًا —</option>' +
     available.map(g=>{
       const sup=(suppliers||[]).find(s=>s.code===g.supplier_code);
