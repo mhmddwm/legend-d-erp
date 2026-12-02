@@ -185,3 +185,16 @@ def test_po_keeps_tax_type_for_invoice(client):
     assert po["tax_type_code"] == "VAT15" and po["tax_calc_method"] == "exclusive"
     listed = [p for p in client.get("/api/purchase-orders").json() if p["po_number"] == po["po_number"]][0]
     assert listed["tax_type_code"] == "VAT15"
+
+
+def test_delete_po_only_before_receipt(client):
+    po = make_po(client, approve=False)
+    assert client.delete(f"/api/purchase-orders/{po}").status_code == 200          # مسودة: يُحذف
+    assert client.delete(f"/api/purchase-orders/{po}").status_code == 404
+    po2 = make_po(client)                                                          # معتمد بلا استلام: يُحذف
+    assert client.delete(f"/api/purchase-orders/{po2}").status_code == 200
+    po3 = make_po(client)
+    assert grn(client, po3, [L("A", 10)]).status_code == 201                       # بعد أي استلام: ممنوع
+    r = client.delete(f"/api/purchase-orders/{po3}")
+    assert r.status_code == 409 and "تم الاستلام" in r.json()["detail"]
+    assert any(p["po_number"] == po3 for p in client.get("/api/purchase-orders").json())

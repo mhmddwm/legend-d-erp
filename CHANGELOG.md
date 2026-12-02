@@ -211,3 +211,8 @@
 - Migration 040_po_tax.sql (run BEFORE deploying): purchase_orders.tax_type_code / tax_calc_method.
 - RFQ -> PO now saves the offer's tax type on the PO; the purchase invoice from a receipt pre-selects it (calc method exclusive, since PO prices/costs are pre-tax). Older POs fall back to the tax recorded in the local PO.
 - frontend/doc_status.js: PR / RFQ / PO lists show the real chain status (draft, sent, replies n/m, PO created, approved, partially received, received, invoiced) and each screen gets a bar with the saved-documents count and a jump-to-list button.
+
+## Purchase cycle locks (v44)
+- DELETE /api/purchase-orders/{n}: refused (409) once any receipt exists or status is partial/received. (+ test)
+- frontend/doc_locks.js: PR locked when linked to an RFQ/PO; RFQ locked when linked to a PO (no delete, no save of the form or of supplier offers, no second PO); PO locked after any receipt. Locked rows show "🔒 مقفل" + "نسخ". Copy: PR (new draft), RFQ (new draft, replies/offers cleared), PO (new draft PO saved on the server).
+- RFQ saved list now always visible at the bottom of the screen (tabs are now 3). PO list also shows server POs created from another browser. A PR whose RFQ/PO no longer exists reverts to draft.

@@ -525,6 +525,35 @@ def approve_purchase_order(
     return po
 
 
+@po_router.delete("/{po_number}")
+def delete_purchase_order(
+    po_number: str,
+    db: Session = Depends(get_db),
+):
+    """حذف أمر شراء: مسموح فقط قبل أي استلام. بعد الاستلام يُنسخ الأمر ولا يُحذف."""
+    po = db.query(PurchaseOrder).filter(PurchaseOrder.po_number == po_number).first()
+    if not po:
+        raise HTTPException(status_code=404, detail="أمر الشراء غير موجود")
+    grns = [
+        g[0]
+        for g in db.query(GoodsReceipt.grn_number).filter(GoodsReceipt.po_number == po_number).all()
+    ]
+    if grns or po.status in ("partial", "received"):
+        raise HTTPException(
+            status_code=409,
+            detail="لا يمكن حذف أمر الشراء: تم الاستلام عليه"
+            + (f" ({'، '.join(grns)})" if grns else "")
+            + ". يمكنك نسخه لإنشاء أمر جديد.",
+        )
+    try:
+        db.delete(po)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="تعذّر حذف أمر الشراء")
+    return {"deleted": po_number}
+
+
 @po_router.post("", response_model=PurchaseOrderOut, status_code=201)
 def create_purchase_order(
     payload: PurchaseOrderIn,

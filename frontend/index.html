@@ -6297,6 +6297,7 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
     setRFQs(arr); renderRfqList(); return data;
   }
   window.saveRfqSupplierOffer=function(){
+    if(window.DocLocks&&window.DocLocks.blockIfLocked('rfq',(document.getElementById('rfqNumber')?.value||'').trim())) return;
     const i=activeOfferSupplierIndex; if(i==null || !rfqSuppliers[i])return; const meta=ensureSupplierOfferStruct(i); if(!meta)return;
     readOfferInputsForActiveSupplier();
     ['ReceivedDate','ValidUntil','LeadTime','DeliveryDate','PaymentTerms','Currency','Shipping','Note'].forEach(suf=>{const id='rfqOffer'+suf; const el=document.getElementById(id); if(el){const k=suf.charAt(0).toLowerCase()+suf.slice(1); meta[k]=el.value;}});
@@ -6404,9 +6405,10 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
     box.innerHTML=html; window.showRfqPurchaseIntelligence(0); card.scrollIntoView({behavior:'smooth',block:'start'});
   };
   window.handleRfqAttachments=function(files){rfqAttachments=[...rfqAttachments,...Array.from(files||[]).map(f=>({name:f.name,size:f.size,date:new Date().toISOString()}))]; document.getElementById('rfqAttachmentsList').innerHTML=rfqAttachments.map(f=>`<div class="pr-file-row"><span>📎 ${esc(f.name)}</span><small>${Math.round((f.size||0)/1024)} KB</small></div>`).join('');};
-  window.saveRfqDraft=function(){syncRfqLines();syncRfqSuppliers(); syncAddedRfqLinesToPurchaseRequest(); const msg=document.getElementById('rfqMsg'); if(msg){msg.style.color='';msg.textContent='';} const title=(document.getElementById('rfqTitle')?.value||'').trim(); if(!title){if(msg)msg.textContent='عنوان طلب عرض السعر مطلوب';return;} const lines=rfqLines.filter(l=>l.productName&&Number(l.qty)>0); if(!lines.length){if(msg)msg.textContent='يجب إضافة منتج واحد على الأقل';return;} const sups=rfqSuppliers.filter(s=>s.supplierName); if(!sups.length){if(msg)msg.textContent='يجب إضافة مورد واحد على الأقل';return;} const num=(document.getElementById('rfqNumber')?.value||nextRFQ()).trim(); const data={number:num,title,status:document.getElementById('rfqStatusBadge')?.textContent||'مسودة',date:document.getElementById('rfqDate')?.value||today(),deadline:document.getElementById('rfqDeadline')?.value||'',creator:document.getElementById('rfqCreator')?.value||'المستخدم الحالي',prRef:document.getElementById('rfqPrRef')?.value||'',shortNote:document.getElementById('rfqShortNote')?.value||'',lines,suppliers:sups,notes:document.getElementById('rfqNotes')?.value||'',attachments:rfqAttachments,updatedAt:new Date().toISOString()}; let arr=getRFQs(); const ix=arr.findIndex(x=>String(x.number)===String(num)); if(ix>=0)arr[ix]=Object.assign(arr[ix],data); else{arr.unshift(data); bumpRFQ();} setRFQs(arr); renderRfqList(); if(msg){msg.style.color='#166534';msg.textContent='تم حفظ طلب عرض السعر وظهر في القائمة أسفل الشاشة';} setTimeout(resetRfqForm,350);};
+  window.saveRfqDraft=function(){ if(window.DocLocks&&window.DocLocks.blockIfLocked('rfq',(document.getElementById('rfqNumber')?.value||'').trim(),document.getElementById('rfqMsg'))) return; syncRfqLines();syncRfqSuppliers(); syncAddedRfqLinesToPurchaseRequest(); const msg=document.getElementById('rfqMsg'); if(msg){msg.style.color='';msg.textContent='';} const title=(document.getElementById('rfqTitle')?.value||'').trim(); if(!title){if(msg)msg.textContent='عنوان طلب عرض السعر مطلوب';return;} const lines=rfqLines.filter(l=>l.productName&&Number(l.qty)>0); if(!lines.length){if(msg)msg.textContent='يجب إضافة منتج واحد على الأقل';return;} const sups=rfqSuppliers.filter(s=>s.supplierName); if(!sups.length){if(msg)msg.textContent='يجب إضافة مورد واحد على الأقل';return;} const num=(document.getElementById('rfqNumber')?.value||nextRFQ()).trim(); const data={number:num,title,status:document.getElementById('rfqStatusBadge')?.textContent||'مسودة',date:document.getElementById('rfqDate')?.value||today(),deadline:document.getElementById('rfqDeadline')?.value||'',creator:document.getElementById('rfqCreator')?.value||'المستخدم الحالي',prRef:document.getElementById('rfqPrRef')?.value||'',shortNote:document.getElementById('rfqShortNote')?.value||'',lines,suppliers:sups,notes:document.getElementById('rfqNotes')?.value||'',attachments:rfqAttachments,updatedAt:new Date().toISOString()}; let arr=getRFQs(); const ix=arr.findIndex(x=>String(x.number)===String(num)); if(ix>=0)arr[ix]=Object.assign(arr[ix],data); else{arr.unshift(data); bumpRFQ();} setRFQs(arr); renderRfqList(); if(msg){msg.style.color='#166534';msg.textContent='تم حفظ طلب عرض السعر وظهر في القائمة أسفل الشاشة';} setTimeout(resetRfqForm,350);};
   window.openRfqByNumber=function(num){const r=getRFQs().find(x=>String(x.number)===String(num)); if(!r)return; const set=(id,v)=>{const e=document.getElementById(id); if(e)e.value=v||'';}; set('rfqTitle',r.title); set('rfqNumber',r.number); set('rfqDate',r.date); set('rfqDeadline',r.deadline); set('rfqCreator',r.creator); set('rfqPrRef',r.prRef); set('rfqShortNote',r.shortNote); set('rfqNotes',r.notes); rfqLines=(r.lines||[]).map(x=>Object.assign({},x)); rfqSuppliers=(r.suppliers||[]).map(x=>Object.assign({},x)); rfqAttachments=r.attachments||[]; document.getElementById('rfqStatusBadge').textContent=r.status||'مسودة'; renderRfqLines(); renderRfqSuppliers(); document.getElementById('rfqAttachmentsList').innerHTML=rfqAttachments.map(f=>`<div class="pr-file-row"><span>📎 ${esc(f.name)}</span><small>${Math.round((f.size||0)/1024)} KB</small></div>`).join(''); document.querySelector('#panel-quotation_request .rfq-page')?.scrollIntoView({behavior:'smooth',block:'start'});};
-  window.deleteRfqByNumber=function(num){if(!confirm('هل تريد حذف طلب عرض السعر؟'))return; setRFQs(getRFQs().filter(x=>String(x.number)!==String(num))); renderRfqList();};
+  window.deleteRfqByNumber=function(num){window.DocLocks.deleteRow('rfq',num);};
+  window.copyRfqByNumber=function(num){const arr=getRFQs(); const src=arr.find(x=>String(x.number)===String(num)); if(!src)return; const c=JSON.parse(JSON.stringify(src)); c.number=nextRFQ(); bumpRFQ(); c.title=(src.title||'')+' (نسخة)'; c.status='مسودة'; c.date=today(); c.createdAt=new Date().toISOString(); c.updatedAt=c.createdAt; (c.suppliers||[]).forEach(s=>{s.status='لم يرسل'; s.sentDate=''; s.reply='لم يصل الرد'; s.replyDate=''; s.offer=[]; delete s.offerMeta;}); arr.unshift(c); setRFQs(arr); renderRfqList(); alert('تم إنشاء '+c.number+' نسخةً من '+num+' (مسودة، دون ردود موردين).');};
   window.resetRfqForm=function(){['rfqTitle','rfqDeadline','rfqPrRef','rfqShortNote','rfqNotes'].forEach(id=>{const e=document.getElementById(id); if(e)e.value='';}); const n=document.getElementById('rfqNumber'); if(n)n.value=nextRFQ(); const d=document.getElementById('rfqDate'); if(d)d.value=today(); const c=document.getElementById('rfqCreator'); if(c&&!c.value)c.value='المستخدم الحالي'; document.getElementById('rfqStatusBadge')&&(document.getElementById('rfqStatusBadge').textContent='مسودة'); rfqLines=[{productCode:'',productName:'',qty:1,unit:''}]; rfqSuppliers=[{supplierCode:'',supplierName:'',status:'لم يرسل',sentDate:'',reply:'لم يصل الرد',offer:[]}]; rfqAttachments=[]; const al=document.getElementById('rfqAttachmentsList'); if(al)al.innerHTML=''; const oc=document.getElementById('rfqOfferCard'); if(oc)oc.style.display='none'; const cc=document.getElementById('rfqCompareCard'); if(cc)cc.style.display='none'; populateRfqPrRefs(); renderRfqLines(); renderRfqSuppliers(); renderRfqList();};
   window.printRfq=function(){window.print();};
   document.addEventListener('click',function(e){if(!e.target.closest('.rfq-supplier-row'))document.querySelectorAll('.rfq-supplier-suggest').forEach(b=>b.style.display='none'); if(!e.target.closest('.rfq-lines-table'))document.querySelectorAll('.rfq-product-suggest').forEach(b=>b.style.display='none');});
@@ -6426,6 +6428,7 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
   /* ===== v40: إنشاء أمر الشراء من RFQ يُحفظ في الخادم (وحدة أساسية، سعر قبل الضريبة) ===== */
   window.createPurchaseOrderFromSupplierIndex=async function(idx,opts={}){
     if(window.__poCreating)return;
+    {const _rn=(document.getElementById('rfqNumber')?.value||'').trim(); const _li=window.DocLocks?window.DocLocks.info('rfq',_rn):{locked:false}; if(_li.locked){alert('طلب عرض السعر '+_rn+' مرتبط بأمر الشراء '+_li.links.join('، ')+' ولا يُنشأ له أمر آخر.\nانسخ الطلب (من قائمة طلبات عروض الأسعار) لإنشاء أمر جديد.');return;}}
     const sup=rfqSuppliers[idx];
     if(!sup){alert('المورد غير موجود.');return;}
     const complete=offerCompletion(idx);
@@ -6725,7 +6728,7 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
   };
   function poIntelHtml(line){const h=productHistory(line||{}); return `<h3>تحليل سعر المنتج</h3><p class="hint">${esc(line?.productName||'اختر منتجًا من الجدول')}</p><div class="po-intel-kpis"><div><small>آخر سعر شراء</small><b>${fmt(h.last)}</b></div><div><small>متوسط بدون ضريبة</small><b>${fmt(h.avg)}</b></div><div><small>متوسط شامل الضريبة</small><b>${fmt(h.avgTax)}</b></div><div><small>أقل / أعلى سعر</small><b>${fmt(h.min)} / ${fmt(h.max)}</b></div><div><small>آخر 3 أسعار</small><b>${h.last3.map(fmt).join(' - ')}</b></div><div><small>نسبة التغير</small><b>${h.change>=0?'+':''}${h.change.toFixed(1)}%</b></div></div><div class="po-ai-note">${Math.abs(h.change)>10?'🔴 السعر يحتاج مراجعة قبل الاعتماد':'🟢 السعر ضمن النطاق الطبيعي مقارنة بسجل الشراء'}</div>`;}
   window.renderPoIntel=function(poNum,lineIdx){const po=readArr('purchase_orders_demo').find(p=>String(p.number)===String(poNum)); if(!po)return; const pnl=document.getElementById('poIntelPanel'); if(pnl)pnl.innerHTML=poIntelHtml((po.lines||[])[lineIdx]);};
-  window.saveCurrentPurchaseOrder=function(){alert('تم حفظ أمر الشراء تجريبيًا.');};
+  window.saveCurrentPurchaseOrder=function(){alert('أمر الشراء محفوظ في النظام عند إنشائه. لتغيير بنوده أنشئ نسخة منه (زر «نسخ» في القائمة).');};
   window.printPurchaseOrder=function(){window.print();};
   const oldActivate=window.activateTab;
   if(typeof oldActivate==='function' && !oldActivate.__po001){window.activateTab.__po001=true;}
@@ -7432,6 +7435,7 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
     document.querySelector('#panel-purchase_request .purchase-request-page')?.scrollIntoView({behavior:'smooth',block:'start'});
   };
   window.deletePurchaseRequestByNumber=function(num){
+    if(window.DocLocks&&window.DocLocks.blockIfLocked('pr',num)) return;
     if(!confirm('هل تريد حذف طلب الشراء المحدد؟')) return;
     setRequests(getRequests().filter(x=>String(x.number)!==String(num))); renderPurchaseRequestsList();
   };
@@ -7449,6 +7453,7 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
     const title=val('prTitle'); if(!title){if(msg)msg.textContent='عنوان الطلب مطلوب'; return;}
     const lines=(window.prLines||[]).filter(l=>String(l.productName||'').trim() && Number(l.qty)>0); if(!lines.length){if(msg)msg.textContent='أضف منتجًا واحدًا على الأقل'; return;}
     const number=val('prNumber')||readSeq();
+    if(window.DocLocks&&window.DocLocks.blockIfLocked('pr',number,msg)) return;
     const data={number,title,date:val('prDate')||today(),dueDate:val('prDueDate'),creator:val('prCreator')||'المستخدم الحالي',status:'مسودة',lines,notes:val('prNotes'),attachments:window.prAttachments||[],updatedAt:new Date().toISOString(),createdAt:new Date().toISOString()};
     let arr=getRequests(); const existing=arr.findIndex(x=>String(x.number)===String(number)); if(existing>=0){data.createdAt=arr[existing].createdAt||data.createdAt; arr[existing]=data;} else {arr.unshift(data); bumpSeq();}
     setRequests(arr); renderPurchaseRequestsList(); if(msg){msg.style.color='#166534';msg.textContent='تم حفظ طلب الشراء وظهر في قائمة الطلبات أسفل الشاشة';}
@@ -7750,10 +7755,9 @@ input,select,textarea,button,table{font-family:inherit!important;}
   };
   window.bulkDeletePr=function(){
     if(!prSelected.size) return;
-    if(!confirm(`هل تريد حذف ${prSelected.size} طلب/طلبات شراء محددة؟`)) return;
-    let arr=getPRs().filter(x=>!prSelected.has(String(x.number)));
-    setPRs(arr); prSelected.clear(); window.renderPurchaseRequestsList();
+    window.DocLocks.deleteSelected('pr',[...prSelected]);
   };
+  window.copyPurchaseRequestByNumber=function(num){ prSelected.clear(); prSelected.add(String(num)); window.bulkCopyPr(); };
   window.bulkConvertPrToRfq=function(){
     const nums=[...prSelected]; if(!nums.length) return;
     let arr=getPRs();
@@ -7818,7 +7822,7 @@ input,select,textarea,button,table{font-family:inherit!important;}
         <td><div class="pr-mini-actions">
           <button onclick="openPurchaseRequestByNumber('${esc(r.number||'')}')">عرض</button>
           <button class="send-rfq-btn" onclick="window.sendPurchaseRequestToRFQ('${esc(r.number||'')}')">إرسال لطلب عرض سعر</button>
-          <button onclick="deletePurchaseRequestByNumber('${esc(r.number||'')}')">حذف</button>
+          ${window.DocLocks?window.DocLocks.rowActions('pr',r.number):''}
         </div></td>
       </tr>`;
     }).join('');
@@ -7928,9 +7932,7 @@ input,select,textarea,button,table{font-family:inherit!important;}
   };
   window.bulkDeleteRfq=function(){
     if(!rfqSelected.size) return;
-    if(!confirm(`هل تريد حذف ${rfqSelected.size} طلب/طلبات عرض سعر محددة؟`)) return;
-    let arr=getRFQs().filter(x=>!rfqSelected.has(String(x.number)));
-    setRFQs(arr); rfqSelected.clear(); window.renderRfqList();
+    window.DocLocks.deleteSelected('rfq',[...rfqSelected]);
   };
   window.bulkSendRfqToPo=function(){
     if(rfqSelected.size!==1){ alert('يرجى تحديد طلب عرض سعر واحد فقط لإرساله إلى أمر شراء.'); return; }
@@ -7976,7 +7978,7 @@ input,select,textarea,button,table{font-family:inherit!important;}
         <td><span class="rfq-status-pill">${esc(r.status||'مسودة')}</span></td>
         <td><div class="rfq-mini-actions">
           <button onclick="openRfqByNumber('${esc(r.number)}')">عرض</button>
-          <button onclick="deleteRfqByNumber('${esc(r.number)}')">حذف</button>
+          ${window.DocLocks?window.DocLocks.rowActions('rfq',r.number):''}
         </div></td>
       </tr>`;
     }).join('');
@@ -8092,9 +8094,7 @@ input,select,textarea,button,table{font-family:inherit!important;}
   };
   window.bulkDeletePo=function(){
     if(!poSelected.size) return;
-    if(!confirm(`هل تريد حذف ${poSelected.size} أمر/أوامر شراء محددة؟`)) return;
-    let arr=getPOs().filter(x=>!poSelected.has(String(x.number)));
-    setPOs(arr); poSelected.clear(); window.renderPurchaseOrders();
+    window.DocLocks.deleteSelected('po',[...poSelected]);
   };
 
   const prevRender=window.renderPurchaseOrders;
@@ -8132,7 +8132,7 @@ input,select,textarea,button,table{font-family:inherit!important;}
         <td>${esc(p.supplierName||'-')}</td><td>${esc(p.sourcePR||'-')}</td><td>${esc(p.sourceRFQ||'-')}</td>
         <td>${fmtDate(p.date)}</td><td><span class="po-status-pill">${esc(p.status||'مسودة')}</span></td>
         <td><b>${fmtNum(p.total)} ${esc(p.currency||'SAR')}</b></td>
-        <td><button class="btn secondary" onclick="openPurchaseOrderByNumber('${esc(p.number)}')">عرض</button></td>
+        <td><button class="btn secondary" onclick="openPurchaseOrderByNumber('${esc(p.number)}')">عرض</button> ${window.DocLocks?window.DocLocks.rowActions('po',p.number):''}</td>
       </tr>`;
     }).join('');
 
@@ -8178,6 +8178,7 @@ input,select,textarea,button,table{font-family:inherit!important;}
 <script src="form_focus.js?v=20261128"></script>
 <script src="rfq_smart.js?v=20261129"></script>
 <script src="rfq_ui.js?v=20261129"></script>
+<script src="doc_locks.js?v=20261202"></script>
 <script src="po_receipt_flow.js?v=20261129"></script>
 <script src="pinv_from_po.js?v=20261201"></script>
 <script src="doc_status.js?v=20261201"></script>

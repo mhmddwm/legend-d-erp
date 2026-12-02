@@ -45,6 +45,7 @@
       var po = poBy('sourcePR', r.number), lab = null;
       if (po) lab = po.status === 'مسودة' ? 'تم إنشاء أمر شراء' : 'أمر شراء ' + po.status;
       else if (rfqs.some(function (x) { return String(x.prRef) === String(r.number); })) lab = 'تم التحويل إلى عرض سعر';
+      else if (r.status && r.status !== 'مسودة' && (r.status === 'تم التحويل إلى عرض سعر' || r.status === 'تم إنشاء أمر شراء' || String(r.status).indexOf('أمر شراء') === 0)) lab = 'مسودة';   // لم يعد مرتبطًا بأي مستند لاحق
       if (lab && r.status !== lab) { r.status = lab; changes.pr++; }
     });
     return changes;
@@ -54,8 +55,13 @@
     if (running) return; running = true;
     try {
       try { serverPOs = await api('GET', '/api/purchase-orders'); } catch (e) { }
+      if (window.DocLocks) window.DocLocks.setServerPOs(serverPOs);
       var prs = read(KEYS.pr), rfqs = read(KEYS.rfq), pos = read(KEYS.po);
+      var have = {}; pos.forEach(function (p) { have[String(p.number)] = 1; });
+      var added = 0;   // أوامر موجودة في الخادم وغير موجودة في هذا المتصفح (أُنشئت من جهاز آخر)
+      if (window.DocLocks) (serverPOs || []).forEach(function (sp) { if (!have[sp.po_number]) { pos.unshift(window.DocLocks.stubFromServer(sp)); added++; } });
       var c = derive(prs, rfqs, pos, serverPOs, g('grns') || [], g('invoices') || []);
+      c.po += added;
       if (c.pr) write(KEYS.pr, prs); if (c.rfq) write(KEYS.rfq, rfqs); if (c.po) write(KEYS.po, pos);
       if (c.pr && typeof window.renderPurchaseRequestsList === 'function') try { window.renderPurchaseRequestsList(); } catch (e) { }
       if (c.rfq && typeof window.renderRfqList === 'function') try { window.renderRfqList(); } catch (e) { }
@@ -86,10 +92,9 @@
     });
   }
   window.docBarGo = function (id) {
-    if (id === 'rfq' && typeof window.rfqUiShowStep === 'function') window.rfqUiShowStep('records', true);
     var s = SCREENS.filter(function (x) { return x.id === id; })[0];
     var el = s && s.list ? document.querySelector(s.list) : document.getElementById('rfqSavedBody');
-    if (el) setTimeout(function () { (el.closest('.formcard') || el).scrollIntoView({ behavior: 'smooth', block: 'start' }); }, id === 'rfq' ? 120 : 0);
+    if (el) setTimeout(function () { (el.closest('.formcard') || el).scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 0);
   };
 
   var css = document.createElement('style');
