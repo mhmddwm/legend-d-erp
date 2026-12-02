@@ -611,6 +611,8 @@ def create_purchase_order(
             supplier_code=payload.supplier_code,
             status="draft",
             total=0,
+            source_pr=(payload.source_pr or None),
+            source_rfq=(payload.source_rfq or None),
             tax_type_code=(payload.tax_type_code or None),
             tax_calc_method=(payload.tax_calc_method or "exclusive"),
         )

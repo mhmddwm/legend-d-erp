@@ -224,3 +224,10 @@
 - Locked documents explain the order: "الفاتورة PI-… ← الاستلام GRN-… ← أمر الشراء … ← عرض السعر … ← ثم الطلب".
 - New professional action buttons in the PR / RFQ / PO lists (view, send-to-RFQ, copy, delete / lock) and a "إجراءات" column with cancel in the receipts list.
 - Tests: +4 backend (68 total).
+
+## Purchase requests + RFQs stored in the database (v46)  — run migration 041 BEFORE deploying
+- database/migrations/041_purchase_documents.sql: purchase_documents (JSON per document, version, client uid) + purchase_orders.source_pr / source_rfq.
+- backend/app/routers/purchase_docs.py: GET/POST/DELETE /api/purchase-docs/{pr|rfq}. Server enforces the locks: a PR linked to an RFQ/PO, or an RFQ linked to a PO, can't be deleted or edited (status-only changes allowed). Edit needs purchasing:edit, delete needs purchasing:delete. Duplicate numbers between users are renumbered by the server. Optimistic version check.
+- RFQ -> PO now records source_pr / source_rfq on the PO, so the chain is visible from any browser.
+- frontend/doc_sync.js: keeps the existing screens unchanged but makes the server the source of truth (pull on load / tab open, push local changes, restore + explain on rejection, one-time import of legacy browser-only documents, counters raised above the server max).
+- Tests: +6 backend (74 total).

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import (
     Column, String, Numeric, Boolean, Date, DateTime, Integer,
-    ForeignKey, CheckConstraint, UniqueConstraint, Text, func
+    ForeignKey, CheckConstraint, UniqueConstraint, Text, JSON, func
 )
 from sqlalchemy.orm import relationship
 from app.database import Base
@@ -387,6 +387,8 @@ class PurchaseOrder(Base):
 
     approved_by = Column(String(80))
     approved_at = Column(DateTime(timezone=True))
+    source_pr = Column(String(40))
+    source_rfq = Column(String(40))
     tax_type_code = Column(String(30))
     tax_calc_method = Column(String(12), nullable=False, default="exclusive")
 
@@ -994,3 +996,24 @@ class AccountSetting(Base):
     key = Column(String(60), primary_key=True)
     value = Column(String(100), nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+# ================= PURCHASE DOCUMENTS (PR / RFQ) =================
+class PurchaseDocument(Base):
+    __tablename__ = "purchase_documents"
+    __table_args__ = (
+        UniqueConstraint("doc_type", "doc_number", name="uq_purchase_documents_type_number"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    doc_type = Column(String(10), nullable=False, index=True)
+    doc_number = Column(String(40), nullable=False)
+    client_uid = Column(String(60))
+    status = Column(String(120))
+    title = Column(String(300))
+    payload = Column(JSON, nullable=False, default=dict)
+    version = Column(Integer, nullable=False, default=1)
+    created_by = Column(String(80))
+    updated_by = Column(String(80))
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now())

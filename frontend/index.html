@@ -6455,7 +6455,7 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
     try{
       const sysTax=(typeof taxTypes!=='undefined'&&Array.isArray(taxTypes))?taxTypes:[];
       const tt=taxRate>0?(sysTax.find(x=>Number(x.rate)===taxRate&&/القيمة|VAT/i.test((x.name_ar||'')+' '+x.code))||sysTax.find(x=>Number(x.rate)===taxRate)):null;
-      const created=await api('POST','/api/purchase-orders',{po_date:today(),supplier_code:supplierCode,tax_type_code:tt?tt.code:null,tax_calc_method:'exclusive',lines:serverLines});
+      const created=await api('POST','/api/purchase-orders',{po_date:today(),supplier_code:supplierCode,tax_type_code:tt?tt.code:null,tax_calc_method:'exclusive',source_pr:sourcePR||null,source_rfq:sourceRFQ||null,lines:serverLines});
       num=created.po_number;
     }catch(e){
       window.__poCreating=false;
@@ -8176,6 +8176,7 @@ input,select,textarea,button,table{font-family:inherit!important;}
 <script src="rfq_smart.js?v=20261129"></script>
 <script src="rfq_ui.js?v=20261129"></script>
 <script src="doc_locks.js?v=20261203"></script>
+<script src="doc_sync.js?v=20261204"></script>
 <script src="po_receipt_flow.js?v=20261129"></script>
 <script src="pinv_from_po.js?v=20261201"></script>
 <script src="doc_status.js?v=20261201"></script>

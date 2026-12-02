@@ -22,11 +22,19 @@
 
   async function refreshServer() { try { serverPOs = await api('GET', '/api/purchase-orders'); } catch (e) { } return serverPOs; }
 
+  /* أوامر الشراء: السجل المحلي + أوامر الخادم (مع مراجع المصدر) دون تكرار */
+  function allPOs() {
+    var local = read(KEYS.po), have = {}; local.forEach(function (p) { have[String(p.number)] = 1; });
+    var extra = serverPOs.filter(function (p) { return !have[p.po_number]; }).map(function (p) { return { number: p.po_number, sourcePR: p.source_pr || '', sourceRFQ: p.source_rfq || '' }; });
+    local = local.map(function (p) { var s = serverPOs.filter(function (x) { return x.po_number === String(p.number); })[0]; return s ? Object.assign({}, p, { sourcePR: p.sourcePR || s.source_pr || '', sourceRFQ: p.sourceRFQ || s.source_rfq || '' }) : p; });
+    return local.concat(extra);
+  }
+
   /* ---------- سلسلة المستندات اللاحقة ---------- */
   var ACTIVE = function (x) { return String(x.status || '').toLowerCase() !== 'cancelled'; };
   function downstream(type, num) {
     num = String(num);
-    var rfqs = read(KEYS.rfq), pos = read(KEYS.po), grns = (g('grns') || []).filter(function (x) { return x.invoice_status !== 'cancelled'; }), invs = (g('invoices') || []).filter(ACTIVE);
+    var rfqs = read(KEYS.rfq), pos = allPOs(), grns = (g('grns') || []).filter(function (x) { return x.invoice_status !== 'cancelled'; }), invs = (g('invoices') || []).filter(ACTIVE);
     var chain = { rfq: [], po: [], grn: [], inv: [] };
     if (type === 'pr') chain.rfq = rfqs.filter(function (x) { return String(x.prRef) === num; }).map(function (x) { return x.number; });
     var rfqNums = type === 'rfq' ? [num] : chain.rfq;
@@ -96,7 +104,7 @@
       var it = items.filter(function (i) { return i.id === l.item_id; })[0];
       return { productCode: it ? it.code : '', productName: it ? it.name : 'صنف ' + l.item_id, qty: l.qty, unit: it ? (it.unit || '') : '', unitPrice: l.unit_price, discount: 0, taxName: '', taxRate: 0, taxIncluded: 'غير متضمنة', total: l.qty * l.unit_price };
     });
-    return { number: po.po_number, serverSynced: true, sourcePR: '', sourceRFQ: '', supplierName: sup ? sup.name : po.supplier_code, supplierCode: po.supplier_code, date: po.po_date, expectedDelivery: '', status: 'مسودة', currency: 'SAR', paymentTerms: '', deliveryTerms: '', lines: lines, subtotal: po.total, tax: 0, total: po.total, decision: {}, attachments: [], notes: '', createdBy: 'الخادم', createdAt: new Date().toISOString() };
+    return { number: po.po_number, serverSynced: true, sourcePR: po.source_pr || '', sourceRFQ: po.source_rfq || '', supplierName: sup ? sup.name : po.supplier_code, supplierCode: po.supplier_code, date: po.po_date, expectedDelivery: '', status: 'مسودة', currency: 'SAR', paymentTerms: '', deliveryTerms: '', lines: lines, subtotal: po.total, tax: 0, total: po.total, decision: {}, attachments: [], notes: '', createdBy: 'الخادم', createdAt: new Date().toISOString() };
   }
   async function copyPo(num) {
     await refreshServer();

@@ -28,6 +28,7 @@ from app.routers import (
     service_catalog,
     account_settings,
     ai_insights,
+    purchase_docs,
 )
 
 
@@ -342,6 +343,11 @@ FRONTEND_DIR = BASE_DIR / "frontend"
 # AI insights (RFQ)
 app.include_router(
     ai_insights.router,
+    dependencies=PROTECTED,
+)
+
+app.include_router(
+    purchase_docs.router,
     dependencies=PROTECTED,
 )
 
