@@ -68,7 +68,7 @@ def client():
     db.commit(); db.close()
 
     app = FastAPI()
-    app.include_router(purchasing.po_router); app.include_router(purchasing.grn_router)
+    app.include_router(purchasing.po_router); app.include_router(purchasing.grn_router); app.include_router(purchasing.pinv_router)
     def _db():
         d = Session()
         try: yield d
@@ -259,3 +259,52 @@ def test_cancelled_grn_cannot_be_edited_and_needs_permission(client):
     assert client.post(f"/api/grn/{g}/cancel").status_code == 200
     r = client.put(f"/api/grn/{g}", json={"grn_date": "2026-11-29", "supplier_code": "S1", "lines": [L("A", 5)]})
     assert r.status_code == 400 and "ملغى" in r.json()["detail"]
+
+
+# ---------- الحذف النهائي للملغى (بيئات التجربة فقط) ----------
+def _seed_invoice(grn_number, status="cancelled", number="INV-T1"):
+    d = Session()
+    entry = M.JournalEntry(entry_date=datetime.date.today(), description="t", status="cancelled", source_type="purchase_invoice")
+    d.add(entry); d.flush()
+    d.add(mk(M.PurchaseInvoice, inv_number=number, supplier_code="S1", grn_number=grn_number, status=status, total=10, journal_entry_id=entry.id))
+    d.commit(); eid = entry.id; d.close(); return eid
+
+
+def test_purge_disabled_by_default_and_only_for_cancelled(client, monkeypatch):
+    monkeypatch.delenv("ALLOW_PURGE_CANCELLED", raising=False)
+    po = make_po(client)
+    g = grn(client, po, [L("A", 10)]).json()["grn_number"]
+    assert client.get("/api/grn/policy").json()["purge_enabled"] is False
+    assert client.delete(f"/api/grn/{g}/purge").status_code == 403                    # غير مفعّل
+    monkeypatch.setenv("ALLOW_PURGE_CANCELLED", "true")
+    assert client.get("/api/grn/policy").json()["purge_enabled"] is True
+    r = client.delete(f"/api/grn/{g}/purge")
+    assert r.status_code == 400 and "الملغى" in r.json()["detail"]                    # نشط: لا يُحذف نهائياً
+    assert client.post(f"/api/grn/{g}/cancel").status_code == 200
+    assert client.delete(f"/api/grn/{g}/purge").status_code == 200
+    assert [x for x in client.get("/api/grn").json() if x["grn_number"] == g] == []
+    assert client.delete(f"/api/purchase-orders/{po}").status_code == 200
+
+
+def test_purge_invoice_and_grn_in_reverse_order(client, monkeypatch):
+    monkeypatch.setenv("ALLOW_PURGE_CANCELLED", "1")
+    po = make_po(client)
+    g = grn(client, po, [L("A", 10)]).json()["grn_number"]
+    assert client.post(f"/api/grn/{g}/cancel").status_code == 200
+    eid = _seed_invoice(g)                                   # فاتورة ملغاة مرتبطة بالاستلام الملغى
+    assert client.delete(f"/api/grn/{g}/purge").status_code == 409                    # الفاتورة أولاً
+    assert client.delete("/api/purchase-invoices/INV-T1/purge").status_code == 200
+    d = Session(); assert d.query(M.JournalEntry).filter(M.JournalEntry.id == eid).first() is None; d.close()
+    assert client.delete(f"/api/grn/{g}/purge").status_code == 200
+
+
+def test_purge_invoice_rules(client, monkeypatch):
+    monkeypatch.setenv("ALLOW_PURGE_CANCELLED", "true")
+    po = make_po(client)
+    g = grn(client, po, [L("A", 10)]).json()["grn_number"]
+    _seed_invoice(g, status="posted", number="INV-T2")
+    r = client.delete("/api/purchase-invoices/INV-T2/purge")
+    assert r.status_code == 400 and "الملغاة" in r.json()["detail"]
+    assert client.delete("/api/purchase-invoices/NOPE/purge").status_code == 404
+    current["user"] = CLERK
+    assert client.delete("/api/purchase-invoices/INV-T2/purge").status_code == 403    # بلا صلاحية «حذف»

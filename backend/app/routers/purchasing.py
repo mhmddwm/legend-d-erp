@@ -1,3 +1,4 @@
+import os
 from datetime import date, datetime
 from typing import Optional
 
@@ -436,6 +437,20 @@ def _user_label(user) -> str:
     )
 
 
+def _purge_enabled() -> bool:
+    """الحذف النهائي للمستندات الملغاة (لبيئات التجربة فقط): يُفعَّل بالمتغير ALLOW_PURGE_CANCELLED=true."""
+    return os.getenv("ALLOW_PURGE_CANCELLED", "").strip().lower() in ("1", "true", "yes")
+
+
+def _drop_cancelled_entry(db: Session, entry_id) -> None:
+    if not entry_id:
+        return
+    entry = db.query(JournalEntry).filter(JournalEntry.id == entry_id).first()
+    if entry and entry.status == "cancelled":
+        db.query(JournalEntryLine).filter(JournalEntryLine.entry_id == entry.id).delete()
+        db.delete(entry)
+
+
 def _can_approve(user) -> bool:
     return bool(user) and has_permission(user_permissions(user), "purchasing", "approve")
 
@@ -666,6 +681,7 @@ def grn_policy(current_user=Depends(get_current_user)):
     return {
         "over_receipt_max_pct": over_receipt_cap_pct(),
         "can_approve_exceptions": _can_approve(current_user),
+        "purge_enabled": _purge_enabled(),
     }
 
 
@@ -1264,6 +1280,36 @@ def cancel_grn(
         raise
 
 
+@grn_router.delete("/{grn_number}/purge")
+def purge_cancelled_grn(
+    grn_number: str,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_permission("purchasing", "delete")),
+):
+    """حذف نهائي لإذن استلام **ملغى** (لبيئات التجربة). معطّل افتراضياً ويُفعَّل بـ ALLOW_PURGE_CANCELLED."""
+    if not _purge_enabled():
+        raise HTTPException(status_code=403, detail="الحذف النهائي غير مفعّل على هذا النظام")
+    grn = db.query(GoodsReceipt).filter(GoodsReceipt.grn_number == grn_number).first()
+    if not grn:
+        raise HTTPException(status_code=404, detail="إذن الاستلام غير موجود")
+    if grn.invoice_status != "cancelled":
+        raise HTTPException(status_code=400, detail="لا يُحذف نهائياً إلا إذن الاستلام الملغى")
+    if db.query(PurchaseInvoice.inv_number).filter(PurchaseInvoice.grn_number == grn_number).first():
+        raise HTTPException(status_code=409, detail="توجد فاتورة (ملغاة) مرتبطة به: احذفها نهائياً أولاً")
+    try:
+        entry_id = grn.journal_entry_id
+        db.query(GoodsReceiptLine).filter(GoodsReceiptLine.grn_number == grn_number).delete()
+        db.delete(grn)
+        db.flush()
+        _drop_cancelled_entry(db, entry_id)
+        _log_activity(db, "goods_receipt", grn_number, "purged", _user_label(current_user), None)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="تعذّر الحذف النهائي لإذن الاستلام")
+    return {"purged": grn_number}
+
+
 # =========================================================
 # ضريبة فاتورة المشتريات + الترحيل المحاسبي التلقائي
 # =========================================================
@@ -1448,6 +1494,38 @@ def list_purchase_invoices(db: Session = Depends(get_db)):
         )
         .all()
     )
+
+
+@pinv_router.delete("/{inv_number}/purge")
+def purge_cancelled_invoice(
+    inv_number: str,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_permission("purchasing", "delete")),
+):
+    """حذف نهائي لفاتورة مشتريات **ملغاة** (لبيئات التجربة). معطّل افتراضياً ويُفعَّل بـ ALLOW_PURGE_CANCELLED."""
+    if not _purge_enabled():
+        raise HTTPException(status_code=403, detail="الحذف النهائي غير مفعّل على هذا النظام")
+    inv = db.query(PurchaseInvoice).filter(PurchaseInvoice.inv_number == inv_number).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="الفاتورة غير موجودة")
+    if inv.status != "cancelled":
+        raise HTTPException(status_code=400, detail="لا تُحذف نهائياً إلا الفاتورة الملغاة")
+    if db.query(SupplierPaymentAllocation).filter(SupplierPaymentAllocation.inv_number == inv_number).first():
+        raise HTTPException(status_code=409, detail="عليها مدفوعات مخصصة: لا تُحذف نهائياً")
+    if db.query(PurchaseReturn).filter(PurchaseReturn.inv_number == inv_number).first():
+        raise HTTPException(status_code=409, detail="عليها مرتجعات مشتريات: لا تُحذف نهائياً")
+    try:
+        entry_id = inv.journal_entry_id
+        db.query(PurchaseInvoiceLine).filter(PurchaseInvoiceLine.inv_number == inv_number).delete()
+        db.delete(inv)
+        db.flush()
+        _drop_cancelled_entry(db, entry_id)
+        _log_activity(db, "purchase_invoice", inv_number, "purged", _user_label(current_user), None)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="تعذّر الحذف النهائي للفاتورة")
+    return {"purged": inv_number}
 
 
 @pinv_router.get("/aging-report")

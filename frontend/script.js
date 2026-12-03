@@ -3414,6 +3414,8 @@ function renderGRNs(){
   const searchEl=document.getElementById('grnSearch');
   const q=(searchEl?.value||'').trim().toLowerCase();
   let data=Array.isArray(grns)?[...grns]:[];
+  const grnCancelledCount=data.filter(g=>g.invoice_status==='cancelled').length;
+  if(!window.__showCancelledDocs) data=data.filter(g=>g.invoice_status!=='cancelled');
 
   if(q){
     data=data.filter(g=>{
@@ -3445,7 +3447,7 @@ function renderGRNs(){
   if(empty) empty.style.display = data.length ? 'none' : 'block';
 
   const countEl=document.getElementById('grnSavedCount');
-  if(countEl) countEl.textContent = (grns||[]).length + ' استلام';
+  if(countEl) countEl.textContent = ((grns||[]).length-(window.__showCancelledDocs?0:grnCancelledCount)) + ' استلام' + ((!window.__showCancelledDocs && grnCancelledCount)?' · '+grnCancelledCount+' ملغي مخفي':'');
 }
 window.renderGRNs = renderGRNs;
 
@@ -3575,6 +3577,8 @@ function renderInvoices(){
   const searchEl=document.getElementById('pinvSearch');
   const q=(searchEl?.value||'').trim().toLowerCase();
   let data=Array.isArray(invoices)?[...invoices]:[];
+  const invCancelledCount=data.filter(i=>i.status==='cancelled').length;
+  if(!window.__showCancelledDocs) data=data.filter(i=>i.status!=='cancelled');
 
   if(q){
     data=data.filter(inv=>{
@@ -3609,7 +3613,7 @@ function renderInvoices(){
   if(empty) empty.style.display = data.length ? 'none' : 'block';
 
   const countEl=document.getElementById('pinvSavedCount');
-  if(countEl) countEl.textContent = (invoices||[]).length + ' فاتورة';
+  if(countEl) countEl.textContent = ((invoices||[]).length-(window.__showCancelledDocs?0:invCancelledCount)) + ' فاتورة' + ((!window.__showCancelledDocs && invCancelledCount)?' · '+invCancelledCount+' ملغاة مخفية':'');
 }
 window.renderInvoices = renderInvoices;
 

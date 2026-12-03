@@ -231,3 +231,8 @@
 - RFQ -> PO now records source_pr / source_rfq on the PO, so the chain is visible from any browser.
 - frontend/doc_sync.js: keeps the existing screens unchanged but makes the server the source of truth (pull on load / tab open, push local changes, restore + explain on rejection, one-time import of legacy browser-only documents, counters raised above the server max).
 - Tests: +6 backend (74 total).
+
+## Cancelled documents: hidden by default + guarded permanent purge (v47) — no new migration
+- Cancelled invoices and cancelled receipts are hidden from their lists by default ("إظهار الملغاة (N)" toggle, count shown).
+- DELETE /api/purchase-invoices/{n}/purge and DELETE /api/grn/{n}/purge: permanently remove a *cancelled* document (and its cancelled journal entry). Off unless ALLOW_PURGE_CANCELLED=true; needs purchasing:delete; refused if payments/returns/active links exist; UI asks to type «حذف نهائي». GET /api/grn/policy reports purge_enabled.
+- Tests: +3 backend (77 total).

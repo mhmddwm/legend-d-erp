@@ -12,7 +12,8 @@
   var RENDER = { pr: 'renderPurchaseRequestsList', rfq: 'renderRfqList', po: 'renderPurchaseOrders' };
   var CLEAR = { pr: 'clearPrSelection', rfq: 'clearRfqSelection', po: 'clearPoSelection' };
   var DELETE_BTN = { pr: 'deletePurchaseRequestByNumber', rfq: 'deleteRfqByNumber' };
-  var serverPOs = [];
+  var serverPOs = [], policy = { purge_enabled: false };
+  window.__showCancelledDocs = localStorage.getItem('show_cancelled_docs') === '1';
 
   var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (m) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]; }); };
   var read = function (k) { try { return JSON.parse(localStorage.getItem(k) || '[]') || []; } catch (e) { return []; } };
@@ -20,7 +21,7 @@
   var g = function (name) { try { return (0, eval)('typeof ' + name + "!=='undefined'?" + name + ':null'); } catch (e) { return null; } };
   var todayIso = function () { return new Date().toISOString().slice(0, 10); };
 
-  async function refreshServer() { try { serverPOs = await api('GET', '/api/purchase-orders'); } catch (e) { } return serverPOs; }
+  async function refreshServer() { try { serverPOs = await api('GET', '/api/purchase-orders'); } catch (e) { } try { policy = await api('GET', '/api/grn/policy'); } catch (e) { } return serverPOs; }
 
   /* أوامر الشراء: السجل المحلي + أوامر الخادم (مع مراجع المصدر) دون تكرار */
   function allPOs() {
@@ -129,6 +130,50 @@
     if (typeof window.openPurchaseOrderByNumber === 'function') window.openPurchaseOrderByNumber(created.po_number);
   }
 
+  /* ---------- الحذف النهائي للملغى (بيئة تجربة) + إظهار/إخفاء الملغاة ---------- */
+  async function purge(kind, num) {
+    var word = 'حذف نهائي', what = kind === 'inv' ? 'الفاتورة' : 'الاستلام';
+    var typed = prompt('⚠ حذف نهائي للمستند الملغى ' + num + ' (' + what + '): لا يمكن التراجع عنه، ويُحذف معه قيده الملغى.\nاكتب «' + word + '» للتأكيد:');
+    if (typed === null) return; if (typed.trim() !== word) { alert('لم يُنفَّذ: النص المكتوب غير مطابق.'); return; }
+    try { await api('DELETE', (kind === 'inv' ? '/api/purchase-invoices/' : '/api/grn/') + encodeURIComponent(num) + '/purge'); }
+    catch (e) { alert('تعذّر الحذف النهائي: ' + e.message); return; }
+    if (typeof window.loadAll === 'function') await window.loadAll();
+    if (typeof window.renderInvoices === 'function') window.renderInvoices();
+    if (typeof window.renderGRNs === 'function') window.renderGRNs();
+  }
+  function toggleHtml(n, id) { return '<label class="ds-toggle" id="' + id + '"><input type="checkbox" ' + (window.__showCancelledDocs ? 'checked' : '') + ' onchange="DocLocks.setShowCancelled(this.checked)"> إظهار الملغاة' + (n ? ' (' + n + ')' : '') + '</label>'; }
+  function setShowCancelled(v) {
+    window.__showCancelledDocs = !!v; localStorage.setItem('show_cancelled_docs', v ? '1' : '0');
+    if (typeof window.renderInvoices === 'function') window.renderInvoices();
+    if (typeof window.renderGRNs === 'function') window.renderGRNs();
+  }
+  function decorate(kind) {
+    var searchId = kind === 'inv' ? 'pinvSearch' : 'grnSearch', toggleId = kind === 'inv' ? 'toggleCancelledInv' : 'toggleCancelledGrn';
+    var list = kind === 'inv' ? (g('invoices') || []) : (g('grns') || []);
+    var n = list.filter(function (x) { return (kind === 'inv' ? x.status : x.invoice_status) === 'cancelled'; }).length;
+    var search = document.getElementById(searchId); if (!search) return;
+    var old = document.getElementById(toggleId), host = search.parentElement;
+    var html = toggleHtml(n, toggleId);
+    if (old) old.outerHTML = html; else host.insertAdjacentHTML('afterend', html);
+    if (kind === 'inv' && policy.purge_enabled && window.__showCancelledDocs) {      // زر الحذف النهائي في صفوف الفواتير الملغاة
+      document.querySelectorAll('#pinvBody tr').forEach(function (tr) {
+        var m = /openPurchaseInvoiceView\('([^']+)'\)/.exec(tr.getAttribute('onclick') || ''); if (!m) return;
+        var inv = list.filter(function (x) { return x.inv_number === m[1]; })[0];
+        var cell = tr.querySelector('td:last-child'); if (inv && inv.status === 'cancelled' && cell && !cell.querySelector('.ds-purge'))
+          cell.insertAdjacentHTML('beforeend', ' <span class="ds-purge" onclick="event.stopPropagation()">' + btn('danger', ICON.trash, 'حذف نهائي', 'حذف نهائي (بيئة تجربة)', 'DocLocks.purge(\'inv\',\'' + esc(inv.inv_number) + '\')') + '</span>');
+      });
+    }
+  }
+  function hookLists() {
+    ['renderInvoices:inv', 'renderGRNs:grn'].forEach(function (pair) {
+      var name = pair.split(':')[0], kind = pair.split(':')[1], f = window[name];
+      if (typeof f === 'function' && !f.__cx) {
+        window[name] = function () { var r = f.apply(this, arguments); try { decorate(kind); } catch (e) { } return r; };
+        window[name].__cx = true;
+      }
+    });
+  }
+
   /* ---------- أزرار الصفوف ---------- */
   var ICON = {
     eye: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>',
@@ -155,7 +200,8 @@
   /* ---------- إلغاء الاستلام (الحلقة بين الفاتورة وأمر الشراء) ---------- */
   function grnActions(grn) {
     var st = grn.invoice_status;
-    if (st === 'opening' || st === 'cancelled') return '<div class="ds-actions"><span class="ds-muted">' + (st === 'cancelled' ? 'ملغي' : '—') + '</span></div>';
+    if (st === 'cancelled') return '<div class="ds-actions"><span class="ds-muted">ملغي</span>' + (policy.purge_enabled ? btn('danger', ICON.trash, 'حذف نهائي', 'حذف نهائي (بيئة تجربة)', 'DocLocks.purge(\'grn\',\'' + esc(grn.grn_number) + '\')') : '') + '</div>';
+    if (st === 'opening') return '<div class="ds-actions"><span class="ds-muted">—</span></div>';
     var n = esc(grn.grn_number);
     if (st === 'invoiced') {
       var inv = (g('invoices') || []).filter(function (x) { return x.grn_number === grn.grn_number && ACTIVE(x); })[0];
@@ -194,11 +240,12 @@
     + '.ds-btn.send{color:#0f5132;border-color:#b7dfc7;background:#f3fbf6}.ds-btn.send:hover:not(:disabled){background:#e3f6ea;border-color:#86c9a3}'
     + '.ds-btn.danger{color:#b42318;border-color:#f1c4bf;background:#fff}.ds-btn.danger:hover:not(:disabled){background:#fdeeed;border-color:#e59a92}'
     + '.ds-btn.locked{background:#f3f5f8;border-style:dashed;border-color:#cdd5e0;color:#8795a8;cursor:not-allowed}'
-    + '.ds-muted{color:#94a3b8;font-size:12.5px}'
+    + '.ds-muted{color:#94a3b8;font-size:12.5px}.ds-toggle{display:inline-flex;align-items:center;gap:6px;margin-inline-start:12px;font-size:12.5px;color:#475569;font-weight:600;cursor:pointer}'
     + 'td:has(>.ds-actions){width:1%}';
   document.head.appendChild(css);
 
-  window.DocLocks = { info: info, rowActions: rowActions, grnActions: grnActions, cancelGrn: cancelGrn, deleteRow: deleteRow, deleteSelected: deleteSelected, copy: copy, copyPo: copyPo, blockIfLocked: blockIfLocked, refreshServer: refreshServer, stubFromServer: stubFromServer, setServerPOs: function (a) { serverPOs = a || []; } };
-  document.addEventListener('DOMContentLoaded', function () { setTimeout(refreshServer, 600); });
-  if (document.readyState !== 'loading') setTimeout(refreshServer, 600);
+  window.DocLocks = { info: info, purge: purge, setShowCancelled: setShowCancelled, rowActions: rowActions, grnActions: grnActions, cancelGrn: cancelGrn, deleteRow: deleteRow, deleteSelected: deleteSelected, copy: copy, copyPo: copyPo, blockIfLocked: blockIfLocked, refreshServer: refreshServer, stubFromServer: stubFromServer, setServerPOs: function (a) { serverPOs = a || []; } };
+  function init() { hookLists(); refreshServer().then(function () { try { if (typeof window.renderInvoices === 'function') window.renderInvoices(); if (typeof window.renderGRNs === 'function') window.renderGRNs(); } catch (e) { } }); }
+  document.addEventListener('DOMContentLoaded', function () { setTimeout(init, 600); });
+  if (document.readyState !== 'loading') setTimeout(init, 600);
 })();
