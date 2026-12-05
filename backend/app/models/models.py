@@ -387,6 +387,7 @@ class PurchaseOrder(Base):
 
     approved_by = Column(String(80))
     approved_at = Column(DateTime(timezone=True))
+    details = Column(JSON)
     source_pr = Column(String(40))
     source_rfq = Column(String(40))
     tax_type_code = Column(String(30))

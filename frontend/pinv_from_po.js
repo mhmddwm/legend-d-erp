@@ -126,6 +126,7 @@
     meta.push('<b>سداد:</b> ' + (sup ? (sup.payment_terms_days || 0) : 0) + ' يوم');
     meta.push(taxNote);
     var banner = '<div class="pf-banner"><div class="pf-title">🔗 فاتورة مرتبطة بأمر الشراء <b>' + esc(grn.po_number) + '</b> · الاستلام <b>' + esc(grn.grn_number) + '</b>'
+      + ' <a href="#" onclick="DocTrace.open(\'grn\',\'' + esc(grn.grn_number) + '\');return false" style="font-weight:600;font-size:12px">🔗 مسار المستند</a>'
       + (po ? ' <span class="pf-tag ok">' + esc(({ draft: 'مسودة', approved: 'معتمد', partial: 'مستلم جزئيًا', received: 'مستلم بالكامل' })[po.status] || po.status) + '</span>' : '') + '</div>'
       + '<div class="pf-meta">' + meta.join(' · ') + '</div>'
       + (grn.exception_notes ? '<div class="pf-exc">⚠ استثناءات الاستلام' + (grn.exceptions_approved_by ? ' (اعتمدها: ' + esc(grn.exceptions_approved_by) + ')' : '') + ': ' + esc(grn.exception_notes) + '</div>' : '')

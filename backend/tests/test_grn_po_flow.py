@@ -17,7 +17,7 @@ from app.database import Base, engine, get_db
 import app.models.models as M
 import app.models.user, app.models.warehouse, app.models.location, app.models.warehouse_stock, app.models.audit_log  # noqa
 from app.core.security import get_current_user
-from app.routers import purchasing
+from app.routers import purchasing, purchase_docs
 
 # تهيئة المابرات مبكراً: ملفات اختبار أخرى تستبدل sqlalchemy ببدائل وهمية أثناء الجمع
 from sqlalchemy.orm import configure_mappers
@@ -68,7 +68,7 @@ def client():
     db.commit(); db.close()
 
     app = FastAPI()
-    app.include_router(purchasing.po_router); app.include_router(purchasing.grn_router); app.include_router(purchasing.pinv_router)
+    app.include_router(purchasing.po_router); app.include_router(purchasing.grn_router); app.include_router(purchasing.pinv_router); app.include_router(purchase_docs.router)
     def _db():
         d = Session()
         try: yield d
@@ -308,3 +308,64 @@ def test_purge_invoice_rules(client, monkeypatch):
     assert client.delete("/api/purchase-invoices/NOPE/purge").status_code == 404
     current["user"] = CLERK
     assert client.delete("/api/purchase-invoices/INV-T2/purge").status_code == 403    # بلا صلاحية «حذف»
+
+
+# ---------- تفاصيل الأمر + مسار المستند ----------
+def _save_doc(c, t, number, **payload):
+    r = c.post(f"/api/purchase-docs/{t}", json={"doc_number": number, "client_uid": "u", "payload": {"number": number, "title": number, "status": "مسودة", **payload}})
+    assert r.status_code == 200, r.text
+
+
+def _chain(c):
+    _save_doc(c, "pr", "PR-0001"); _save_doc(c, "rfq", "RFQ-0001", prRef="PR-0001")
+    r = c.post("/api/purchase-orders", json={"po_date": "2026-12-01", "supplier_code": "S1", "source_pr": "PR-0001", "source_rfq": "RFQ-0001",
+               "lines": [{"item_code": "A", "qty": 100, "unit_price": 10}]})
+    po = r.json()["po_number"]; assert c.post(f"/api/purchase-orders/{po}/approve").status_code == 200
+    g = grn(c, po, [L("A", 100)]).json()["grn_number"]
+    _seed_invoice(g, status="posted", number="INV-T9")
+    return po, g
+
+
+def _nums(t, kind): return [x["number"] for x in t["nodes"][kind]]
+
+
+def test_trace_same_chain_from_every_entry_point(client):
+    po, g = _chain(client)
+    for typ, num in (("pr", "PR-0001"), ("rfq", "RFQ-0001"), ("po", po), ("grn", g), ("inv", "INV-T9")):
+        t = client.get(f"/api/purchase-docs/trace/{typ}/{num}").json()
+        assert (_nums(t, "pr"), _nums(t, "rfq"), _nums(t, "po"), _nums(t, "grn"), _nums(t, "inv")) == (["PR-0001"], ["RFQ-0001"], [po], [g], ["INV-T9"]), typ
+    t = client.get("/api/purchase-docs/trace/pr/PR-0001").json()
+    assert [s["type"] for s in t["blocking_steps"]] == ["inv", "grn", "po", "rfq"] and t["deletable"] is False   # ترتيب عكسي
+    assert client.get("/api/purchase-docs/trace/inv/INV-T9").json()["deletable"] is True
+    po_node = t["nodes"]["po"][0]
+    assert po_node["status"] == "مستلم بالكامل" and po_node["ordered_value"] == 1000 and po_node["received_value"] == 1000
+
+
+def test_trace_marks_cancelled_and_unblocks(client):
+    po, g = _chain(client)
+    d = Session(); d.query(M.PurchaseInvoice).filter(M.PurchaseInvoice.inv_number == "INV-T9").first().status = "cancelled"
+    gg = d.query(M.GoodsReceipt).filter(M.GoodsReceipt.grn_number == g).first(); gg.invoice_status = "not_invoiced"; d.commit(); d.close()
+    assert client.post(f"/api/grn/{g}/cancel").status_code == 200
+    t = client.get("/api/purchase-docs/trace/po/" + po).json()
+    assert t["nodes"]["inv"][0]["cancelled"] is True and t["nodes"]["grn"][0]["cancelled"] is True
+    assert t["deletable"] is True                                                    # لا استلام/فاتورة نشطة
+    assert [s["type"] for s in client.get("/api/purchase-docs/trace/pr/PR-0001").json()["blocking_steps"]] == ["po", "rfq"]
+
+
+def test_trace_legacy_po_and_unknown(client):
+    po = make_po(client)
+    t = client.get("/api/purchase-docs/trace/po/" + po).json()
+    assert _nums(t, "po") == [po] and t["nodes"]["pr"] == [] and t["nodes"]["rfq"] == []
+    assert client.get("/api/purchase-docs/trace/po/NOPE").status_code == 404
+    assert client.get("/api/purchase-docs/trace/xx/1").status_code == 404
+
+
+def test_po_details_round_trip_and_size_guard(client):
+    det = {"supplierName": "مورد", "lines": [{"productName": "A", "taxRate": 15}], "decision": {"selectedBy": "AI"}, "attachments": [{"name": "a.pdf", "size": 10}]}
+    r = client.post("/api/purchase-orders", json={"po_date": "2026-12-01", "supplier_code": "S1", "details": det, "lines": [{"item_code": "A", "qty": 1, "unit_price": 1}]})
+    assert r.status_code == 201 and r.json()["details"]["decision"]["selectedBy"] == "AI"
+    got = [p for p in client.get("/api/purchase-orders").json() if p["po_number"] == r.json()["po_number"]][0]
+    assert got["details"]["lines"][0]["taxRate"] == 15
+    big = {"blob": "x" * 250_000}
+    r = client.post("/api/purchase-orders", json={"po_date": "2026-12-01", "supplier_code": "S1", "details": big, "lines": [{"item_code": "A", "qty": 1, "unit_price": 1}]})
+    assert r.status_code == 413

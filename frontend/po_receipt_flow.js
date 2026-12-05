@@ -59,9 +59,9 @@
       var q = function (v) { return fmt(v / bu.f, 3) + ' ' + esc(bu.label); };
       return '<tr><td>' + esc(it ? it.name : l.item_id) + '</td><td>' + q(l.qty) + '</td><td>' + q(l.received_qty || 0) + '</td><td>' + q(rem) + '</td></tr>';
     }).join('');
-    var act = '';
-    if (po.status === 'draft') act = policy.can_approve_exceptions ? '<button class="btn" onclick="poFlowApprove()">✅ اعتماد أمر الشراء</button>' : '<span class="po-flow-hint">بانتظار اعتماد من صاحب صلاحية «اعتماد» على المشتريات.</span>';
-    else if (po.status === 'approved' || po.status === 'partial') act = '<button class="btn" onclick="poFlowReceive(\'' + esc(po.po_number) + '\')">📦 تحويل إلى استلام</button>';
+    var act = '<button class="btn secondary" onclick="DocTrace.open(\'po\',\'' + esc(po.po_number) + '\')">🔗 مسار المستند</button> ';
+    if (po.status === 'draft') act += policy.can_approve_exceptions ? '<button class="btn" onclick="poFlowApprove()">✅ اعتماد أمر الشراء</button>' : '<span class="po-flow-hint">بانتظار اعتماد من صاحب صلاحية «اعتماد» على المشتريات.</span>';
+    else if (po.status === 'approved' || po.status === 'partial') act += '<button class="btn" onclick="poFlowReceive(\'' + esc(po.po_number) + '\')">📦 تحويل إلى استلام</button>';
     b.innerHTML = '<div class="po-flow-line"><div><b>' + esc(po.po_number) + '</b> · ' + esc(supplierName(po.supplier_code)) + ' <span class="po-flow-badge" style="background:' + st[1] + '">' + st[0] + '</span>' + (po.approved_by ? ' <small>اعتمده: ' + esc(po.approved_by) + '</small>' : '') + '</div><div>' + act + '</div></div>'
       + '<div class="scrollx"><table class="grid"><thead><tr><th>الصنف</th><th>المطلوب</th><th>المستلم</th><th>المتبقي</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
   }

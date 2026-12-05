@@ -105,6 +105,12 @@
       var it = items.filter(function (i) { return i.id === l.item_id; })[0];
       return { productCode: it ? it.code : '', productName: it ? it.name : 'صنف ' + l.item_id, qty: l.qty, unit: it ? (it.unit || '') : '', unitPrice: l.unit_price, discount: 0, taxName: '', taxRate: 0, taxIncluded: 'غير متضمنة', total: l.qty * l.unit_price };
     });
+    if (po.details && typeof po.details === 'object') {     // التفاصيل الكاملة محفوظة في الخادم: نفس ما يراه من أنشأ الأمر
+      var rich = JSON.parse(JSON.stringify(po.details));
+      rich.number = po.po_number; rich.serverSynced = true; rich.sourcePR = po.source_pr || rich.sourcePR || ''; rich.sourceRFQ = po.source_rfq || rich.sourceRFQ || ''; rich.status = rich.status || 'مسودة';
+      if (!Array.isArray(rich.lines) || !rich.lines.length) rich.lines = lines;
+      return rich;
+    }
     return { number: po.po_number, serverSynced: true, sourcePR: po.source_pr || '', sourceRFQ: po.source_rfq || '', supplierName: sup ? sup.name : po.supplier_code, supplierCode: po.supplier_code, date: po.po_date, expectedDelivery: '', status: 'مسودة', currency: 'SAR', paymentTerms: '', deliveryTerms: '', lines: lines, subtotal: po.total, tax: 0, total: po.total, decision: {}, attachments: [], notes: '', createdBy: 'الخادم', createdAt: new Date().toISOString() };
   }
   async function copyPo(num) {
@@ -117,13 +123,14 @@
       if (!it) { alert('تعذّر النسخ: صنف غير موجود في المنتجات.'); return; }
       lines.push({ item_code: it.code, qty: l.qty, unit_price: l.unit_price });
     }
-    var created;
-    try { created = await api('POST', '/api/purchase-orders', { po_date: todayIso(), supplier_code: srv.supplier_code, tax_type_code: srv.tax_type_code || null, tax_calc_method: srv.tax_calc_method || 'exclusive', lines: lines }); }
-    catch (e) { alert('تعذّر نسخ أمر الشراء: ' + e.message); return; }
     var all = read(KEYS.po), src = all.filter(function (x) { return String(x.number) === String(num); })[0] || stubFromServer(srv);
     var rec = JSON.parse(JSON.stringify(src));
-    rec.number = created.po_number; rec.serverSynced = true; rec.status = 'مسودة'; rec.date = todayIso(); rec.copiedFrom = String(num);
+    rec.number = ''; rec.serverSynced = true; rec.status = 'مسودة'; rec.date = todayIso(); rec.copiedFrom = String(num);
     rec.sourcePR = ''; rec.sourceRFQ = ''; rec.createdAt = new Date().toISOString(); rec.createdBy = 'نسخة من ' + num;
+    var created;
+    try { created = await api('POST', '/api/purchase-orders', { po_date: todayIso(), supplier_code: srv.supplier_code, tax_type_code: srv.tax_type_code || null, tax_calc_method: srv.tax_calc_method || 'exclusive', details: rec, lines: lines }); }
+    catch (e) { alert('تعذّر نسخ أمر الشراء: ' + e.message); return; }
+    rec.number = created.po_number;
     all.unshift(rec); write(KEYS.po, all);
     afterChange('po');
     alert('تم إنشاء ' + created.po_number + ' نسخةً من ' + num + ' (مسودة بانتظار الاعتماد).');
@@ -181,6 +188,7 @@
     trash: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>',
     lock: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
     send: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>',
+    route: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="5" cy="18" r="2"/><path d="M7 6h4a4 4 0 0 1 4 4M7 18h4a4 4 0 0 0 4-4"/></svg>',
     undo: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></svg>'
   };
   var OPEN = { pr: 'openPurchaseRequestByNumber', rfq: 'openRfqByNumber', po: 'openPurchaseOrderByNumber' };
@@ -190,6 +198,7 @@
   function rowActions(type, num) {
     var n = esc(num), i = info(type, num), h = [];
     h.push(btn('view', ICON.eye, 'عرض', 'عرض ' + NAME[type], OPEN[type] + '(\'' + n + '\')'));
+    h.push(btn('icon', ICON.route, '', 'مسار المستند (السلسلة الكاملة)', 'DocTrace.open(\'' + type + '\',\'' + n + '\')'));
     if (type === 'pr' && !i.locked) h.push(btn('send', ICON.send, 'إلى عرض سعر', 'تحويل إلى طلب عرض سعر', 'window.sendPurchaseRequestToRFQ(\'' + n + '\')'));
     h.push(btn('icon', ICON.copy, '', 'نسخ كمسودة جديدة', 'DocLocks.copy(\'' + type + '\',\'' + n + '\')'));
     if (i.locked) h.push(btn('icon locked', ICON.lock, '', i.reason, null, true));
@@ -199,15 +208,15 @@
 
   /* ---------- إلغاء الاستلام (الحلقة بين الفاتورة وأمر الشراء) ---------- */
   function grnActions(grn) {
-    var st = grn.invoice_status;
-    if (st === 'cancelled') return '<div class="ds-actions"><span class="ds-muted">ملغي</span>' + (policy.purge_enabled ? btn('danger', ICON.trash, 'حذف نهائي', 'حذف نهائي (بيئة تجربة)', 'DocLocks.purge(\'grn\',\'' + esc(grn.grn_number) + '\')') : '') + '</div>';
-    if (st === 'opening') return '<div class="ds-actions"><span class="ds-muted">—</span></div>';
-    var n = esc(grn.grn_number);
+    var st = grn.invoice_status, n = esc(grn.grn_number);
+    var trace = btn('icon', ICON.route, '', 'مسار المستند (السلسلة الكاملة)', 'DocTrace.open(\'grn\',\'' + n + '\')');
+    if (st === 'cancelled') return '<div class="ds-actions">' + trace + '<span class="ds-muted">ملغي</span>' + (policy.purge_enabled ? btn('danger', ICON.trash, 'حذف نهائي', 'حذف نهائي (بيئة تجربة)', 'DocLocks.purge(\'grn\',\'' + n + '\')') : '') + '</div>';
+    if (st === 'opening') return '<div class="ds-actions">' + trace + '<span class="ds-muted">—</span></div>';
     if (st === 'invoiced') {
       var inv = (g('invoices') || []).filter(function (x) { return x.grn_number === grn.grn_number && ACTIVE(x); })[0];
-      return '<div class="ds-actions">' + btn('locked', ICON.lock, 'مفوتر', 'مرتبط بفاتورة' + (inv ? ' ' + inv.inv_number : '') + '. ألغِ الفاتورة أولًا ثم يمكن إلغاء الاستلام.', null, true) + '</div>';
+      return '<div class="ds-actions">' + trace + btn('locked', ICON.lock, 'مفوتر', 'مرتبط بفاتورة' + (inv ? ' ' + inv.inv_number : '') + '. ألغِ الفاتورة أولًا ثم يمكن إلغاء الاستلام.', null, true) + '</div>';
     }
-    return '<div class="ds-actions">' + btn('danger', ICON.undo, 'إلغاء الاستلام', 'يعكس المخزون والتكلفة والقيد المحاسبي', 'DocLocks.cancelGrn(\'' + n + '\')') + '</div>';
+    return '<div class="ds-actions">' + trace + btn('danger', ICON.undo, 'إلغاء الاستلام', 'يعكس المخزون والتكلفة والقيد المحاسبي', 'DocLocks.cancelGrn(\'' + n + '\')') + '</div>';
   }
   async function cancelGrn(num) {
     if (!confirm('إلغاء الاستلام ' + num + '؟\nسيُعكس أثره على المخزون والتكلفة المتوسطة والقيد المحاسبي، ويعود أمر الشراء المرتبط به إلى حالته قبل الاستلام.')) return;

@@ -6450,20 +6450,21 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
     });
     if(missing.length){alert('أصناف غير مسجّلة في المنتجات ولا يمكن إدراجها في أمر الشراء:\n- '+missing.join('\n- '));return;}
     if(!serverLines.length){alert('لا توجد بنود مسعّرة لإنشاء أمر الشراء.');return;}
+    const lines=rfqLines.map((l,i)=>{const o=(sup.offer||[])[i]||{}; return {productCode:l.productCode,productName:l.productName,qty:l.qty,unit:l.unit,unitPrice:Number(o.price||0),discount:Number(o.discount||0),taxId:o.taxId||'',taxName:taxRateById(o.taxId).name||'',taxRate:taxRateById(o.taxId).rate||0,taxIncluded:taxRateById(o.taxId).included,total:offerLineTotal(o,l)};});
+    const po={number:'',serverSynced:true,sourceRFQ,sourcePR,supplierName:sup.supplierName,supplierCode,date:today(),expectedDelivery:sup.offerMeta?.deliveryDate||'',status:'مسودة',currency:sup.offerMeta?.currency||'SAR',paymentTerms:sup.offerMeta?.paymentTerms||'',deliveryTerms:sup.offerMeta?.deliveryTerms||'',contactName:sup.contactName||'',phone:sup.phone||'',email:sup.email||'',taxNumber:sup.taxNumber||'',contractName:sup.activeContract||'',lines,subtotal:totals.net,tax:totals.tax,total:totals.total,decision:{aiRecommended:bestRfqSupplierIndex(),selectedIndex:idx,selectedBy:opts.source||'User',reason:opts.reason||'',note:opts.note||'',score:(rfqDecisionScores()[idx]||0)},attachments:rfqAttachments||[],notes:document.getElementById('rfqNotes')?.value||'',createdBy:'RFQ Decision Center',createdAt:new Date().toISOString()};
     window.__poCreating=true;
     let num='';
     try{
       const sysTax=(typeof taxTypes!=='undefined'&&Array.isArray(taxTypes))?taxTypes:[];
       const tt=taxRate>0?(sysTax.find(x=>Number(x.rate)===taxRate&&/القيمة|VAT/i.test((x.name_ar||'')+' '+x.code))||sysTax.find(x=>Number(x.rate)===taxRate)):null;
-      const created=await api('POST','/api/purchase-orders',{po_date:today(),supplier_code:supplierCode,tax_type_code:tt?tt.code:null,tax_calc_method:'exclusive',source_pr:sourcePR||null,source_rfq:sourceRFQ||null,lines:serverLines});
+      const created=await api('POST','/api/purchase-orders',{po_date:today(),supplier_code:supplierCode,tax_type_code:tt?tt.code:null,tax_calc_method:'exclusive',source_pr:sourcePR||null,source_rfq:sourceRFQ||null,details:po,lines:serverLines});
       num=created.po_number;
+      po.number=num;
     }catch(e){
       window.__poCreating=false;
       const m=document.getElementById('rfqMsg'); if(m){m.style.color='#b91c1c';m.textContent='تعذّر حفظ أمر الشراء: '+e.message;}
       alert('تعذّر حفظ أمر الشراء على الخادم: '+e.message); return;
     }
-    const lines=rfqLines.map((l,i)=>{const o=(sup.offer||[])[i]||{}; return {productCode:l.productCode,productName:l.productName,qty:l.qty,unit:l.unit,unitPrice:Number(o.price||0),discount:Number(o.discount||0),taxId:o.taxId||'',taxName:taxRateById(o.taxId).name||'',taxRate:taxRateById(o.taxId).rate||0,taxIncluded:taxRateById(o.taxId).included,total:offerLineTotal(o,l)};});
-    const po={number:num,serverSynced:true,sourceRFQ,sourcePR,supplierName:sup.supplierName,supplierCode,date:today(),expectedDelivery:sup.offerMeta?.deliveryDate||'',status:'مسودة',currency:sup.offerMeta?.currency||'SAR',paymentTerms:sup.offerMeta?.paymentTerms||'',deliveryTerms:sup.offerMeta?.deliveryTerms||'',contactName:sup.contactName||'',phone:sup.phone||'',email:sup.email||'',taxNumber:sup.taxNumber||'',contractName:sup.activeContract||'',lines,subtotal:totals.net,tax:totals.tax,total:totals.total,decision:{aiRecommended:bestRfqSupplierIndex(),selectedIndex:idx,selectedBy:opts.source||'User',reason:opts.reason||'',note:opts.note||'',score:(rfqDecisionScores()[idx]||0)},attachments:rfqAttachments||[],notes:document.getElementById('rfqNotes')?.value||'',createdBy:'RFQ Decision Center',createdAt:new Date().toISOString()};
     const arr=readAnyArray(['purchase_orders_demo']); arr.unshift(po); localStorage.setItem('purchase_orders_demo',JSON.stringify(arr));
     window.__poCreating=false;
     const m=document.getElementById('rfqMsg'); if(m){m.style.color='#166534';m.textContent='تم إنشاء أمر الشراء '+num+' وحفظه في النظام (مسودة بانتظار الاعتماد).';}
@@ -8175,7 +8176,8 @@ input,select,textarea,button,table{font-family:inherit!important;}
 <script src="form_focus.js?v=20261128"></script>
 <script src="rfq_smart.js?v=20261129"></script>
 <script src="rfq_ui.js?v=20261129"></script>
-<script src="doc_locks.js?v=20261203"></script>
+<script src="doc_locks.js?v=20261205"></script>
+<script src="doc_trace.js?v=20261205"></script>
 <script src="doc_sync.js?v=20261204"></script>
 <script src="po_receipt_flow.js?v=20261129"></script>
 <script src="pinv_from_po.js?v=20261201"></script>

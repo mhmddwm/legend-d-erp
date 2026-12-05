@@ -451,6 +451,16 @@ def _drop_cancelled_entry(db: Session, entry_id) -> None:
         db.delete(entry)
 
 
+def _clean_details(details):
+    """تفاصيل الأمر الغنية (JSON). حد الحجم يمنع إساءة الاستخدام (المرفقات وصفية فقط)."""
+    if not details:
+        return None
+    import json as _json
+    if len(_json.dumps(details, ensure_ascii=False)) > 200_000:
+        raise HTTPException(status_code=413, detail="تفاصيل أمر الشراء أكبر من الحد المسموح")
+    return details
+
+
 def _can_approve(user) -> bool:
     return bool(user) and has_permission(user_permissions(user), "purchasing", "approve")
 
@@ -626,6 +636,7 @@ def create_purchase_order(
             supplier_code=payload.supplier_code,
             status="draft",
             total=0,
+            details=_clean_details(payload.details),
             source_pr=(payload.source_pr or None),
             source_rfq=(payload.source_rfq or None),
             tax_type_code=(payload.tax_type_code or None),

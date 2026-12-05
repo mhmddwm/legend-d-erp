@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from datetime import date, datetime
 
 
@@ -12,6 +12,7 @@ class POLineIn(BaseModel):
 class PurchaseOrderIn(BaseModel):
     po_date: date
     supplier_code: str
+    details: Optional[Dict[str, Any]] = None
     source_pr: Optional[str] = None
     source_rfq: Optional[str] = None
     tax_type_code: Optional[str] = None
@@ -36,6 +37,7 @@ class PurchaseOrderOut(BaseModel):
     status: str
     total: float
     approved_by: Optional[str] = None
+    details: Optional[Dict[str, Any]] = None
     source_pr: Optional[str] = None
     source_rfq: Optional[str] = None
     tax_type_code: Optional[str] = None

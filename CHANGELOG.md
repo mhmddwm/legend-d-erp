@@ -236,3 +236,9 @@
 - Cancelled invoices and cancelled receipts are hidden from their lists by default ("إظهار الملغاة (N)" toggle, count shown).
 - DELETE /api/purchase-invoices/{n}/purge and DELETE /api/grn/{n}/purge: permanently remove a *cancelled* document (and its cancelled journal entry). Off unless ALLOW_PURGE_CANCELLED=true; needs purchasing:delete; refused if payments/returns/active links exist; UI asks to type «حذف نهائي». GET /api/grn/policy reports purge_enabled.
 - Tests: +3 backend (77 total).
+
+## Document trace + PO details on the server (v48) — run migration 042 BEFORE deploying
+- database/migrations/042_po_details.sql: purchase_orders.details (JSON). The full PO record (supplier data, per-line tax, terms, decision, attachments metadata, notes) is now saved with the PO, so every user/browser sees the same complete PO. Size-guarded (413 above 200 KB). RFQ->PO sends it; copying a PO keeps it.
+- GET /api/purchase-docs/trace/{pr|rfq|po|grn|inv}/{number}: full chain built from the database (up to the root, then down to every branch), cancelled documents flagged, ordered/received/invoiced values per PO, and the reverse-order steps blocking deletion.
+- frontend/doc_trace.js: "مسار المستند" dialog (5 columns, status badges, open buttons, deletion guidance, ordered->received->invoiced reconciliation). Buttons in PR / RFQ / PO / receipt lists, the invoice rows, the PO bar and the invoice form banner.
+- Tests: +4 backend (81 total).
