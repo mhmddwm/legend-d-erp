@@ -490,19 +490,31 @@
     var a = state.analysis;
     if (!a.valid.length) { msg('لا توجد صفوف صحيحة للاستيراد. حل الأخطاء ثم أعد التحليل.', false); return; }
     var btn = byId('itemImportCommitBtn'); if (btn) btn.disabled = true;
-    var ok = 0, failed = [];
-    for (var i = 0; i < a.valid.length; i++) {
-      var item = a.valid[i], p = item.payload;
-      try { await root.api('POST', '/api/items', p); ok++; }
-      catch (e) { failed.push({ rowNo: item.rowNo, name: p.name, reason: (e && e.message) || 'خطأ غير معروف من الخادم' }); }
+    var ok = 0, failed = [], opening = null;
+    msg('جاري حفظ ' + a.valid.length + ' منتج وترحيل الرصيد الافتتاحي في قيد واحد مجمّع...', true);
+    try {
+      /* طلب واحد للملف كله: الخادم ينشئ الأصناف ثم قيدًا افتتاحيًا واحدًا بإجمالي الأرصدة (وليس قيدًا لكل صنف) */
+      var res = await root.api('POST', '/api/items/import-batch', {
+        source_name: (state.file && state.file.name) || 'ملف Excel',
+        items: a.valid.map(function (it) { return it.payload; })
+      });
+      ok = (res.created || []).length; opening = res.opening || null;
+      failed = (res.failed || []).map(function (f) {
+        var it = a.valid[f.index] || { rowNo: '-', payload: {} };
+        return { rowNo: it.rowNo, name: it.payload.name, reason: f.reason || 'خطأ غير معروف من الخادم' };
+      });
+    } catch (e) {
+      msg('تعذر الاستيراد ولم يُحفظ شيء: ' + ((e && e.message) || 'خطأ غير معروف من الخادم'), false);
+      if (btn) btn.disabled = false; return;
     }
     try { await root.loadAll(); } catch (e) { try { if (typeof root.renderItems === 'function') root.renderItems(); } catch (_) { /* ignore */ } }
+    var jr = opening ? ' — رُحِّل قيد افتتاحي واحد مجمّع بإجمالي ' + Number(opening.total).toLocaleString('en-US', { minimumFractionDigits: 2 }) + ' لعدد ' + opening.items + ' منتج (' + opening.grns.join('، ') + ').' : '.';
     if (failed.length) {
       state.failed = failed; render();
-      msg('تم حفظ ' + ok + ' منتج بنجاح، وفشل حفظ ' + failed.length + ' صف فعلياً بالخادم (انظر التفاصيل أسفله).', ok > 0);
+      msg('تم حفظ ' + ok + ' منتج بنجاح' + jr + ' وفشل ' + failed.length + ' صف (انظر التفاصيل أسفله).', ok > 0);
       if (btn) btn.disabled = false;
     } else {
-      msg('تم استيراد وحفظ ' + ok + ' منتج بنجاح فعلياً بقائمة المنتجات.', true); clearUi();
+      msg('تم استيراد وحفظ ' + ok + ' منتج بنجاح فعلياً' + jr, true); clearUi();
     }
   };
 

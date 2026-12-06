@@ -1,9 +1,11 @@
+from typing import List, Optional
+from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from app.account_defaults import get_default_account
-from app.opening_stock import create_opening_receipt, delete_item_with_opening, delete_plan
+from app.opening_stock import create_opening_batch, create_opening_receipt, delete_item_with_opening, delete_plan
 from datetime import date as date_type
 from decimal import Decimal
 from app.database import get_db
@@ -469,6 +471,81 @@ def create_item(payload: ItemIn, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(item)
     return item
+
+
+def _resolve_location(db, warehouse_id, location_id):
+    """موقع التخزين الفعلي للصنف المستورد: المحدَّد، وإلا أول موقع للمستودع (الموقع إلزامي في أرصدة المستودع)."""
+    if not warehouse_id or location_id:
+        return location_id
+    from app.models.location import WarehouseLocation
+    loc = db.query(WarehouseLocation).filter(WarehouseLocation.warehouse_id == warehouse_id).order_by(WarehouseLocation.id).first()
+    return loc.id if loc else None
+
+
+class ItemImportBatch(BaseModel):
+    source_name: Optional[str] = None
+    items: List[ItemIn] = Field(default_factory=list, max_length=3000)
+
+
+@router.post("/import-batch")
+def import_items_batch(body: ItemImportBatch, db: Session = Depends(get_db)):
+    """استيراد أصناف دفعة واحدة: الصنف غير الصحيح يُرفض وحده، والأرصدة الافتتاحية للباقي تُرحَّل
+    في **قيد محاسبي واحد مجمّع** (مدين المخزون / دائن أرصدة افتتاحية) بدل قيد لكل صنف."""
+    prepared, failed, seen = [], [], set()
+    for idx, payload in enumerate(body.items):
+        try:
+            if payload.code in seen or db.query(Item).filter(Item.code == payload.code).first():
+                raise HTTPException(400, "كود الصنف مستخدم من قبل")
+            if payload.category_code and not db.query(Category).filter(Category.code == payload.category_code).first():
+                raise HTTPException(404, "التصنيف غير موجود")
+            if payload.brand_code and not db.query(Brand).filter(Brand.code == payload.brand_code).first():
+                raise HTTPException(404, "الماركة غير موجودة")
+            if payload.supplier_code and not db.query(Supplier).filter(Supplier.code == payload.supplier_code).first():
+                raise HTTPException(404, "المورد غير موجود")
+            unit_template = _resolve_item_template(db, payload.unit, payload.unit_template)
+        except HTTPException as e:
+            failed.append({"index": idx, "code": payload.code, "reason": str(e.detail)})
+            continue
+        opening_qty = float(payload.opening_qty or 0)
+        default_cost = float(payload.default_cost or 0)
+        item = Item(
+            code=payload.code, name=payload.name, name_en=payload.name_en, description=payload.description,
+            barcode=payload.barcode, category_code=payload.category_code, brand_code=payload.brand_code,
+            supplier_code=payload.supplier_code, supplier_item_code=payload.supplier_item_code,
+            status=payload.status or "active", default_warehouse_id=payload.default_warehouse_id,
+            default_location_id=payload.default_location_id, unit=payload.unit, unit_template=unit_template,
+            default_cost=default_cost, price=float(payload.price or 0), qty=opening_qty, avg_cost=default_cost,
+            reorder_level=float(payload.reorder_level or 0),
+        )
+        seen.add(payload.code)
+        prepared.append((item, payload, opening_qty, default_cost))
+
+    batch = None
+    if prepared:
+        try:
+            for item, *_rest in prepared:
+                db.add(item)
+            db.flush()
+            locs = {id(pl): _resolve_location(db, pl.default_warehouse_id, pl.default_location_id) for _it, pl, _q, _c in prepared}
+            rows = [(it, q, c, pl.default_warehouse_id, locs[id(pl)]) for it, pl, q, c in prepared if q > 0]
+            if rows:
+                batch = create_opening_batch(db, rows, (body.source_name or "ملف Excel")[:60])
+                for it, pl, q, c in prepared:
+                    if q > 0 and pl.default_warehouse_id and locs[id(pl)]:
+                        db.add(WarehouseStock(item_id=it.id, warehouse_id=pl.default_warehouse_id,
+                                              location_id=locs[id(pl)], quantity=q, avg_cost=c))
+            db.commit()
+        except HTTPException:
+            db.rollback()
+            raise
+        except Exception:
+            db.rollback()
+            raise
+    return {
+        "created": [it.code for it, *_r in prepared],
+        "failed": failed,
+        "opening": batch,
+    }
 
 
 @router.put("/{code}", response_model=ItemOut)

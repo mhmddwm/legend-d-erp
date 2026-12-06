@@ -250,3 +250,13 @@
 - frontend/doc_pending.js: the home page (لوحة التحكم) now shows these as cards; each item opens its document, has a trace button, and draft POs can be approved in place.
 - Trace: new "دفعة" column (supplier payments allocated to the chain's invoices), paid / outstanding / due date / match status per invoice, paid value per PO, payments block invoice deletion in the reverse-order hint; GET trace/pay/{n} supported.
 - Tests: +4 backend (85 total).
+
+## Text fix (v50) — no code/DB change
+- Receipt screen hint wrongly said the accounting entry is posted at invoicing. It is posted at receipt (Dr Inventory / Cr GRNI 217); the invoice only clears GRNI against Accounts Payable (and books input VAT).
+
+## Excel import: one consolidated opening-balance entry per file (v51) — no migration
+- POST /api/items/import-batch: creates the valid items in one transaction; bad rows (duplicate code, unknown category/brand/supplier/template) are reported per row and skipped. All opening balances of the file are posted in ONE journal entry (Dr inventory 123 / Cr opening balances 34, total of the sheet) instead of one entry per item. One opening receipt is created per warehouse/location (the warehouse lives on the receipt header); all of them point to the same entry. If the accounts are missing, nothing is saved.
+- Deleting an imported item removes only its line from the shared receipt and reduces the shared entry; the last item removes the receipt and the entry.
+- items_import_ext.js: "استيراد" now makes one request and reports the consolidated entry total.
+- Creating a single item manually is unchanged (its own opening receipt + entry).
+- Tests: +5 backend (90 total).

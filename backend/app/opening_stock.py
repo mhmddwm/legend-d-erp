@@ -130,6 +130,88 @@ def create_opening_receipt(db, item, qty, unit_cost, warehouse_id=None, location
     return grn
 
 
+def _reduce_entry(db, entry_id, amount):
+    """يُنقص قيداً افتتاحياً (مجمّعاً أو فردياً) بمبلغ صنف محذوف؛ يُحذف القيد إن صار صفراً."""
+    if not entry_id or not amount:
+        return
+    entry = db.query(JournalEntry).filter(JournalEntry.id == entry_id).first()
+    if not entry:
+        return
+    left = round(float(entry.total_amount or 0) - float(amount), 2)
+    if left <= 0.005:
+        db.query(JournalEntryLine).filter(JournalEntryLine.entry_id == entry.id).delete(synchronize_session=False)
+        db.delete(entry)
+        return
+    for ln in db.query(JournalEntryLine).filter(JournalEntryLine.entry_id == entry.id).all():
+        if float(ln.debit or 0) > 0:
+            ln.debit = round(float(ln.debit) - float(amount), 2)
+        if float(ln.credit or 0) > 0:
+            ln.credit = round(float(ln.credit) - float(amount), 2)
+    entry.total_amount = left
+
+
+def create_opening_batch(db, rows, label):
+    """استيراد أصناف برصيد افتتاحي: قيد محاسبي **واحد** مجمّع للملف كله.
+
+    rows: [(item, qty, unit_cost, warehouse_id, location_id)]
+    - إذن إضافة واحد لكل (مستودع، موقع) لأن المستودع على رأس الإذن، وكل أسطره لأصنافه.
+    - قيد واحد: مدين المخزون / دائن أرصدة افتتاحية بإجمالي الملف. لا يعمل commit.
+    """
+    _ensure_schema(db)
+    rows = [r for r in rows if float(r[1] or 0) > 0]
+    if not rows:
+        return None
+    amounts = [round(float(r[1]) * float(r[2] or 0), 2) for r in rows]
+    grand = round(sum(amounts), 2)
+
+    entry = None
+    if grand > 0:
+        inv_code = get_default_account(db, "inventory")
+        inv = db.query(Account).filter(Account.code == inv_code).first()
+        if not inv:
+            raise HTTPException(400, f"حساب المخزون ({inv_code}) غير موجود بدليل الحسابات — لا يمكن ترحيل قيد الرصيد الافتتاحي")
+        eq_code = get_default_account(db, "opening_equity")
+        eq = db.query(Account).filter(Account.code == eq_code).first()
+        if not eq:
+            raise HTTPException(400, f"حساب «أرصدة افتتاحية — مخزون» ({eq_code}) غير موجود — طبّق الهجرة 035 (python ../scripts/migrate.py apply)")
+        entry = JournalEntry(
+            entry_date=date_type.today(),
+            description=f"رصيد افتتاحي — استيراد {label} ({len(rows)} صنف)",
+            source_type="opening_stock", source_ref="", status="posted", total_amount=grand,
+        )
+        db.add(entry)
+        db.flush()
+        db.add(JournalEntryLine(entry_id=entry.id, line_no=1, account_code=inv.code, debit=grand, credit=0,
+                                line_description=f"مخزون — رصيد افتتاحي ({len(rows)} صنف)"))
+        db.add(JournalEntryLine(entry_id=entry.id, line_no=2, account_code=eq.code, debit=0, credit=grand,
+                                line_description=f"أرصدة افتتاحية — استيراد {label}"))
+
+    groups = {}
+    for (item, qty, cost, wh, loc), amt in zip(rows, amounts):
+        groups.setdefault((wh, loc), []).append((item, float(qty), float(cost or 0), amt))
+    today = date_type.today()
+    grns = []
+    for (wh, loc), lines in groups.items():
+        grn = GoodsReceipt(
+            grn_number=_next_grn_number(db), grn_date=today, supplier_code=None, po_number=None,
+            reference=f"رصيد افتتاحي — استيراد {label} ({len(lines)} صنف)",
+            warehouse_id=wh, location_id=loc, total=round(sum(a for *_x, a in lines), 2),
+            invoice_status=OPENING_STATUS, journal_entry_id=entry.id if entry else None,
+        )
+        db.add(grn)
+        db.flush()
+        for item, qty, cost, _amt in lines:
+            db.add(GoodsReceiptLine(grn_number=grn.grn_number, item_id=item.id, qty=qty, unit_cost=cost))
+            db.add(StockMove(move_date=today, item_id=item.id, move_type=OPENING_MOVE_TYPE,
+                             reference=f"GRN-{grn.grn_number}", warehouse_id=wh, qty=qty, unit_cost=cost, balance_after=qty))
+        _log(db, grn.grn_number, "create_opening", f"إذن رصيد افتتاحي مجمّع من استيراد {label}: {len(lines)} صنف")
+        grns.append(grn)
+    if entry:
+        entry.source_ref = grns[0].grn_number
+        db.flush()
+    return {"grns": [g.grn_number for g in grns], "entry_id": entry.id if entry else None, "total": grand, "items": len(rows)}
+
+
 def find_opening_receipts(db, item_id):
     """أذون الرصيد الافتتاحي لهذا الصنف (إذن يخصه وحده)."""
     rows = (
@@ -179,16 +261,12 @@ def delete_plan(db, item):
         reason = "لا يمكن حذف صنف له حركات مخزون غير الرصيد الافتتاحي"
     elif abs(float(item.qty or 0) - sum(float(m.qty or 0) for m in moves)) > 0.0001:
         reason = "لا يمكن حذف الصنف: رصيده الحالي تغيّر عن الرصيد الافتتاحي"
-    else:
-        for g in receipts:
-            if db.query(GoodsReceiptLine).filter(GoodsReceiptLine.grn_number == g.grn_number).count() != 1:
-                reason = f"لا يمكن حذف الصنف: إذن الرصيد الافتتاحي {g.grn_number} يضم أصنافاً أخرى"
-                break
+
 
     numbers = [g.grn_number for g in receipts]
     parts = []
     if numbers:
-        parts.append("إذن الإضافة المنشأ من النظام (" + "، ".join(numbers) + ") وقيده المحاسبي (مدين المخزون / دائن أرصدة افتتاحية)")
+        parts.append("سطر الصنف من إذن الرصيد الافتتاحي (" + "، ".join(numbers) + ") ومبلغه من القيد الافتتاحي (مدين المخزون / دائن أرصدة افتتاحية)")
     if price_rows:
         parts.append(f"إدراجه في قوائم الأسعار ({price_rows})")
     needs_confirmation = bool(parts)
@@ -217,13 +295,21 @@ def delete_item_with_opening(db, item, confirm=False):
         for g in find_opening_receipts(db, item.id):
             je_id = g.journal_entry_id
             num = g.grn_number
-            db.delete(g)            # يحذف أسطر الإذن (cascade)
+            mine = db.query(GoodsReceiptLine).filter(
+                GoodsReceiptLine.grn_number == num, GoodsReceiptLine.item_id == item.id).all()
+            amount = round(sum(float(l.qty or 0) * float(l.unit_cost or 0) for l in mine), 2)
+            for l in mine:
+                db.delete(l)
             db.flush()
-            if je_id:
-                entry = db.query(JournalEntry).filter(JournalEntry.id == je_id).first()
-                if entry:
-                    db.delete(entry)  # يحذف أسطر القيد (cascade)
-            _log(db, num, "delete_opening", f"حُذف إذن الرصيد الافتتاحي بحذف الصنف {item.code}")
+            left = db.query(GoodsReceiptLine).filter(GoodsReceiptLine.grn_number == num).count()
+            if left == 0:
+                db.delete(g)            # كان إذن الصنف وحده
+                db.flush()
+                _log(db, num, "delete_opening", f"حُذف إذن الرصيد الافتتاحي بحذف الصنف {item.code}")
+            else:                        # إذن مجمّع: يبقى بأصناف الاستيراد الأخرى
+                g.total = round(float(g.total or 0) - amount, 2)
+                _log(db, num, "edit_opening", f"أُزيل الصنف {item.code} (مبلغ {amount}) من إذن الرصيد الافتتاحي المجمّع")
+            _reduce_entry(db, je_id, amount)
         db.query(StockMove).filter(StockMove.item_id == item.id).delete(synchronize_session=False)
         db.query(WarehouseStock).filter(WarehouseStock.item_id == item.id).delete(synchronize_session=False)
         db.query(PriceListItem).filter(PriceListItem.item_id == item.id).delete(synchronize_session=False)
