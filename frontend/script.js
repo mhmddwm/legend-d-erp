@@ -3516,7 +3516,9 @@ async function submitPinv(){
   if(!inv_date){err.textContent='يرجى إدخال تاريخ الفاتورة'; return;}
   err.textContent='';
   try{
-    await api('POST','/api/purchase-invoices',{grn_number,inv_date,supplier_inv_number,payment_terms_days,cost_center_code,tax_type_code,tax_calc_method});
+    const _st=document.getElementById('pinvSupplierTotal')?.value; const supplier_total=(_st!==undefined&&_st!=='')?Number(_st):null; const match_reason=(document.getElementById('pinvMatchReason')?.value||'').trim()||null;
+    await api('POST','/api/purchase-invoices',{grn_number,inv_date,supplier_inv_number,payment_terms_days,cost_center_code,tax_type_code,tax_calc_method,supplier_total,match_reason});
+    ['pinvSupplierTotal','pinvMatchReason'].forEach(id=>{const e=document.getElementById(id); if(e) e.value='';});
     document.getElementById('pinvGrn').value='';
     document.getElementById('pinvSupNum').value='';
     document.getElementById('pinvTerms').value='0';

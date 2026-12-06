@@ -46,6 +46,32 @@
     return { type: null, rate: 0 };
   }
 
+  /* ---------- مطابقة فاتورة المورد الورقية (مطابقة ثلاثية) ---------- */
+  function ensureMatchBox() {
+    var b = $('pinvMatchBox'); if (b) return b;
+    var wrap = $('pinvLinesWrap'); if (!wrap) return null;
+    wrap.insertAdjacentHTML('afterend', '<div id="pinvMatchBox" class="pf-match"><div class="pf-match-row"><label>إجمالي فاتورة المورد الورقية (للمطابقة)'
+      + '<input type="number" step="any" min="0" id="pinvSupplierTotal" oninput="PinvMatch.update()" placeholder="اتركه فارغًا إن لم تتوفر"></label><div id="pinvMatchState" class="pf-match-state"></div></div>'
+      + '<div id="pinvMatchReasonWrap" style="display:none"><label>سبب الفرق (مطلوب لاعتماد الفرق)<textarea id="pinvMatchReason" rows="2" placeholder="مثال: أضاف المورد رسوم نقل لم تكن في الأمر"></textarea></label></div></div>');
+    setTimeout(updateMatch, 0);
+    return $('pinvMatchBox');
+  }
+  function systemTotal() { var t = ($('pinvTotal') || {}).textContent || ''; var n = parseFloat(t.replace(/[^0-9.\-]/g, '')); return isFinite(n) ? n : 0; }
+  function updateMatch() {
+    if (!ensureMatchBox()) return;
+    var inp = $('pinvSupplierTotal'), st = $('pinvMatchState'), rw = $('pinvMatchReasonWrap');
+    if (inp.value === '') { st.className = 'pf-match-state'; st.textContent = '⚪ لم يُدخل: تُرحَّل الفاتورة «غير مطابَقة» بفاتورة المورد'; rw.style.display = 'none'; return; }
+    var pol = (window.DocLocks && window.DocLocks.policy && window.DocLocks.policy()) || {}, tol = pol.invoice_match_tolerance_pct != null ? pol.invoice_match_tolerance_pct : 0.5;
+    var sys = systemTotal(), sup = Number(inp.value), diff = Math.round((sup - sys) * 100) / 100, allowed = Math.max(0.05, Math.abs(sys) * tol / 100);
+    if (Math.abs(diff) <= allowed + 1e-6) { st.className = 'pf-match-state ok'; st.textContent = '✅ مطابقة: إجمالي النظام ' + fmt(sys) + ' (الفرق ' + fmt(diff) + ' ضمن المسموح)'; rw.style.display = 'none'; }
+    else {
+      st.className = 'pf-match-state bad';
+      st.textContent = '⚠ فرق ' + (diff > 0 ? '+' : '') + fmt(diff) + ' عن إجمالي النظام ' + fmt(sys) + (pol.can_approve_exceptions ? ' — اكتب سبب الفرق ليُعتمد' : ' — اعتماد الفرق يتطلب صلاحية «اعتماد» على المشتريات');
+      rw.style.display = '';
+    }
+  }
+  window.PinvMatch = { update: updateMatch };
+
   /* ---------- 1) لوحة الاستلامات بانتظار الفوترة ---------- */
   function pendingBox() {
     var b = $('pinvPending'); if (b) return b;
@@ -81,6 +107,7 @@
   /* ---------- 2) نموذج الفاتورة المرتبط بالأمر ---------- */
   var origChange = window.onPinvGrnChange;
   window.onPinvGrnChange = function () {
+    ensureMatchBox();
     var grn = grns().find(function (x) { return x.grn_number === ($('pinvGrn') || {}).value; });
     if (!grn || !grn.po_number) { if (typeof origChange === 'function') return origChange.apply(this, arguments); return; }
     var render = function () { paint(grn); };
@@ -135,6 +162,7 @@
     wrap.innerHTML = banner + '<div class="scrollx"><table class="line-items pf-table"><thead><tr><th>الصنف</th><th>المطلوب في الأمر</th><th>المستلم</th><th>سعر الأمر</th><th>سعر الفاتورة</th><th>الإجمالي</th><th>المطابقة</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
       + '<small class="pf-note">الكميات بوحدة الطلب، والأسعار قبل الضريبة. الفاتورة تُرحَّل بكميات الاستلام الفعلية وتكلفته.</small>';
     if (typeof window.recalcPinvTotals === 'function') window.recalcPinvTotals();
+    updateMatch();
   }
 
   /* تحديث اللوحة مع كل رسم لشاشة الفواتير */
@@ -149,6 +177,8 @@
       window.activateTab = function (t) { var x = f.apply(this, arguments); if (t === 'purchase_invoices') setTimeout(function () { try { renderPending(); } catch (e) { } }, 100); return x; };
       window.activateTab.__pfInv = true;
     }
+    var rc = window.recalcPinvTotals;
+    if (typeof rc === 'function' && !rc.__pm) { window.recalcPinvTotals = function () { var x = rc.apply(this, arguments); try { updateMatch(); } catch (e) { } return x; }; window.recalcPinvTotals.__pm = true; }
     fetchPOs();
   }
 
@@ -157,6 +187,8 @@
     + '.pf-exc{margin-top:6px;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:10px;padding:6px 10px;font-size:13px;font-weight:600}'
     + '.pf-table th,.pf-table td{text-align:center;white-space:nowrap}.pf-table td:first-child{text-align:right;white-space:normal}.pf-note{display:block;margin-top:6px;color:#64748b}'
     + '.pf-tag{display:inline-block;border-radius:8px;padding:1px 8px;font-size:11px;font-weight:600}.pf-tag.ok{background:#dcfce7;color:#166534}.pf-tag.warn{background:#ffedd5;color:#9a3412}.pf-tag.bad{background:#fee2e2;color:#b91c1c}';
+  css.textContent += '.pf-match{margin:12px 0;border:1px dashed #cbd5e1;border-radius:12px;padding:10px 14px;background:#fcfdff}.pf-match-row{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap}.pf-match label{display:block;font-size:12.5px;font-weight:600;color:#475569}'
+    + '.pf-match input,.pf-match textarea{display:block;margin-top:4px;border:1px solid #d3dcea;border-radius:9px;padding:7px 10px;font-family:inherit;min-width:260px}.pf-match textarea{width:100%}.pf-match-state{font-size:13px;font-weight:600;color:#64748b;padding-bottom:8px}.pf-match-state.ok{color:#166534}.pf-match-state.bad{color:#b45309}';
   document.head.appendChild(css);
 
   document.addEventListener('DOMContentLoaded', function () { setTimeout(hook, 450); });

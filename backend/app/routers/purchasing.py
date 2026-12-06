@@ -7,7 +7,9 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.account_defaults import get_default_account
-from app.core.grn_rules import evaluate_receipt, over_receipt_cap_pct, po_status
+from app.core.grn_rules import (
+    evaluate_invoice_match, evaluate_receipt, invoice_match_tolerance_pct, over_receipt_cap_pct, po_status,
+)
 from app.core.permissions import has_permission
 from app.core.security import get_current_user, require_permission, user_permissions
 from app.database import get_db
@@ -693,6 +695,7 @@ def grn_policy(current_user=Depends(get_current_user)):
         "over_receipt_max_pct": over_receipt_cap_pct(),
         "can_approve_exceptions": _can_approve(current_user),
         "purge_enabled": _purge_enabled(),
+        "invoice_match_tolerance_pct": invoice_match_tolerance_pct(),
     }
 
 
@@ -1631,6 +1634,7 @@ def create_purchase_invoice(
     payload: PurchaseInvoiceIn,
     db: Session = Depends(get_db),
     actor: Optional[str] = Query(None, description="اسم مستخدم النظام الذي نفّذ العملية (لسجل النشاط)"),
+    current_user=Depends(get_current_user),
 ):
     grn = (
         db.query(GoodsReceipt)
@@ -1724,13 +1728,33 @@ def create_purchase_invoice(
         invoice.tax_amount = tax_amount
         invoice.tax_type_code = tax_type.code if tax_type else None
         invoice.total = total
+
+        # المطابقة الثلاثية: إجمالي فاتورة المورد الورقية مقابل إجمالي النظام
+        match_note = ""
+        if payload.supplier_total is not None:
+            m = evaluate_invoice_match(total, payload.supplier_total, invoice_match_tolerance_pct())
+            invoice.supplier_total = round(float(payload.supplier_total), 2)
+            invoice.match_diff = m["diff"]
+            invoice.match_status = m["status"]
+            if m["status"] == "variance":
+                msg = (f"إجمالي فاتورة المورد {invoice.supplier_total:.2f} يختلف عن إجمالي النظام "
+                       f"{float(total):.2f} بفارق {m['diff']:+.2f} (المسموح ±{m['allowed']:.2f})")
+                if not _can_approve(current_user):
+                    raise HTTPException(status_code=403, detail=msg + ". اعتماد الفرق يتطلب صلاحية «اعتماد» على المشتريات")
+                if not (payload.match_reason or "").strip():
+                    raise HTTPException(status_code=400, detail=msg + ". اكتب سبب الفرق قبل الترحيل")
+                invoice.match_notes = payload.match_reason.strip()
+                invoice.match_approved_by = _user_label(current_user)
+                match_note = f" — فرق مطابقة {m['diff']:+.2f} ({invoice.match_notes})"
+        else:
+            invoice.match_status = "unchecked"
         grn.invoice_status = "invoiced"
 
         _post_purchase_invoice_journal(db, invoice, grn, subtotal, tax_amount, total, tax_type)
 
         _log_activity(
             db, "purchase_invoice", invoice.inv_number, "created", actor,
-            f"إنشاء الفاتورة على الاستلام {grn.grn_number} — الإجمالي {total}",
+            f"إنشاء الفاتورة على الاستلام {grn.grn_number} — الإجمالي {total}{match_note}",
         )
 
         db.commit()

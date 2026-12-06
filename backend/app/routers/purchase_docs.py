@@ -17,7 +17,12 @@ from sqlalchemy.orm import Session
 from app.core.permissions import has_permission
 from app.core.security import get_current_user, require_permission, user_permissions
 from app.database import get_db
-from app.models.models import GoodsReceipt, PurchaseDocument, PurchaseInvoice, PurchaseOrder
+from datetime import date as _date
+from sqlalchemy import func
+
+from app.models.models import (
+    GoodsReceipt, PurchaseDocument, PurchaseInvoice, PurchaseOrder, PurchaseReturn, SupplierPayment, SupplierPaymentAllocation,
+)
 
 router = APIRouter(prefix="/api/purchase-docs", tags=["PurchaseDocuments"])
 
@@ -189,7 +194,7 @@ def delete_doc(
 # مسار المستند: السلسلة الكاملة طلب شراء ← عرض سعر ← أمر شراء ← استلام ← فاتورة
 # =========================================================
 PO_AR = {"draft": "مسودة", "approved": "معتمد", "partial": "مستلم جزئيًا", "received": "مستلم بالكامل"}
-TRACE_TYPES = {"pr", "rfq", "po", "grn", "inv"}
+TRACE_TYPES = {"pr", "rfq", "po", "grn", "inv", "pay"}
 
 
 def _f(v) -> float:
@@ -228,6 +233,18 @@ def document_trace(doc_type: str, number: str, db: Session = Depends(get_db)):
         if number not in grns:
             raise HTTPException(status_code=404, detail="إذن الاستلام غير موجود")
         grn_no, po_no = number, grns[number].po_number
+    elif doc_type == "pay":
+        first = (
+            db.query(SupplierPaymentAllocation.inv_number)
+            .filter(SupplierPaymentAllocation.payment_number == number).first()
+        )
+        if not db.query(SupplierPayment.payment_number).filter(SupplierPayment.payment_number == number).first():
+            raise HTTPException(status_code=404, detail="سند الصرف غير موجود")
+        if not first:
+            return {"focus": {"type": "pay", "number": number}, "nodes": {"pr": [], "rfq": [], "po": [], "grn": [], "inv": [], "pay": []}, "blocking_steps": [], "deletable": True}
+        inv_no = first[0]
+        grn_no = invs[inv_no].grn_number if inv_no in invs else None
+        po_no = grns[grn_no].po_number if grn_no in grns else None
     else:
         if number not in invs:
             raise HTTPException(status_code=404, detail="الفاتورة غير موجودة")
@@ -298,18 +315,48 @@ def document_trace(doc_type: str, number: str, db: Session = Depends(get_db)):
             "number": n, "date": str(i.inv_date or ""), "total": round(_f(i.total), 2), "grn_number": i.grn_number,
             "supplier_inv_number": i.supplier_inv_number, "status": "ملغاة" if i.status == "cancelled" else "مرحّلة",
             "cancelled": i.status == "cancelled",
+            "supplier_total": _f(i.supplier_total) if i.supplier_total is not None else None,
+            "match_status": i.match_status or "unchecked", "match_diff": _f(i.match_diff) if i.match_diff is not None else None,
+            "match_notes": i.match_notes, "due_date": str(i.due_date or ""),
         })
+    # ---- الدفعات المخصّصة لفواتير السلسلة ----
+    nodes["pay"] = []
+    paid_by_inv = {}
+    if inv_set:
+        rows = (
+            db.query(SupplierPayment, SupplierPaymentAllocation)
+            .join(SupplierPaymentAllocation, SupplierPaymentAllocation.payment_number == SupplierPayment.payment_number)
+            .filter(SupplierPaymentAllocation.inv_number.in_(inv_set))
+            .order_by(SupplierPayment.payment_date, SupplierPayment.payment_number)
+            .all()
+        )
+        for pay, al in rows:
+            cancelled = pay.status == "cancelled"
+            nodes["pay"].append({
+                "number": pay.payment_number, "date": str(pay.payment_date or ""), "total": round(_f(al.amount), 2),
+                "invoice": al.inv_number, "method": pay.payment_method, "status": "ملغاة" if cancelled else "مدفوعة", "cancelled": cancelled,
+            })
+            if not cancelled:
+                paid_by_inv[al.inv_number] = paid_by_inv.get(al.inv_number, 0.0) + _f(al.amount)
+    for n in nodes["inv"]:
+        returned = _f(db.query(func.coalesce(func.sum(PurchaseReturn.total), 0)).filter(PurchaseReturn.inv_number == n["number"], PurchaseReturn.status != "cancelled").scalar())
+        n["paid"] = round(paid_by_inv.get(n["number"], 0.0), 2)
+        n["outstanding"] = 0.0 if n["cancelled"] else round(max(0.0, n["total"] - returned - n["paid"]), 2)
+    inv_to_po = {i["number"]: next((g["po_number"] for g in nodes["grn"] if g["number"] == i["grn_number"]), None) for i in nodes["inv"]}
+    for pnode in nodes["po"]:
+        pnode["paid_value"] = round(sum(v for k, v in paid_by_inv.items() if inv_to_po.get(k) == pnode["number"]), 2)
 
     # ---- 4) ما الذي يمنع حذف المستند المحدد؟ (بالترتيب العكسي: الأحدث أولًا) ----
     active = {
+        "pay": [x["number"] for x in nodes["pay"] if not x["cancelled"]],
         "inv": [x["number"] for x in nodes["inv"] if not x["cancelled"]],
         "grn": [x["number"] for x in nodes["grn"] if not x["cancelled"]],
         "po": [x["number"] for x in nodes["po"]],
         "rfq": [x["number"] for x in nodes["rfq"]],
     }
-    order = ["inv", "grn", "po", "rfq"]
-    names = {"inv": "فاتورة", "grn": "استلام", "po": "أمر الشراء", "rfq": "عرض السعر"}
-    below = {"pr": ["inv", "grn", "po", "rfq"], "rfq": ["inv", "grn", "po"], "po": ["inv", "grn"], "grn": ["inv"], "inv": []}[doc_type]
+    order = ["pay", "inv", "grn", "po", "rfq"]
+    names = {"pay": "دفعة", "inv": "فاتورة", "grn": "استلام", "po": "أمر الشراء", "rfq": "عرض السعر"}
+    below = {"pr": ["pay", "inv", "grn", "po", "rfq"], "rfq": ["pay", "inv", "grn", "po"], "po": ["pay", "inv", "grn"], "grn": ["pay", "inv"], "inv": ["pay"], "pay": []}[doc_type]
     steps = [{"type": k, "label": names[k], "numbers": [n for n in active[k] if not (k == doc_type and n == number)]} for k in order if k in below]
     steps = [s for s in steps if s["numbers"]]
     return {
@@ -318,3 +365,72 @@ def document_trace(doc_type: str, number: str, db: Session = Depends(get_db)):
         "blocking_steps": steps,
         "deletable": not steps,
     }
+
+
+# =========================================================
+# بانتظار إجرائك: ما يحتاج متابعة في دورة المشتريات
+# =========================================================
+@router.get("/pending/summary")
+def pending_summary(late_days: int = 7, due_days: int = 7, db: Session = Depends(get_db)):
+    today = _date.today()
+
+    def age(d):
+        try:
+            return (today - (d if isinstance(d, _date) else _date.fromisoformat(str(d)[:10]))).days
+        except Exception:
+            return 0
+
+    pos = db.query(PurchaseOrder).all()
+    grns = db.query(GoodsReceipt).all()
+    invs = db.query(PurchaseInvoice).all()
+    docs = db.query(PurchaseDocument).all()
+    active_grn_pos = {g.po_number for g in grns if g.po_number and g.invoice_status != "cancelled"}
+    pr_linked = {p.source_pr for p in pos if p.source_pr}
+    rfq_linked = {p.source_rfq for p in pos if p.source_rfq}
+    rfq_pr_refs = {str((d.payload or {}).get("prRef") or "") for d in docs if d.doc_type == "rfq"}
+    groups = []
+
+    def group(key, title, hint, target, items, severity="action"):
+        groups.append({"key": key, "title": title, "hint": hint, "target": target, "severity": severity, "count": len(items), "items": items[:50]})
+
+    def po_item(p):
+        return {"type": "po", "number": p.po_number, "label": p.supplier_code, "date": str(p.po_date or ""), "age_days": age(p.po_date),
+                "amount": round(sum(_f(l.qty) * _f(l.unit_price) for l in p.lines), 2)}
+
+    group("po_draft", "أوامر شراء بانتظار الاعتماد", "تحتاج صلاحية «اعتماد» على المشتريات", "po",
+          [po_item(p) for p in pos if p.status == "draft"])
+    waiting = [dict(po_item(p), late=age(p.po_date) > late_days) for p in pos if p.status == "approved" and p.po_number not in active_grn_pos]
+    group("po_awaiting_receipt", "أوامر معتمدة ولم يُستلم منها شيء", f"المتأخر: أقدم من {late_days} أيام", "po", sorted(waiting, key=lambda x: -x["age_days"]),
+          "warn" if any(w["late"] for w in waiting) else "action")
+    group("po_partial", "أوامر مستلمة جزئيًا", "بقي جزء منها لم يُستلم", "po", [po_item(p) for p in pos if p.status == "partial"])
+    group("grn_to_invoice", "استلامات بانتظار الفوترة", "استلام فعلي لم تُنشأ له فاتورة بعد", "grn",
+          [{"type": "grn", "number": g.grn_number, "label": g.po_number or "استلام مباشر", "date": str(g.grn_date or ""), "age_days": age(g.grn_date), "amount": round(_f(g.total), 2)}
+           for g in grns if g.invoice_status == "not_invoiced"])
+    overdue, soon, unmatched = [], [], []
+    for i in invs:
+        if i.status != "posted":
+            continue
+        returned = _f(db.query(func.coalesce(func.sum(PurchaseReturn.total), 0)).filter(PurchaseReturn.inv_number == i.inv_number, PurchaseReturn.status != "cancelled").scalar())
+        paid = _f(db.query(func.coalesce(func.sum(SupplierPaymentAllocation.amount), 0)).join(SupplierPayment, SupplierPayment.payment_number == SupplierPaymentAllocation.payment_number)
+                  .filter(SupplierPaymentAllocation.inv_number == i.inv_number, SupplierPayment.status != "cancelled").scalar())
+        out = round(_f(i.total) - returned - paid, 2)
+        if out <= 0.005:
+            continue
+        item = {"type": "inv", "number": i.inv_number, "label": i.supplier_code, "date": str(i.due_date or i.inv_date or ""), "age_days": age(i.inv_date), "amount": out}
+        if i.due_date and i.due_date < today:
+            overdue.append(dict(item, days_overdue=(today - i.due_date).days))
+        elif i.due_date and (i.due_date - today).days <= due_days:
+            soon.append(dict(item, days_left=(i.due_date - today).days))
+        if (i.match_status or "unchecked") == "unchecked":
+            unmatched.append(item)
+    group("inv_overdue", "فواتير متأخرة السداد", "تجاوزت تاريخ الاستحقاق ولها رصيد مستحق", "inv", sorted(overdue, key=lambda x: -x["days_overdue"]), "alert")
+    group("inv_due_soon", f"فواتير تستحق خلال {due_days} أيام", "جهّز سند الصرف", "inv", sorted(soon, key=lambda x: x["days_left"]))
+    group("inv_unmatched", "فواتير لم تُطابَق بفاتورة المورد", "لم يُدخل إجمالي فاتورة المورد الورقية عند الترحيل", "inv", unmatched, "info")
+    rfqs = [d for d in docs if d.doc_type == "rfq" and d.doc_number not in rfq_linked]
+    group("rfq_no_po", "عروض أسعار بلا أمر شراء", "لم يُنشأ منها أمر بعد", "rfq",
+          [{"type": "rfq", "number": d.doc_number, "label": (d.payload or {}).get("title") or "", "date": str((d.payload or {}).get("date") or ""), "age_days": age((d.payload or {}).get("date") or today),
+            "replies": sum(1 for s in ((d.payload or {}).get("suppliers") or []) if (s.get("reply") == "تم الرد" or s.get("status") == "تم الرد"))} for d in rfqs])
+    group("pr_no_rfq", "طلبات شراء لم تتحول لعرض سعر", "لا عرض سعر ولا أمر مرتبط بها", "pr",
+          [{"type": "pr", "number": d.doc_number, "label": (d.payload or {}).get("title") or "", "date": str((d.payload or {}).get("date") or ""), "age_days": age((d.payload or {}).get("date") or today)}
+           for d in docs if d.doc_type == "pr" and d.doc_number not in pr_linked and d.doc_number not in rfq_pr_refs])
+    return {"generated": str(today), "late_days": late_days, "due_days": due_days, "total": sum(g["count"] for g in groups if g["severity"] != "info"), "groups": groups}

@@ -4,8 +4,8 @@
    فهي واحدة لكل المستخدمين. */
 (function () {
   'use strict';
-  var COLS = [['pr', 'طلب شراء'], ['rfq', 'عرض سعر'], ['po', 'أمر شراء'], ['grn', 'استلام'], ['inv', 'فاتورة']];
-  var NAME = { pr: 'طلب الشراء', rfq: 'طلب عرض السعر', po: 'أمر الشراء', grn: 'إذن الاستلام', inv: 'الفاتورة' };
+  var COLS = [['pr', 'طلب شراء'], ['rfq', 'عرض سعر'], ['po', 'أمر شراء'], ['grn', 'استلام'], ['inv', 'فاتورة'], ['pay', 'دفعة']];
+  var NAME = { pr: 'طلب الشراء', rfq: 'طلب عرض السعر', po: 'أمر الشراء', grn: 'إذن الاستلام', inv: 'الفاتورة', pay: 'سند الصرف' };
   var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (m) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]; }); };
   var money = function (n) { return isFinite(n) ? Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-'; };
   var ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="5" cy="18" r="2"/><path d="M7 6h4a4 4 0 0 1 4 4v0M7 18h4a4 4 0 0 0 4-4v0"/></svg>';
@@ -23,10 +23,22 @@
     var meta = [];
     if (n.date) meta.push('<span>📅 ' + esc(n.date) + '</span>');
     if (kind === 'po') {
-      meta.push('<span>المطلوب ' + money(n.ordered_value) + '</span>', '<span>المستلم ' + money(n.received_value) + '</span>', '<span>المفوتر ' + money(n.invoiced_value) + '</span>');
+      meta.push('<span>المطلوب ' + money(n.ordered_value) + '</span>', '<span>المستلم ' + money(n.received_value) + '</span>', '<span>المفوتر ' + money(n.invoiced_value) + '</span>', '<span>المدفوع ' + money(n.paid_value || 0) + '</span>');
+    } else if (kind === 'pay') {
+      meta.push('<span>' + money(n.total) + '</span>', '<span>على الفاتورة ' + esc(n.invoice) + '</span>');
     } else if (kind === 'grn' || kind === 'inv') {
       meta.push('<span>' + money(n.total) + '</span>');
-      if (kind === 'inv' && n.supplier_inv_number) meta.push('<span>فاتورة المورد ' + esc(n.supplier_inv_number) + '</span>');
+      if (kind === 'inv') {
+        if (n.supplier_inv_number) meta.push('<span>فاتورة المورد ' + esc(n.supplier_inv_number) + '</span>');
+        if (!n.cancelled) {
+          meta.push('<span>المدفوع ' + money(n.paid) + ' · المتبقي <b>' + money(n.outstanding) + '</b></span>');
+          if (n.due_date) meta.push('<span>الاستحقاق ' + esc(n.due_date) + '</span>');
+          var m = n.match_status === 'matched' ? '<span class="dt-badge dt-green">طابقت فاتورة المورد</span>'
+            : n.match_status === 'variance' ? '<span class="dt-badge dt-amber" title="' + esc(n.match_notes || '') + '">فرق مطابقة ' + (n.match_diff > 0 ? '+' : '') + money(n.match_diff) + '</span>'
+            : '<span class="dt-badge dt-slate">لم تُطابق بفاتورة المورد</span>';
+          meta.push(m);
+        }
+      }
       if (kind === 'grn' && n.exception) meta.push('<span class="dt-exc">⚠ استثناء</span>');
     } else if (n.title && n.title !== n.number) meta.push('<span>' + esc(n.title) + '</span>');
     return '<div class="dt-card' + (isFocus ? ' dt-focus' : '') + (n.cancelled ? ' dt-cancelled' : '') + '">'
@@ -37,10 +49,11 @@
   }
 
   function reconcile(po) {
+    var paid = po.paid_value || 0;
     var diffs = [];
     if (Math.abs(po.received_value - po.ordered_value) > 0.01) diffs.push(po.received_value < po.ordered_value ? 'لم يُستلم كل المطلوب' : 'المستلم أكبر من المطلوب');
     if (Math.abs(po.invoiced_value - po.received_value) > 0.01) diffs.push(po.invoiced_value < po.received_value ? 'جزء من المستلم لم يُفوتر' : 'المفوتر أكبر من المستلم');
-    return '<tr><td>' + esc(po.number) + '</td><td>' + money(po.ordered_value) + '</td><td>' + money(po.received_value) + '</td><td>' + money(po.invoiced_value) + '</td><td>'
+    return '<tr><td>' + esc(po.number) + '</td><td>' + money(po.ordered_value) + '</td><td>' + money(po.received_value) + '</td><td>' + money(po.invoiced_value) + '</td><td>' + money(paid) + '</td><td>'
       + (diffs.length ? '<span class="dt-badge dt-amber">' + diffs.join(' · ') + '</span>' : '<span class="dt-badge dt-green">متطابق</span>') + '</td></tr>';
   }
 
@@ -56,7 +69,7 @@
       ? '<div class="dt-del ok">✅ لا توجد مستندات لاحقة نشطة: يمكن حذف/إلغاء ' + NAME[f.type] + ' ' + esc(f.number) + ' الآن.</div>'
       : '<div class="dt-del lock">🔒 لحذف ' + NAME[f.type] + ' ' + esc(f.number) + ' امسح بالترتيب العكسي: <b>' + esc(steps.join(' ← ')) + '</b> ← ثم هذا المستند. (أو انسخه فقط.)</div>';
     var pos = (nodes.po || []).length
-      ? '<h4>مطابقة الأمر: المطلوب ← المستلم ← المفوتر (قبل الضريبة)</h4><div class="dt-scroll"><table class="grid"><thead><tr><th>الأمر</th><th>المطلوب</th><th>المستلم</th><th>المفوتر</th><th>الحالة</th></tr></thead><tbody>' + nodes.po.map(reconcile).join('') + '</tbody></table></div>' : '';
+      ? '<h4>مطابقة الأمر: المطلوب ← المستلم ← المفوتر (قبل الضريبة) ← المدفوع (شامل الضريبة)</h4><div class="dt-scroll"><table class="grid"><thead><tr><th>الأمر</th><th>المطلوب</th><th>المستلم</th><th>المفوتر</th><th>المدفوع</th><th>الحالة</th></tr></thead><tbody>' + nodes.po.map(reconcile).join('') + '</tbody></table></div>' : '';
     return '<div class="dt-chain">' + cols + '</div>' + del + pos;
   }
 
@@ -78,7 +91,7 @@
 
   function go(kind, number) {
     close();
-    var tab = { pr: 'purchase_request', rfq: 'quotation_request', po: 'purchase_orders', grn: 'goods_receipt', inv: 'purchase_invoices' }[kind];
+    var tab = { pr: 'purchase_request', rfq: 'quotation_request', po: 'purchase_orders', grn: 'goods_receipt', inv: 'purchase_invoices', pay: 'supplier_payments' }[kind];
     if (typeof window.activateTab === 'function') window.activateTab(tab);
     setTimeout(function () {
       if (kind === 'pr' && typeof window.openPurchaseRequestByNumber === 'function') window.openPurchaseRequestByNumber(number);
@@ -106,7 +119,7 @@
   var css = document.createElement('style');
   css.textContent = '.dt-overlay{position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:9998;display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto}'
     + '.dt-box{background:#fff;border-radius:16px;max-width:1180px;width:100%;padding:20px 24px;box-shadow:0 20px 50px rgba(0,0,0,.3)}.dt-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}.dt-head h3{margin:0;font-size:17px;color:#0f2748}'
-    + '.dt-loading{padding:30px;text-align:center;color:#64748b}.dt-chain{display:flex;align-items:flex-start;gap:6px;overflow-x:auto;padding-bottom:6px}.dt-col{flex:1 1 0;min-width:170px}'
+    + '.dt-loading{padding:30px;text-align:center;color:#64748b}.dt-chain{display:flex;align-items:flex-start;gap:6px;overflow-x:auto;padding-bottom:6px}.dt-col{flex:1 1 0;min-width:165px}'
     + '.dt-title{font-weight:700;color:#475569;font-size:13px;margin-bottom:8px;text-align:center;background:#f1f5f9;border-radius:8px;padding:5px}.dt-arrow{align-self:center;color:#94a3b8;font-size:20px;padding-top:26px}'
     + '.dt-card{border:1px solid #dbe3ef;border-radius:12px;padding:10px;margin-bottom:8px;background:#fff}.dt-focus{border:2px solid #0f3768;box-shadow:0 0 0 3px #dbeafe}.dt-cancelled{opacity:.6;background:#f8fafc}.dt-cancelled .dt-num{text-decoration:line-through}'
     + '.dt-num{font-weight:700;color:#0f2748;font-size:13.5px}.dt-num small{font-weight:600;color:#1d4ed8;font-size:11px}.dt-meta{display:flex;flex-direction:column;gap:2px;margin:6px 0;font-size:12px;color:#475569}.dt-exc{color:#b45309;font-weight:700}'

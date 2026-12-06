@@ -109,6 +109,8 @@ class PurchaseInvoiceIn(BaseModel):
     # طريقة احتساب الضريبة: "exclusive" (تُضاف على القيمة) أو
     # "inclusive" (القيمة المُدخلة شاملة الضريبة أصلاً)
     tax_calc_method: Optional[str] = "exclusive"
+    supplier_total: Optional[float] = None
+    match_reason: Optional[str] = None
 
 
 class DirectPurchaseInvoiceIn(BaseModel):
@@ -163,6 +165,11 @@ class PurchaseInvoiceOut(BaseModel):
     payment_terms_days: int = 0
     cost_center_code: Optional[str] = None
     due_date: Optional[date] = None
+    supplier_total: Optional[float] = None
+    match_status: Optional[str] = "unchecked"
+    match_diff: Optional[float] = None
+    match_notes: Optional[str] = None
+    match_approved_by: Optional[str] = None
     journal_entry_id: Optional[int] = None
     notes: Optional[str] = None
     lines: List[PInvLineOut] = []

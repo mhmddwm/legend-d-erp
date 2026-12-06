@@ -242,3 +242,11 @@
 - GET /api/purchase-docs/trace/{pr|rfq|po|grn|inv}/{number}: full chain built from the database (up to the root, then down to every branch), cancelled documents flagged, ordered/received/invoiced values per PO, and the reverse-order steps blocking deletion.
 - frontend/doc_trace.js: "مسار المستند" dialog (5 columns, status badges, open buttons, deletion guidance, ordered->received->invoiced reconciliation). Buttons in PR / RFQ / PO / receipt lists, the invoice rows, the PO bar and the invoice form banner.
 - Tests: +4 backend (81 total).
+
+## Home "بانتظار إجرائك" + three-way match + payments in the trace (v49) — run migration 043 BEFORE deploying
+- database/migrations/043_invoice_three_way_match.sql: purchase_invoices.supplier_total / match_status / match_diff / match_notes / match_approved_by.
+- Invoice posting: optional "إجمالي فاتورة المورد الورقية". Within tolerance (INVOICE_MATCH_TOLERANCE_PCT, default 0.5%, min 0.05) -> matched. Otherwise the invoice needs purchasing:approve AND a written reason (403/400), and the variance is stored and logged. Not entered -> "unchecked" (shown on the home panel).
+- GET /api/purchase-docs/pending/summary: PO draft / approved-not-received (late) / partial, receipts to invoice, overdue + due-soon invoices, unmatched invoices, RFQs without PO, PRs without RFQ.
+- frontend/doc_pending.js: the home page (لوحة التحكم) now shows these as cards; each item opens its document, has a trace button, and draft POs can be approved in place.
+- Trace: new "دفعة" column (supplier payments allocated to the chain's invoices), paid / outstanding / due date / match status per invoice, paid value per PO, payments block invoice deletion in the reverse-order hint; GET trace/pay/{n} supported.
+- Tests: +4 backend (85 total).

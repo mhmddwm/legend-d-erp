@@ -82,3 +82,19 @@ def po_status(ordered: Dict[int, float], received: Dict[int, float], current: st
         return "partial"
     # لا استلام فعلي (مثلاً بعد إلغاء الاستلام): يعود الأمر «معتمداً» بدل بقائه مستلماً
     return "approved" if current in ("partial", "received") else current
+
+
+# ---------------- المطابقة الثلاثية لفاتورة المورد ----------------
+def invoice_match_tolerance_pct() -> float:
+    """نسبة التسامح بين إجمالي فاتورة المورد وإجمالي النظام (الافتراضي 0.5%)."""
+    try:
+        return max(0.0, float(os.getenv("INVOICE_MATCH_TOLERANCE_PCT", "0.5")))
+    except ValueError:
+        return 0.5
+
+
+def evaluate_invoice_match(system_total: float, supplier_total: float, tol_pct: float) -> dict:
+    """matched إن كان الفرق ضمن التسامح (أو هللة التقريب)، وإلا variance."""
+    diff = round(float(supplier_total) - float(system_total), 2)
+    allowed = max(0.05, abs(float(system_total)) * tol_pct / 100.0)
+    return {"status": "matched" if abs(diff) <= allowed + EPS else "variance", "diff": diff, "allowed": round(allowed, 2)}

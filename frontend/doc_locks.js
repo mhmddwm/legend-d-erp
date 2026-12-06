@@ -253,7 +253,7 @@
     + 'td:has(>.ds-actions){width:1%}';
   document.head.appendChild(css);
 
-  window.DocLocks = { info: info, purge: purge, setShowCancelled: setShowCancelled, rowActions: rowActions, grnActions: grnActions, cancelGrn: cancelGrn, deleteRow: deleteRow, deleteSelected: deleteSelected, copy: copy, copyPo: copyPo, blockIfLocked: blockIfLocked, refreshServer: refreshServer, stubFromServer: stubFromServer, setServerPOs: function (a) { serverPOs = a || []; } };
+  window.DocLocks = { policy: function () { return policy; }, info: info, purge: purge, setShowCancelled: setShowCancelled, rowActions: rowActions, grnActions: grnActions, cancelGrn: cancelGrn, deleteRow: deleteRow, deleteSelected: deleteSelected, copy: copy, copyPo: copyPo, blockIfLocked: blockIfLocked, refreshServer: refreshServer, stubFromServer: stubFromServer, setServerPOs: function (a) { serverPOs = a || []; } };
   function init() { hookLists(); refreshServer().then(function () { try { if (typeof window.renderInvoices === 'function') window.renderInvoices(); if (typeof window.renderGRNs === 'function') window.renderGRNs(); } catch (e) { } }); }
   document.addEventListener('DOMContentLoaded', function () { setTimeout(init, 600); });
   if (document.readyState !== 'loading') setTimeout(init, 600);

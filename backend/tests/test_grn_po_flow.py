@@ -369,3 +369,86 @@ def test_po_details_round_trip_and_size_guard(client):
     big = {"blob": "x" * 250_000}
     r = client.post("/api/purchase-orders", json={"po_date": "2026-12-01", "supplier_code": "S1", "details": big, "lines": [{"item_code": "A", "qty": 1, "unit_price": 1}]})
     assert r.status_code == 413
+
+
+# ---------- المطابقة الثلاثية + الدفعات + «بانتظار إجرائك» ----------
+def _accounts():
+    d = Session()
+    for code in ("211", "2111", "2112", "1211", "2121", "117", "213"):
+        if not d.query(M.Account).filter(M.Account.code == code).first():
+            d.add(mk(M.Account, code=code, name_ar="حساب " + code))
+    d.commit(); d.close()
+
+
+def _invoice(c, grn_number, **extra):
+    return c.post("/api/purchase-invoices", json={"grn_number": grn_number, "inv_date": "2026-12-01", "supplier_inv_number": "S-77", **extra})
+
+
+def _grn_100(c):
+    po = make_po(c)
+    g = grn(c, po, [L("A", 10)]).json()["grn_number"]      # 10 × 10 = 100
+    return po, g
+
+
+def test_invoice_three_way_match(client):
+    _accounts()
+    po, g = _grn_100(client)
+    r = _invoice(client, g, supplier_total=120)             # فرق 20: بلا سبب
+    assert r.status_code == 400 and "سبب الفرق" in r.json()["detail"], r.text
+    current["user"] = CLERK
+    assert _invoice(client, g, supplier_total=120, match_reason="x").status_code == 403    # بلا صلاحية اعتماد
+    current["user"] = FULL
+    r = _invoice(client, g, supplier_total=120, match_reason="المورد أضاف رسوم نقل")
+    assert r.status_code == 201, r.text
+    j = r.json(); assert j["match_status"] == "variance" and j["match_diff"] == 20 and j["match_approved_by"] == "مدير" and "نقل" in j["match_notes"]
+
+
+def test_invoice_match_within_tolerance_and_unchecked(client):
+    _accounts()
+    po, g = _grn_100(client)
+    r = _invoice(client, g, supplier_total=100.04)           # ضمن تسامح التقريب
+    assert r.status_code == 201 and r.json()["match_status"] == "matched" and r.json()["supplier_total"] == 100.04
+    po2, g2 = _grn_100(client)
+    r = _invoice(client, g2)                                  # بلا إدخال: «لم تُطابق»
+    assert r.status_code == 201 and r.json()["match_status"] == "unchecked"
+    assert client.get("/api/grn/policy").json()["invoice_match_tolerance_pct"] == 0.5
+
+
+def _seed_payment(inv_number, amount, status="posted", number="PAY-T1"):
+    d = Session()
+    d.add(mk(M.SupplierPayment, payment_number=number, supplier_code="S1", amount=amount, status=status, payment_method="cash", account_code="123", payment_date=datetime.date.today()))
+    d.flush(); d.add(M.SupplierPaymentAllocation(payment_number=number, inv_number=inv_number, amount=amount)); d.commit(); d.close()
+
+
+def test_trace_includes_payment_and_blocks_invoice(client):
+    _accounts()
+    po, g = _grn_100(client)
+    inv = _invoice(client, g, supplier_total=100).json()["inv_number"]
+    _seed_payment(inv, 40)
+    t = client.get(f"/api/purchase-docs/trace/inv/{inv}").json()
+    assert [p["number"] for p in t["nodes"]["pay"]] == ["PAY-T1"] and t["nodes"]["inv"][0]["paid"] == 40 and t["nodes"]["inv"][0]["outstanding"] == 60
+    assert t["nodes"]["po"][0]["paid_value"] == 40 and t["deletable"] is False and t["blocking_steps"][0]["type"] == "pay"
+    t2 = client.get("/api/purchase-docs/trace/pay/PAY-T1").json()
+    assert _nums(t2, "inv") == [inv] and _nums(t2, "po") == [po]
+    assert client.get("/api/purchase-docs/trace/pay/NOPE").status_code == 404
+
+
+def test_pending_summary_groups(client):
+    _accounts()
+    _save_doc(client, "pr", "PR-0001")                                        # بلا عرض سعر
+    _save_doc(client, "pr", "PR-0002"); _save_doc(client, "rfq", "RFQ-0001", prRef="PR-0002")   # عرض بلا أمر
+    p_draft = make_po(client, approve=False)
+    p_wait = make_po(client)                                                   # معتمد بلا استلام
+    p_part = make_po(client); grn(client, p_part, [L("A", 30)])                # استلام جزئي (بانتظار الفوترة)
+    po, g = _grn_100(client); inv = _invoice(client, g).json()["inv_number"]    # فاتورة بلا مطابقة
+    d = Session(); d.query(M.PurchaseInvoice).filter(M.PurchaseInvoice.inv_number == inv).first().inv_date = datetime.date(2026, 1, 1); d.commit(); d.close()
+    r = client.get("/api/purchase-docs/pending/summary?late_days=0").json()
+    by = {x["key"]: x for x in r["groups"]}
+    assert [i["number"] for i in by["po_draft"]["items"]] == [p_draft]
+    assert p_wait in [i["number"] for i in by["po_awaiting_receipt"]["items"]] and by["po_awaiting_receipt"]["severity"] == "warn"
+    assert p_part in [i["number"] for i in by["po_partial"]["items"]]
+    assert by["grn_to_invoice"]["count"] >= 1
+    assert [i["number"] for i in by["rfq_no_po"]["items"]] == ["RFQ-0001"] and [i["number"] for i in by["pr_no_rfq"]["items"]] == ["PR-0001"]
+    assert [i["number"] for i in by["inv_overdue"]["items"]] == [inv] and by["inv_overdue"]["severity"] == "alert"
+    assert inv in [i["number"] for i in by["inv_unmatched"]["items"]]
+    assert r["total"] > 0

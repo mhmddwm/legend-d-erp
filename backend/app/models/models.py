@@ -569,6 +569,11 @@ class PurchaseInvoice(Base):
 
     # القيد المحاسبي المُرحَّل تلقائياً عند إنشاء الفاتورة (مدين المخزون
     # [+ مدين ضريبة المشتريات القابلة للخصم] / دائن حساب المورد)
+    supplier_total = Column(Numeric(18,2))
+    match_status = Column(String(20), nullable=False, default="unchecked")
+    match_diff = Column(Numeric(18,2))
+    match_notes = Column(Text)
+    match_approved_by = Column(String(80))
     journal_entry_id = Column(Integer, ForeignKey("journal_entries.id"), nullable=True)
 
     notes = Column(Text, nullable=True)
