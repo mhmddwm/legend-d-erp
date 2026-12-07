@@ -106,3 +106,41 @@ def test_deleting_items_shrinks_then_removes_the_shared_entry(client):
     assert client.delete("/api/items/B?confirm=true").status_code == 204
     assert entries() == []                                                       # آخر صنف: القيد والإذن يُحذفان
     d = Session(); assert d.query(M.GoodsReceipt).count() == 0; d.close()
+
+
+# ---------- حذف إذن رصيد افتتاحي كاملًا (التراجع عن استيراد) ----------
+def _import_two_warehouses(client):
+    w1, w2 = client.wh
+    j = client.post("/api/items/import-batch", json={"source_name": "t.xlsx", "items": [
+        row("A", 10, 5, w1), row("B", 4, 2.5, w1), row("C", 20, 1.25, w2)]}).json()
+    return j["opening"]["grns"]
+
+
+def test_delete_whole_opening_receipt_keeps_the_other_warehouse(client):
+    g1, g2 = _import_two_warehouses(client)                       # g1: A+B (60)، g2: C (25)، قيد واحد 85
+    pv = client.get(f"/api/items/opening-receipts/{g1}/delete-preview").json()
+    assert pv["can_delete"] and sorted(pv["items"]) == ["A", "B"] and pv["total"] == 60
+    assert client.delete(f"/api/items/opening-receipts/{g1}").status_code == 409              # يتطلب تأكيداً
+    r = client.delete(f"/api/items/opening-receipts/{g1}?confirm=true")
+    assert r.status_code == 200 and sorted(r.json()["items"]) == ["A", "B"]
+    d = Session()
+    assert [i.code for i in d.query(M.Item).all()] == ["C"]
+    assert [g.grn_number for g in d.query(M.GoodsReceipt).all()] == [g2]
+    d.close()
+    es = entries(); assert len(es) == 1 and es[0][1] == 25 and es[0][3] == [("123", 25.0, 0.0), ("34", 0.0, 25.0)]
+    assert client.delete(f"/api/items/opening-receipts/{g2}?confirm=true").status_code == 200
+    assert entries() == []                                                                    # آخر إذن: القيد يُحذف
+    d = Session(); assert d.query(M.Item).count() == 0 and d.query(M.StockMove).count() == 0 and d.query(WarehouseStock).count() == 0; d.close()
+
+
+def test_delete_opening_receipt_is_all_or_nothing(client):
+    g1, g2 = _import_two_warehouses(client)
+    d = Session(); b = d.query(M.Item).filter(M.Item.code == "B").first()
+    d.add(M.StockMove(move_date=datetime.date.today(), item_id=b.id, move_type="استلام مشتريات", reference="X", qty=1, unit_cost=1, balance_after=5)); d.commit(); d.close()
+    pv = client.get(f"/api/items/opening-receipts/{g1}/delete-preview").json()
+    assert pv["can_delete"] is False and pv["blocked"][0]["code"] == "B"
+    r = client.delete(f"/api/items/opening-receipts/{g1}?confirm=true")
+    assert r.status_code == 400 and "B" in r.json()["detail"]
+    d = Session(); assert d.query(M.Item).count() == 3 and d.query(M.GoodsReceipt).count() == 2; d.close()   # لم يُحذف شيء
+    assert entries()[0][1] == 85
+    assert client.get("/api/items/opening-receipts/NOPE/delete-preview").status_code == 404

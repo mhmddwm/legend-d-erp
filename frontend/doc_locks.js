@@ -211,12 +211,24 @@
     var st = grn.invoice_status, n = esc(grn.grn_number);
     var trace = btn('icon', ICON.route, '', 'مسار المستند (السلسلة الكاملة)', 'DocTrace.open(\'grn\',\'' + n + '\')');
     if (st === 'cancelled') return '<div class="ds-actions">' + trace + '<span class="ds-muted">ملغي</span>' + (policy.purge_enabled ? btn('danger', ICON.trash, 'حذف نهائي', 'حذف نهائي (بيئة تجربة)', 'DocLocks.purge(\'grn\',\'' + n + '\')') : '') + '</div>';
-    if (st === 'opening') return '<div class="ds-actions">' + trace + '<span class="ds-muted">—</span></div>';
+    if (st === 'opening') return '<div class="ds-actions">' + trace + btn('danger', ICON.trash, 'حذف الإذن وأصنافه', 'يحذف إذن الرصيد الافتتاحي مع كل أصنافه ومبلغها من القيد ورصيد المخزون', 'DocLocks.deleteOpening(\'' + n + '\')') + '</div>';
     if (st === 'invoiced') {
       var inv = (g('invoices') || []).filter(function (x) { return x.grn_number === grn.grn_number && ACTIVE(x); })[0];
       return '<div class="ds-actions">' + trace + btn('locked', ICON.lock, 'مفوتر', 'مرتبط بفاتورة' + (inv ? ' ' + inv.inv_number : '') + '. ألغِ الفاتورة أولًا ثم يمكن إلغاء الاستلام.', null, true) + '</div>';
     }
     return '<div class="ds-actions">' + trace + btn('danger', ICON.undo, 'إلغاء الاستلام', 'يعكس المخزون والتكلفة والقيد المحاسبي', 'DocLocks.cancelGrn(\'' + n + '\')') + '</div>';
+  }
+  async function deleteOpening(num) {
+    var pv;
+    try { pv = await api('GET', '/api/items/opening-receipts/' + encodeURIComponent(num) + '/delete-preview'); }
+    catch (e) { alert('تعذّر فحص الإذن: ' + e.message); return; }
+    if (!pv.can_delete) { alert(pv.message); return; }
+    if (!confirm(pv.message + '\n\nلا يمكن التراجع عن هذا الحذف.')) return;
+    try { await api('DELETE', '/api/items/opening-receipts/' + encodeURIComponent(num) + '?confirm=true'); }
+    catch (e) { alert('تعذّر الحذف: ' + e.message); return; }
+    if (typeof window.loadAll === 'function') await window.loadAll();
+    if (typeof window.renderGRNs === 'function') window.renderGRNs();
+    alert('تم حذف الإذن ' + num + ' مع أصنافه.');
   }
   async function cancelGrn(num) {
     if (!confirm('إلغاء الاستلام ' + num + '؟\nسيُعكس أثره على المخزون والتكلفة المتوسطة والقيد المحاسبي، ويعود أمر الشراء المرتبط به إلى حالته قبل الاستلام.')) return;
@@ -253,7 +265,7 @@
     + 'td:has(>.ds-actions){width:1%}';
   document.head.appendChild(css);
 
-  window.DocLocks = { policy: function () { return policy; }, info: info, purge: purge, setShowCancelled: setShowCancelled, rowActions: rowActions, grnActions: grnActions, cancelGrn: cancelGrn, deleteRow: deleteRow, deleteSelected: deleteSelected, copy: copy, copyPo: copyPo, blockIfLocked: blockIfLocked, refreshServer: refreshServer, stubFromServer: stubFromServer, setServerPOs: function (a) { serverPOs = a || []; } };
+  window.DocLocks = { deleteOpening: deleteOpening, policy: function () { return policy; }, info: info, purge: purge, setShowCancelled: setShowCancelled, rowActions: rowActions, grnActions: grnActions, cancelGrn: cancelGrn, deleteRow: deleteRow, deleteSelected: deleteSelected, copy: copy, copyPo: copyPo, blockIfLocked: blockIfLocked, refreshServer: refreshServer, stubFromServer: stubFromServer, setServerPOs: function (a) { serverPOs = a || []; } };
   function init() { hookLists(); refreshServer().then(function () { try { if (typeof window.renderInvoices === 'function') window.renderInvoices(); if (typeof window.renderGRNs === 'function') window.renderGRNs(); } catch (e) { } }); }
   document.addEventListener('DOMContentLoaded', function () { setTimeout(init, 600); });
   if (document.readyState !== 'loading') setTimeout(init, 600);

@@ -260,3 +260,9 @@
 - items_import_ext.js: "استيراد" now makes one request and reports the consolidated entry total.
 - Creating a single item manually is unchanged (its own opening receipt + entry).
 - Tests: +5 backend (90 total).
+
+## Opening-balance deletion fixes (v52) — no migration
+- Bug: the per-row delete button (deleteItemSafe) refused any product with a stock movement — and the opening balance itself is a movement — so imported products with opening balances could not be deleted from the row. The server already decides precisely (delete preview); the client pre-check is removed.
+- New: GET /api/items/opening-receipts/{grn}/delete-preview and DELETE /api/items/opening-receipts/{grn}?confirm=true: deletes an opening receipt WITH all its items (undo an import), their stock moves / warehouse stock, and their amount from the consolidated opening entry (entry removed when it reaches zero). All-or-nothing: if any item has other movements/documents nothing is deleted and the blockers are listed.
+- Receipts list: opening receipts now show a "حذف الإذن وأصنافه" button.
+- Tests: +2 backend (92 total).

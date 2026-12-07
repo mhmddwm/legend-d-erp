@@ -7510,9 +7510,7 @@ document.addEventListener('click', function(e){
 });
 
 function deleteItemSafe(code){
- const it=(items||[]).find(i=>i.code===code);
- const hasMove=(stockMoves||[]).some(m=>it && m.item_id===it.id);
- if(hasMove){alert('لا يمكن حذف منتج عليه حركات مخزنية');return;}
+ // القرار للخادم (معاينة الحذف): الرصيد الافتتاحي حركة مخزون لكنها لا تمنع الحذف، وأي عملية فعلية تمنعه
  deleteItem(code);
 }
 function viewItem(code){

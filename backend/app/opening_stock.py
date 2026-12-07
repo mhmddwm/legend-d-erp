@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from app.account_defaults import get_default_account
 from app.models.audit_log import AuditLog
 from app.models.models import (
-    Account, DeliveryNoteLine, GoodsReceipt, GoodsReceiptLine, JournalEntry, JournalEntryLine,
+    Account, DeliveryNoteLine, GoodsReceipt, GoodsReceiptLine, Item, JournalEntry, JournalEntryLine,
     PriceListItem, PurchaseInvoiceLine, PurchaseOrderLine, PurchaseReturnLine, SalesInvoiceLine,
     SalesOrderLine, SalesQuoteLine, SalesReturnLine, StockMove,
 )
@@ -285,6 +285,32 @@ def delete_plan(db, item):
     }
 
 
+def _remove_item(db, item):
+    """يحذف الصنف مع سطره من أذون الرصيد الافتتاحي ومبلغه من القيد (بلا commit)."""
+    for g in find_opening_receipts(db, item.id):
+        je_id = g.journal_entry_id
+        num = g.grn_number
+        mine = db.query(GoodsReceiptLine).filter(
+            GoodsReceiptLine.grn_number == num, GoodsReceiptLine.item_id == item.id).all()
+        amount = round(sum(float(l.qty or 0) * float(l.unit_cost or 0) for l in mine), 2)
+        for l in mine:
+            db.delete(l)
+        db.flush()
+        left = db.query(GoodsReceiptLine).filter(GoodsReceiptLine.grn_number == num).count()
+        if left == 0:
+            db.delete(g)            # كان إذن الصنف وحده (أو آخر أصنافه)
+            db.flush()
+            _log(db, num, "delete_opening", f"حُذف إذن الرصيد الافتتاحي بحذف الصنف {item.code}")
+        else:                        # إذن مجمّع: يبقى بأصناف الاستيراد الأخرى
+            g.total = round(float(g.total or 0) - amount, 2)
+            _log(db, num, "edit_opening", f"أُزيل الصنف {item.code} (مبلغ {amount}) من إذن الرصيد الافتتاحي المجمّع")
+        _reduce_entry(db, je_id, amount)
+    db.query(StockMove).filter(StockMove.item_id == item.id).delete(synchronize_session=False)
+    db.query(WarehouseStock).filter(WarehouseStock.item_id == item.id).delete(synchronize_session=False)
+    db.query(PriceListItem).filter(PriceListItem.item_id == item.id).delete(synchronize_session=False)
+    db.delete(item)
+
+
 def delete_item_with_opening(db, item, confirm=False):
     plan = delete_plan(db, item)
     if not plan["can_delete"]:
@@ -292,29 +318,51 @@ def delete_item_with_opening(db, item, confirm=False):
     if plan["needs_confirmation"] and not confirm:
         raise HTTPException(409, "يتطلب تأكيداً: " + plan["message"])
     try:
-        for g in find_opening_receipts(db, item.id):
-            je_id = g.journal_entry_id
-            num = g.grn_number
-            mine = db.query(GoodsReceiptLine).filter(
-                GoodsReceiptLine.grn_number == num, GoodsReceiptLine.item_id == item.id).all()
-            amount = round(sum(float(l.qty or 0) * float(l.unit_cost or 0) for l in mine), 2)
-            for l in mine:
-                db.delete(l)
-            db.flush()
-            left = db.query(GoodsReceiptLine).filter(GoodsReceiptLine.grn_number == num).count()
-            if left == 0:
-                db.delete(g)            # كان إذن الصنف وحده
-                db.flush()
-                _log(db, num, "delete_opening", f"حُذف إذن الرصيد الافتتاحي بحذف الصنف {item.code}")
-            else:                        # إذن مجمّع: يبقى بأصناف الاستيراد الأخرى
-                g.total = round(float(g.total or 0) - amount, 2)
-                _log(db, num, "edit_opening", f"أُزيل الصنف {item.code} (مبلغ {amount}) من إذن الرصيد الافتتاحي المجمّع")
-            _reduce_entry(db, je_id, amount)
-        db.query(StockMove).filter(StockMove.item_id == item.id).delete(synchronize_session=False)
-        db.query(WarehouseStock).filter(WarehouseStock.item_id == item.id).delete(synchronize_session=False)
-        db.query(PriceListItem).filter(PriceListItem.item_id == item.id).delete(synchronize_session=False)
-        db.delete(item)
+        _remove_item(db, item)
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(400, "لا يمكن حذف الصنف: مستخدم في مستندات أخرى")
+
+
+def _opening_receipt_items(db, grn_number):
+    g = db.query(GoodsReceipt).filter(GoodsReceipt.grn_number == grn_number).first()
+    if not g:
+        raise HTTPException(404, "إذن الاستلام غير موجود")
+    if g.invoice_status != OPENING_STATUS:
+        raise HTTPException(400, "هذا ليس إذن رصيد افتتاحي")
+    ids = [l.item_id for l in db.query(GoodsReceiptLine).filter(GoodsReceiptLine.grn_number == grn_number).all()]
+    items = db.query(Item).filter(Item.id.in_(ids)).all() if ids else []
+    return g, items
+
+
+def opening_receipt_plan(db, grn_number):
+    """معاينة حذف إذن رصيد افتتاحي بكل أصنافه: يُحذف كله أو لا يُحذف شيء."""
+    g, items = _opening_receipt_items(db, grn_number)
+    plans = [delete_plan(db, it) for it in items]
+    blocked = [(it.code, p["message"]) for it, p in zip(items, plans) if not p["can_delete"]]
+    total = float(g.total or 0)
+    if blocked:
+        message = "لا يمكن حذف الإذن: " + "؛ ".join(f"{c}: {m.replace('لا يمكن حذف الصنف: ', '')}" for c, m in blocked[:5]) + ("…" if len(blocked) > 5 else "")
+    else:
+        message = (f"سيتم حذف إذن الرصيد الافتتاحي {grn_number} مع {len(items)} صنف (إجمالي {total:.2f}) "
+                   "ومبلغها من القيد الافتتاحي ومن رصيد المخزون. هل توافق؟")
+    return {"grn_number": grn_number, "items": [it.code for it in items], "total": total, "can_delete": not blocked,
+            "blocked": [{"code": c, "reason": m} for c, m in blocked], "message": message}
+
+
+def delete_opening_receipt(db, grn_number, confirm=False):
+    plan = opening_receipt_plan(db, grn_number)
+    if not plan["can_delete"]:
+        raise HTTPException(400, plan["message"])
+    if not confirm:
+        raise HTTPException(409, "يتطلب تأكيداً: " + plan["message"])
+    g, items = _opening_receipt_items(db, grn_number)
+    try:
+        for it in items:
+            _remove_item(db, it)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(400, "لا يمكن حذف الإذن: بعض أصنافه مستخدم في مستندات أخرى")
+    return {"deleted": grn_number, "items": plan["items"]}
