@@ -272,3 +272,7 @@
 - GET /api/items/opening-orphans (report) and POST /api/items/opening-orphans/cleanup: lists/deletes opening receipts without items (with their entry impact). Opening entries without any receipt are only reported (review manually).
 - Receipts screen: "🧹 فحص بقايا الأرصدة الافتتاحية" button.
 - Tests: +2 backend (94 total).
+
+## Open any screen in a new tab (v54) — no migration
+- Cause: the sidebar/top-menu items were buttons switching panels with JavaScript; the URL never changed, so there was nothing to open in a new tab.
+- frontend/deep_links.js: menu items become real links (index.html#/<screen>) with the same classes; Ctrl/Cmd+click, middle click and right-click "open in new tab" work; the URL and page title follow the current screen; back/forward work; opening a #/<screen> URL opens that screen directly. The login redirect keeps the screen (auth.js + login.html accept a "#/screen" suffix). Session is shared across tabs (token in localStorage).

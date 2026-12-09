@@ -28,7 +28,7 @@
     } catch (e) { /* ignore */ }
   }
   function toLogin() {
-    var next = location.pathname.split('/').pop() + location.search;
+    var next = location.pathname.split('/').pop() + location.search + (/^#\/[\w\-]+$/.test(location.hash) ? location.hash : '');
     location.replace('login.html?next=' + encodeURIComponent(next));
   }
   function can(module, action) {

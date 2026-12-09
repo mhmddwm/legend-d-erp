@@ -54,7 +54,7 @@
   function go(){
     var next = new URLSearchParams(location.search).get('next') || 'index.html';
     // نسمح فقط بصفحات نسبية من نفس الموقع (منع التحويل لمواقع خارجية)
-    if (!/^[\w\-.]+(\?[\w\-.=&%]*)?$/.test(next)) next = 'index.html';
+    if (!/^[\w\-.]+(\?[\w\-.=&%]*)?(#\/[\w\-]+)?$/.test(next)) next = 'index.html';
     location.replace(next);
   }
   document.getElementById('f').addEventListener('submit', function(e){
