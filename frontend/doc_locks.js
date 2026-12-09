@@ -148,7 +148,7 @@
     if (typeof window.renderInvoices === 'function') window.renderInvoices();
     if (typeof window.renderGRNs === 'function') window.renderGRNs();
   }
-  function toggleHtml(n, id) { return '<label class="ds-toggle" id="' + id + '"><input type="checkbox" ' + (window.__showCancelledDocs ? 'checked' : '') + ' onchange="DocLocks.setShowCancelled(this.checked)"> إظهار الملغاة' + (n ? ' (' + n + ')' : '') + '</label>'; }
+  function toggleHtml(n, id) { return (id === 'toggleCancelledGrn' ? '<button type="button" class="ds-btn" style="margin-inline-start:12px" title="أذون رصيد افتتاحي بقيت بعد حذف منتجاتها" onclick="DocLocks.checkOrphans()">🧹 فحص بقايا الأرصدة الافتتاحية</button>' : '') + '<label class="ds-toggle" id="' + id + '"><input type="checkbox" ' + (window.__showCancelledDocs ? 'checked' : '') + ' onchange="DocLocks.setShowCancelled(this.checked)"> إظهار الملغاة' + (n ? ' (' + n + ')' : '') + '</label>'; }
   function setShowCancelled(v) {
     window.__showCancelledDocs = !!v; localStorage.setItem('show_cancelled_docs', v ? '1' : '0');
     if (typeof window.renderInvoices === 'function') window.renderInvoices();
@@ -230,6 +230,23 @@
     if (typeof window.renderGRNs === 'function') window.renderGRNs();
     alert('تم حذف الإذن ' + num + ' مع أصنافه.');
   }
+  async function checkOrphans() {
+    var rep;
+    try { rep = await api('GET', '/api/items/opening-orphans'); } catch (e) { alert('تعذّر الفحص: ' + e.message); return; }
+    var r = rep.receipts_without_items || [], en = rep.entries_without_receipt || [];
+    if (!r.length && !en.length) { alert('✅ لا توجد بقايا: كل أذون الرصيد الافتتاحي لها أصناف وقيودها مرتبطة.'); return; }
+    var msg = '';
+    if (r.length) msg += 'أذون رصيد افتتاحي بلا أصناف (' + r.length + '): ' + r.map(function (x) { return x.grn_number + ' (' + Number(x.total).toFixed(2) + ')'; }).join('، ') + '\n';
+    if (en.length) msg += '\nقيود افتتاحية بلا إذن (' + en.length + ') — تُراجَع يدويًا من شاشة القيود ولا تُحذف تلقائيًا: ' + en.map(function (x) { return '#' + x.id + ' (' + Number(x.total).toFixed(2) + ')'; }).join('، ') + '\n';
+    if (!r.length) { alert(msg); return; }
+    if (!confirm(msg + '\nحذف الأذون الفارغة مع أثرها على القيد الافتتاحي الآن؟')) return;
+    var res;
+    try { res = await api('POST', '/api/items/opening-orphans/cleanup'); }
+    catch (e) { alert('تعذّر التنظيف: ' + e.message); return; }
+    if (typeof window.loadAll === 'function') await window.loadAll();
+    if (typeof window.renderGRNs === 'function') window.renderGRNs();
+    alert('تم حذف ' + res.removed.length + ' إذن فارغ.' + (res.entries_without_receipt.length ? ' لا تزال ' + res.entries_without_receipt.length + ' قيود افتتاحية بلا إذن تحتاج مراجعة يدوية.' : ''));
+  }
   async function cancelGrn(num) {
     if (!confirm('إلغاء الاستلام ' + num + '؟\nسيُعكس أثره على المخزون والتكلفة المتوسطة والقيد المحاسبي، ويعود أمر الشراء المرتبط به إلى حالته قبل الاستلام.')) return;
     try { await api('POST', '/api/grn/' + encodeURIComponent(num) + '/cancel', {}); }
@@ -265,7 +282,7 @@
     + 'td:has(>.ds-actions){width:1%}';
   document.head.appendChild(css);
 
-  window.DocLocks = { deleteOpening: deleteOpening, policy: function () { return policy; }, info: info, purge: purge, setShowCancelled: setShowCancelled, rowActions: rowActions, grnActions: grnActions, cancelGrn: cancelGrn, deleteRow: deleteRow, deleteSelected: deleteSelected, copy: copy, copyPo: copyPo, blockIfLocked: blockIfLocked, refreshServer: refreshServer, stubFromServer: stubFromServer, setServerPOs: function (a) { serverPOs = a || []; } };
+  window.DocLocks = { checkOrphans: checkOrphans, deleteOpening: deleteOpening, policy: function () { return policy; }, info: info, purge: purge, setShowCancelled: setShowCancelled, rowActions: rowActions, grnActions: grnActions, cancelGrn: cancelGrn, deleteRow: deleteRow, deleteSelected: deleteSelected, copy: copy, copyPo: copyPo, blockIfLocked: blockIfLocked, refreshServer: refreshServer, stubFromServer: stubFromServer, setServerPOs: function (a) { serverPOs = a || []; } };
   function init() { hookLists(); refreshServer().then(function () { try { if (typeof window.renderInvoices === 'function') window.renderInvoices(); if (typeof window.renderGRNs === 'function') window.renderGRNs(); } catch (e) { } }); }
   document.addEventListener('DOMContentLoaded', function () { setTimeout(init, 600); });
   if (document.readyState !== 'loading') setTimeout(init, 600);

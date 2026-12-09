@@ -6,8 +6,8 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from app.account_defaults import get_default_account
 from app.opening_stock import (
-    create_opening_batch, create_opening_receipt, delete_item_with_opening, delete_opening_receipt,
-    delete_plan, opening_receipt_plan,
+    cleanup_opening_orphans, create_opening_batch, create_opening_receipt, delete_item_with_opening,
+    delete_opening_receipt, delete_plan, find_opening_orphans, opening_receipt_plan,
 )
 from datetime import date as date_type
 from decimal import Decimal
@@ -594,6 +594,17 @@ def delete_item_preview(code: str, db: Session = Depends(get_db)):
     if not item:
         raise HTTPException(404, "الصنف غير موجود")
     return delete_plan(db, item)
+
+
+@router.get("/opening-orphans")
+def opening_orphans(db: Session = Depends(get_db)):
+    """أذون رصيد افتتاحي بلا أصناف وقيود افتتاحية بلا إذن (بقايا حذف منتجات قديم)."""
+    return find_opening_orphans(db)
+
+
+@router.post("/opening-orphans/cleanup")
+def opening_orphans_cleanup(db: Session = Depends(get_db)):
+    return cleanup_opening_orphans(db)
 
 
 @router.get("/opening-receipts/{grn_number}/delete-preview")

@@ -144,3 +144,37 @@ def test_delete_opening_receipt_is_all_or_nothing(client):
     d = Session(); assert d.query(M.Item).count() == 3 and d.query(M.GoodsReceipt).count() == 2; d.close()   # لم يُحذف شيء
     assert entries()[0][1] == 85
     assert client.get("/api/items/opening-receipts/NOPE/delete-preview").status_code == 404
+
+
+# ---------- أذون يتيمة بقيت بعد حذف المنتجات (من إصدارات قديمة) ----------
+def _make_orphan(total=30.0):
+    d = Session()
+    e = M.JournalEntry(entry_date=datetime.date.today(), description="رصيد افتتاحي", status="posted", source_type="opening_stock", source_ref="", total_amount=total)
+    d.add(e); d.flush()
+    d.add(M.JournalEntryLine(entry_id=e.id, line_no=1, account_code="123", debit=total, credit=0, line_description="م"))
+    d.add(M.JournalEntryLine(entry_id=e.id, line_no=2, account_code="34", debit=0, credit=total, line_description="د"))
+    g = M.GoodsReceipt(grn_number="GRN-OLD1", grn_date=datetime.date.today(), invoice_status="opening", total=total, journal_entry_id=e.id)
+    d.add(g); d.commit(); eid = e.id; d.close(); return "GRN-OLD1", eid
+
+
+def test_orphan_opening_receipt_can_be_deleted_with_its_entry(client):
+    grn, eid = _make_orphan(30)
+    pv = client.get(f"/api/items/opening-receipts/{grn}/delete-preview").json()
+    assert pv["can_delete"] and pv["items"] == [] and "بلا أصناف" in pv["message"]
+    assert client.delete(f"/api/items/opening-receipts/{grn}").status_code == 409
+    assert client.delete(f"/api/items/opening-receipts/{grn}?confirm=true").status_code == 200
+    d = Session(); assert d.query(M.GoodsReceipt).count() == 0 and d.query(M.JournalEntry).count() == 0; d.close()
+
+
+def test_orphan_report_and_cleanup(client):
+    _make_orphan(30)
+    w1, _ = client.wh
+    client.post("/api/items/import-batch", json={"items": [row("A", 10, 5, w1)]})         # إذن سليم لا يُمسّ
+    d = Session()
+    d.add(M.JournalEntry(entry_date=datetime.date.today(), description="قيد بلا إذن", status="posted", source_type="opening_stock", source_ref="", total_amount=7)); d.commit(); d.close()
+    rep = client.get("/api/items/opening-orphans").json()
+    assert [r["grn_number"] for r in rep["receipts_without_items"]] == ["GRN-OLD1"] and len(rep["entries_without_receipt"]) == 1
+    res = client.post("/api/items/opening-orphans/cleanup").json()
+    assert res["removed"] == ["GRN-OLD1"] and len(res["entries_without_receipt"]) == 1    # القيد اليتيم يُعرض فقط
+    d = Session(); assert d.query(M.GoodsReceipt).count() == 1 and d.query(M.Item).count() == 1; d.close()
+    assert any(e[1] == 50 for e in entries())                                             # قيد الصنف السليم كما هو

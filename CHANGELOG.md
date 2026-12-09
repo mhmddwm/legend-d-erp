@@ -266,3 +266,9 @@
 - New: GET /api/items/opening-receipts/{grn}/delete-preview and DELETE /api/items/opening-receipts/{grn}?confirm=true: deletes an opening receipt WITH all its items (undo an import), their stock moves / warehouse stock, and their amount from the consolidated opening entry (entry removed when it reaches zero). All-or-nothing: if any item has other movements/documents nothing is deleted and the blockers are listed.
 - Receipts list: opening receipts now show a "حذف الإذن وأصنافه" button.
 - Tests: +2 backend (92 total).
+
+## Orphan opening receipts (v53) — no migration
+- Bug: "حذف الإذن وأصنافه" on an opening receipt that had no items left (left behind after products were deleted by older code) deleted nothing. It now deletes the empty receipt itself and removes its amount from the opening journal entry.
+- GET /api/items/opening-orphans (report) and POST /api/items/opening-orphans/cleanup: lists/deletes opening receipts without items (with their entry impact). Opening entries without any receipt are only reported (review manually).
+- Receipts screen: "🧹 فحص بقايا الأرصدة الافتتاحية" button.
+- Tests: +2 backend (94 total).

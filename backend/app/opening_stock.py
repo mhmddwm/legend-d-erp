@@ -342,7 +342,10 @@ def opening_receipt_plan(db, grn_number):
     plans = [delete_plan(db, it) for it in items]
     blocked = [(it.code, p["message"]) for it, p in zip(items, plans) if not p["can_delete"]]
     total = float(g.total or 0)
-    if blocked:
+    if not items:
+        message = (f"إذن الرصيد الافتتاحي {grn_number} بلا أصناف (بقي بعد حذف منتجاته) بقيمة {total:.2f}. "
+                   "سيُحذف ويُنقص مبلغه من القيد الافتتاحي. هل توافق؟")
+    elif blocked:
         message = "لا يمكن حذف الإذن: " + "؛ ".join(f"{c}: {m.replace('لا يمكن حذف الصنف: ', '')}" for c, m in blocked[:5]) + ("…" if len(blocked) > 5 else "")
     else:
         message = (f"سيتم حذف إذن الرصيد الافتتاحي {grn_number} مع {len(items)} صنف (إجمالي {total:.2f}) "
@@ -361,8 +364,52 @@ def delete_opening_receipt(db, grn_number, confirm=False):
     try:
         for it in items:
             _remove_item(db, it)
+        left = db.query(GoodsReceipt).filter(GoodsReceipt.grn_number == grn_number).first()
+        if left is not None:                     # إذن يتيم (بلا أسطر): يُحذف هو وأثره على القيد
+            amount, je_id = round(float(left.total or 0), 2), left.journal_entry_id
+            db.delete(left)
+            db.flush()
+            _reduce_entry(db, je_id, amount)
+            _log(db, grn_number, "delete_opening", "حُذف إذن رصيد افتتاحي بلا أصناف")
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(400, "لا يمكن حذف الإذن: بعض أصنافه مستخدم في مستندات أخرى")
     return {"deleted": grn_number, "items": plan["items"]}
+
+
+def find_opening_orphans(db):
+    """بقايا الأرصدة الافتتاحية: أذون بلا أسطر، وقيود افتتاحية لا يشير إليها أي إذن."""
+    orphan_receipts = []
+    for g in db.query(GoodsReceipt).filter(GoodsReceipt.invoice_status == OPENING_STATUS).all():
+        if db.query(GoodsReceiptLine).filter(GoodsReceiptLine.grn_number == g.grn_number).count() == 0:
+            orphan_receipts.append({"grn_number": g.grn_number, "total": float(g.total or 0), "date": str(g.grn_date or "")})
+    referenced = {x[0] for x in db.query(GoodsReceipt.journal_entry_id).filter(GoodsReceipt.journal_entry_id.isnot(None)).all()}
+    orphan_entries = [
+        {"id": e.id, "total": float(e.total_amount or 0), "description": e.description, "date": str(e.entry_date or "")}
+        for e in db.query(JournalEntry).filter(JournalEntry.source_type == "opening_stock", JournalEntry.status == "posted").all()
+        if e.id not in referenced
+    ]
+    return {"receipts_without_items": orphan_receipts, "entries_without_receipt": orphan_entries}
+
+
+def cleanup_opening_orphans(db):
+    """يحذف أذون الرصيد الافتتاحي الفارغة بأثرها على القيد. القيود اليتيمة تُعرض فقط (تُراجَع يدوياً)."""
+    found = find_opening_orphans(db)
+    removed = []
+    try:
+        for r in found["receipts_without_items"]:
+            g = db.query(GoodsReceipt).filter(GoodsReceipt.grn_number == r["grn_number"]).first()
+            if not g:
+                continue
+            amount, je_id = round(float(g.total or 0), 2), g.journal_entry_id
+            db.delete(g)
+            db.flush()
+            _reduce_entry(db, je_id, amount)
+            _log(db, r["grn_number"], "delete_opening", "تنظيف: إذن رصيد افتتاحي بلا أصناف")
+            removed.append(r["grn_number"])
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(400, "تعذّر التنظيف: إذن مرتبط بمستندات أخرى")
+    return {"removed": removed, "entries_without_receipt": find_opening_orphans(db)["entries_without_receipt"]}
