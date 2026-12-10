@@ -29,6 +29,7 @@ from app.routers import (
     account_settings,
     ai_insights,
     purchase_docs,
+    stocktakes,
 )
 
 
@@ -164,6 +165,9 @@ app.include_router(
     dependencies=PROTECTED,
 )
 
+
+# Stocktake (الجرد)
+app.include_router(stocktakes.router, dependencies=PROTECTED)
 
 # Inventory
 app.include_router(

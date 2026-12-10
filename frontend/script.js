@@ -6754,7 +6754,7 @@ window.startInvoiceFromDelivery = startInvoiceFromDelivery;
 const MODULE_TAGS = {
   tree:'الحسابات', entry:'الحسابات', journal:'الحسابات', cost:'الحسابات',
   settings:'الحسابات', tax_settings:'الحسابات',
-  items:'المخزون', services:'المخزون', stockmoves:'المخزون',
+  items:'المخزون', services:'المخزون', stockmoves:'المخزون', stocktake:'المخزون',
   warehouses:'المخزون', prices:'المخزون', tracking:'المخزون', productsettings:'المخزون', unit_templates:'المخزون', unit_template_products:'المخزون',
   suppliers:'المشتريات', po:'المشتريات', grn:'المشتريات',
   pinvoice:'المشتريات', preturn:'المشتريات',
@@ -7809,6 +7809,7 @@ function openSubModule(name){
     'المنتجات':'items',
     'الخدمات':'services',
     'الإذون المخزنية':'stockmoves',
+    'الجرد المخزني':'stocktake',
     'المستودعات':'warehouses',
     'قوائم الاسعار':'prices',
     'قوائم الأسعار':'prices',

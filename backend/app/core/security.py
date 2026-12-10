@@ -163,6 +163,7 @@ ROUTE_MODULES = [
     ("/api/customers", "customers"),
     ("/api/items", "inventory"),
     ("/api/stock-moves", "inventory"),
+    ("/api/stocktakes", "inventory"),
     ("/api/categories", "inventory"),
     ("/api/brands", "inventory"),
     ("/api/unit-templates", "inventory"),

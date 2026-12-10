@@ -1023,3 +1023,5 @@ class PurchaseDocument(Base):
     updated_by = Column(String(80))
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now())
+
+from app.models.stocktake import Stocktake, StocktakeLine  # noqa: E402,F401  (الهجرة 044)
