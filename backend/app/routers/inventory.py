@@ -14,6 +14,8 @@ from decimal import Decimal
 from app.database import get_db
 from app.models.models import Item, StockMove, Supplier, PurchaseInvoice, PurchaseReturn, Account, SupplierPayment, SupplierPaymentAllocation, Category, Brand, UnitTemplate, PriceList, PriceListItem, UnitTemplateLevel
 from app.models.warehouse_stock import WarehouseStock
+from app.models.warehouse import Warehouse
+from app.models.models import GoodsReceipt
 from app.schemas.inventory import (
     UnitTemplateLevelIn,
     ItemIn, ItemUpdate, ItemOut, StockMoveOut, SupplierIn, SupplierUpdate, SupplierOut,
@@ -627,6 +629,80 @@ def delete_item(code: str, confirm: bool = Query(False), db: Session = Depends(g
         raise HTTPException(404, "الصنف غير موجود")
     delete_item_with_opening(db, item, confirm=confirm)
     return None
+
+
+# ============================================================
+# كارت الصنف (Stock Card): كل حركات الصنف بترتيب زمني مع الرصيد الجاري
+# ============================================================
+_CARD_DOC_TYPES = {
+    "GRN": "إذن استلام", "SINV": "فاتورة بيع", "DN": "إذن تسليم",
+    "SRT": "مرتجع مبيعات", "PRT": "مرتجع مشتريات",
+}
+
+
+def _card_doc_no(reference: str) -> str:
+    """يوحّد رقم المستند من المرجع (مثل GRN-GRN-000020 ← GRN-000020)."""
+    ref = (reference or "").strip()
+    for pfx in ("GRN-", "SINV-", "DN-", "SRT-", "PRT-"):
+        while ref.startswith(pfx + pfx):
+            ref = ref[len(pfx):]
+    return ref.replace("-CANCEL", "")
+
+
+def _card_category(move_type: str, qty: float) -> str:
+    """in = إضافة، out = صرف، count = جرد/تسوية (إضافة أو خصم)."""
+    t = move_type or ""
+    if "جرد" in t or "تسوية" in t:
+        return "count"
+    return "in" if qty >= 0 else "out"
+
+
+@router.get("/{code}/card")
+def item_stock_card(code: str, db: Session = Depends(get_db)):
+    """كارت الصنف: كل الحركات (استلام، رصيد افتتاحي، بيع، تسليم، مرتجعات، جرد/تسوية)
+    من الأقدم للأحدث مع الرصيد بعد كل حركة، ومطابقة الرصيد الأخير برصيد الصنف الحالي."""
+    item = db.query(Item).filter(Item.code == code).first()
+    if not item:
+        raise HTTPException(404, "الصنف غير موجود")
+    moves = (db.query(StockMove).filter(StockMove.item_id == item.id)
+             .order_by(StockMove.move_date.asc(), StockMove.id.asc()).all())
+    wh = {w.id: f"{w.code} — {w.name}" for w in db.query(Warehouse).all()}
+    grn_nums = {_card_doc_no(m.reference) for m in moves if (m.reference or "").startswith("GRN-")}
+    inv_by_grn = {}
+    if grn_nums:
+        for inv in db.query(PurchaseInvoice).filter(PurchaseInvoice.grn_number.in_(grn_nums),
+                                                    PurchaseInvoice.status != "cancelled").all():
+            inv_by_grn[inv.grn_number] = inv.inv_number
+    rows, t_in, t_out, t_cnt_in, t_cnt_out = [], 0.0, 0.0, 0.0, 0.0
+    for m in moves:
+        q = float(m.qty or 0)
+        cat = _card_category(m.move_type, q)
+        doc = _card_doc_no(m.reference)
+        pfx = next((k for k in _CARD_DOC_TYPES if (m.reference or "").startswith(k + "-")), "")
+        if cat == "count":
+            t_cnt_in += max(q, 0); t_cnt_out += max(-q, 0)
+        elif q >= 0:
+            t_in += q
+        else:
+            t_out += -q
+        rows.append({
+            "id": m.id, "date": str(m.move_date), "type": m.move_type, "category": cat,
+            "doc_no": doc, "doc_kind": _CARD_DOC_TYPES.get(pfx, ""),
+            "invoice_no": inv_by_grn.get(doc) if pfx == "GRN" else None,
+            "warehouse": wh.get(m.warehouse_id, ""),
+            "qty_in": q if q > 0 else 0.0, "qty_out": -q if q < 0 else 0.0,
+            "unit_cost": float(m.unit_cost or 0), "value": round(abs(q) * float(m.unit_cost or 0), 2),
+            "balance_after": float(m.balance_after or 0),
+        })
+    last_balance = rows[-1]["balance_after"] if rows else 0.0
+    current = float(item.qty or 0)
+    return {
+        "item": {"code": item.code, "name": item.name, "qty": current, "avg_cost": float(item.avg_cost or 0)},
+        "totals": {"in": t_in, "out": t_out, "count_in": t_cnt_in, "count_out": t_cnt_out, "moves": len(rows)},
+        "reconciled": abs(last_balance - current) <= 0.0001,
+        "last_balance": last_balance,
+        "rows": rows,
+    }
 
 
 # ============================================================

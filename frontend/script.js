@@ -7442,6 +7442,7 @@ function renderItemsTable(){
     <div id="menu-${x.code}" class="menu-popup" style="display:none">
       <button onclick="viewItem('${x.code}')"><b>👁</b><span>عرض</span></button>
       <button onclick="editItem('${x.code}')"><b>✎</b><span>تعديل</span></button>
+      <button onclick="openItemStockCard('${x.code}')"><b>📒</b><span>كارت الصنف (كل الحركات)</span></button>
       <button onclick="openItemWarehouseStockView('${x.code}')"><b>📦</b><span>الأرصدة حسب المستودع</span></button>
       <button onclick="copyItem('${x.code}')"><b>⧉</b><span>نسخ</span></button>
       <button class="danger" onclick="deleteItemSafe('${x.code}')"><b>🗑</b><span>حذف</span></button>
@@ -7485,6 +7486,107 @@ async function openItemWarehouseStockView(code){
   }
 }
 window.openItemWarehouseStockView = openItemWarehouseStockView;
+
+// ============================================================
+// كارت الصنف: كل حركات الصنف (إضافة / صرف / جرد) مع الرصيد الجاري
+// ============================================================
+let _stockCard=null, _stockCardFilter='all';
+function _scStyle(){
+  if(document.getElementById('scStyle')) return;
+  const st=document.createElement('style'); st.id='scStyle';
+  st.textContent=`
+  #itemStockCardDialog .box{max-width:1180px;width:96vw;max-height:92vh;overflow:auto}
+  .sc-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0}
+  .sc-kpi{border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;background:#f8fafc}
+  .sc-kpi small{display:block;color:#64748b;font-size:12px}
+  .sc-kpi b{font-size:18px;direction:ltr;display:inline-block}
+  .sc-kpi.in b{color:#15803d}.sc-kpi.out b{color:#c62828}.sc-kpi.cnt b{color:#b45309}
+  .sc-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+  .sc-chip{border:1px solid #cbd5e1;background:#fff;border-radius:999px;padding:5px 14px;cursor:pointer;font-size:13px}
+  .sc-chip.active{background:#1e3a5f;color:#fff;border-color:#1e3a5f}
+  .sc-badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;white-space:nowrap}
+  .sc-badge.in{background:#dcfce7;color:#15803d}.sc-badge.out{background:#fee2e2;color:#c62828}.sc-badge.count{background:#fef3c7;color:#b45309}
+  .sc-num{direction:ltr;text-align:right;font-variant-numeric:tabular-nums}
+  .sc-warn{background:#fff7ed;border:1px solid #fdba74;color:#9a3412;border-radius:8px;padding:8px 12px;margin:8px 0;font-size:13px}
+  .sc-ok{background:#f0fdf4;border:1px solid #86efac;color:#166534;border-radius:8px;padding:8px 12px;margin:8px 0;font-size:13px}
+  @media print{body>*:not(#itemStockCardDialog){display:none!important}#itemStockCardDialog{position:static!important;background:#fff!important}#itemStockCardDialog .box{max-width:none;max-height:none;box-shadow:none}.sc-noprint{display:none!important}}`;
+  document.head.appendChild(st);
+}
+async function openItemStockCard(code){
+  _scStyle();
+  document.getElementById('itemStockCardDialog')?.remove();
+  _stockCardFilter='all'; _stockCard=null;
+  document.body.insertAdjacentHTML('beforeend',`<div class="po-decision-dialog" id="itemStockCardDialog"><div class="box">
+    <div class="rfq-section-head"><h3 id="scTitle">📒 كارت الصنف</h3>
+      <span class="sc-noprint"><button class="btn secondary" onclick="itemStockCardExport()">⬇ تصدير Excel</button>
+      <button class="btn secondary" onclick="window.print()">🖨 طباعة</button>
+      <button class="btn secondary" onclick="document.getElementById('itemStockCardDialog').remove()">إغلاق</button></span></div>
+    <div id="scBody" style="padding:20px;text-align:center;color:#94a3b8">جارٍ التحميل...</div></div></div>`);
+  try{
+    _stockCard=await api('GET',`/api/items/${encodeURIComponent(code)}/card`);
+    renderItemStockCard();
+  }catch(e){
+    const b=document.getElementById('scBody');
+    if(b) b.innerHTML=`<div class="sc-warn">تعذر تحميل كارت الصنف: ${brandEsc(e.message)}</div>`;
+  }
+}
+function itemStockCardFilter(f){ _stockCardFilter=f; renderItemStockCard(); }
+function _scRows(){
+  if(!_stockCard) return [];
+  const from=document.getElementById('scFrom')?.value||'', to=document.getElementById('scTo')?.value||'';
+  const q=(document.getElementById('scSearch')?.value||'').trim().toLowerCase();
+  return _stockCard.rows.filter(r=>
+    (_stockCardFilter==='all'||r.category===_stockCardFilter)
+    &&(!from||r.date>=from)&&(!to||r.date<=to)
+    &&(!q||(r.doc_no+' '+r.type+' '+(r.invoice_no||'')+' '+r.warehouse).toLowerCase().includes(q)));
+}
+function renderItemStockCard(){
+  const d=_stockCard, b=document.getElementById('scBody'); if(!d||!b) return;
+  const keep={from:document.getElementById('scFrom')?.value||'',to:document.getElementById('scTo')?.value||'',q:document.getElementById('scSearch')?.value||''};
+  document.getElementById('scTitle').textContent=`📒 كارت الصنف — ${d.item.code} · ${d.item.name||''}`;
+  const t=d.totals, chip=(k,l)=>`<button class="sc-chip ${_stockCardFilter===k?'active':''}" onclick="itemStockCardFilter('${k}')">${l}</button>`;
+  const rec=d.reconciled
+    ?`<div class="sc-ok">✔ الرصيد الجاري مطابق لرصيد الصنف الحالي (${fmt(d.item.qty)}).</div>`
+    :`<div class="sc-warn">⚠ آخر رصيد في الحركات (${fmt(d.last_balance)}) لا يساوي رصيد الصنف الحالي (${fmt(d.item.qty)}). يوجد تغيير في الرصيد لم تُسجَّل له حركة — يلزم مراجعته.</div>`;
+  const rows=_scRows();
+  const body=rows.length?rows.map(r=>{
+    const badge=`<span class="sc-badge ${r.category}">${brandEsc(r.type)}</span>`;
+    const doc=r.doc_no?`${brandEsc(r.doc_no)}${r.doc_kind?`<div style="font-size:11px;color:#64748b">${brandEsc(r.doc_kind)}</div>`:''}`:'-';
+    return `<tr><td>${brandEsc(r.date)}</td><td>${badge}</td><td>${doc}</td><td>${r.invoice_no?brandEsc(r.invoice_no):'-'}</td>
+      <td>${brandEsc(r.warehouse||'-')}</td>
+      <td class="sc-num" style="color:#15803d">${r.qty_in?fmt(r.qty_in):''}</td>
+      <td class="sc-num" style="color:#c62828">${r.qty_out?fmt(r.qty_out):''}</td>
+      <td class="sc-num">${fmt(r.unit_cost)}</td><td class="sc-num">${fmt(r.value)}</td>
+      <td class="sc-num" style="font-weight:700">${fmt(r.balance_after)}</td></tr>`;}).join('')
+    :`<tr><td colspan="10" style="text-align:center;color:#94a3b8;padding:18px">لا توجد حركات مطابقة</td></tr>`;
+  b.style.cssText='';
+  b.innerHTML=`<div class="sc-kpis">
+    <div class="sc-kpi"><small>الرصيد الحالي</small><b>${fmt(d.item.qty)}</b></div>
+    <div class="sc-kpi"><small>متوسط التكلفة</small><b>${fmt(d.item.avg_cost)}</b></div>
+    <div class="sc-kpi in"><small>إجمالي الإضافات</small><b>${fmt(t.in)}</b></div>
+    <div class="sc-kpi out"><small>إجمالي الصرف</small><b>${fmt(t.out)}</b></div>
+    <div class="sc-kpi cnt"><small>جرد: زيادة / عجز</small><b>${fmt(t.count_in)} / ${fmt(t.count_out)}</b></div>
+    <div class="sc-kpi"><small>عدد الحركات</small><b>${t.moves}</b></div></div>${rec}
+    <div class="sc-bar sc-noprint">${chip('all','الكل')}${chip('in','إضافة')}${chip('out','صرف')}${chip('count','جرد / تسوية')}
+      <span style="margin-inline-start:auto"></span>
+      <label>من <input type="date" id="scFrom" value="${keep.from}" onchange="renderItemStockCard()"></label>
+      <label>إلى <input type="date" id="scTo" value="${keep.to}" onchange="renderItemStockCard()"></label>
+      <input type="search" id="scSearch" placeholder="بحث برقم المستند أو المستودع" value="${brandEsc(keep.q)}" oninput="renderItemStockCard()" style="min-width:220px"></div>
+    <div style="overflow:auto"><table class="grid po-list-table"><thead><tr><th>التاريخ</th><th>نوع الحركة</th><th>المستند</th><th>الفاتورة المرتبطة</th><th>المستودع</th>
+      <th>وارد</th><th>صادر</th><th>التكلفة</th><th>القيمة</th><th>الرصيد بعد الحركة</th></tr></thead><tbody>${body}</tbody></table></div>
+    <div class="hint" style="margin-top:10px">الإضافة من المشتريات تظهر بإذن الاستلام، وتُعرض فاتورة المشتريات المرتبطة به بجانبه (الفاتورة لا تغيّر المخزون). المستندات الملغاة تُزال حركاتها من الكارت لأن إلغاءها يعكس أثرها على المخزون.</div>`;
+  const s=document.getElementById('scSearch'); if(s&&keep.q){ s.focus(); s.setSelectionRange(keep.q.length,keep.q.length); }
+}
+function itemStockCardExport(){
+  const rows=_scRows(); if(!_stockCard||!rows.length) return;
+  const head=['التاريخ','نوع الحركة','المستند','الفاتورة المرتبطة','المستودع','وارد','صادر','التكلفة','القيمة','الرصيد بعد الحركة'];
+  const esc=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+  const csv='\ufeff'+[head,...rows.map(r=>[r.date,r.type,r.doc_no,r.invoice_no||'',r.warehouse,r.qty_in||'',r.qty_out||'',r.unit_cost,r.value,r.balance_after])].map(a=>a.map(esc).join(',')).join('\r\n');
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+  a.download=`stock-card-${_stockCard.item.code}.csv`; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1500);
+}
+window.openItemStockCard=openItemStockCard; window.itemStockCardFilter=itemStockCardFilter;
+window.renderItemStockCard=renderItemStockCard; window.itemStockCardExport=itemStockCardExport;
 function toggleItemMenu(code, ev){
  if(ev) ev.stopPropagation();
  const m=document.getElementById('menu-'+code);
