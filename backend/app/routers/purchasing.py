@@ -1893,11 +1893,17 @@ def cancel_purchase_invoice(
     inv_number: str,
     db: Session = Depends(get_db),
     actor: Optional[str] = Query(None, description="اسم مستخدم النظام الذي نفّذ العملية (لسجل النشاط)"),
+    current_user=Depends(require_permission("purchasing", "delete")),
 ):
     """إلغاء فاتورة مشتريات (وليس حذفها نهائياً) حفاظاً على سلامة السجل
-    المحاسبي والترقيم المتسلسل. تُعلَّم الفاتورة كملغاة ويعود إذن
-    الاستلام المرتبط بها قابلاً للفوترة من جديد، ويُلغى القيد المحاسبي
-    المرتبط بها (بدلاً من حذفه) حتى لا يبقى مؤثراً على أي رصيد."""
+    المحاسبي والترقيم المتسلسل.
+
+    - تبقى الفاتورة محفوظة بسريالها وبحالة «ملغاة».
+    - **لا تتأثر حركات المخزون ولا الكميات ولا متوسط التكلفة**: المخزون دخل بإذن
+      الاستلام وليس بالفاتورة، ويعود الإذن «غير مفوتر» وقابلاً للفوترة من جديد.
+    - يُلغى قيد الفاتورة المحاسبي فلا يبقى مؤثراً على رصيد المورد أو الضريبة.
+    - مرفوض إن وُجدت مدفوعات غير ملغاة عليها، أو مرتجع مشتريات فعّال (ألغِها أولاً).
+    """
     invoice = (
         db.query(PurchaseInvoice)
         .filter(PurchaseInvoice.inv_number == inv_number)
@@ -1911,6 +1917,24 @@ def cancel_purchase_invoice(
     if invoice.status == "cancelled":
         raise HTTPException(status_code=400, detail="الفاتورة ملغاة بالفعل")
 
+    paid = _invoice_paid_amount(db, invoice.inv_number)
+    if paid > 0.005:
+        raise HTTPException(
+            status_code=400,
+            detail=f"لا يمكن إلغاء الفاتورة: عليها مدفوعات بقيمة {paid:,.2f}. ألغِ الدفعات المرتبطة بها أولاً.",
+        )
+    active_return = (
+        db.query(PurchaseReturn.rt_number)
+        .filter(PurchaseReturn.inv_number == invoice.inv_number, PurchaseReturn.status != "cancelled")
+        .first()
+    )
+    if active_return:
+        raise HTTPException(
+            status_code=400,
+            detail=f"لا يمكن إلغاء الفاتورة: عليها مرتجع مشتريات فعّال ({active_return[0]}). ألغِ المرتجع أولاً.",
+        )
+
+    who = actor or _user_label(current_user)
     invoice.status = "cancelled"
 
     grn = (
@@ -1918,7 +1942,8 @@ def cancel_purchase_invoice(
         .filter(GoodsReceipt.grn_number == invoice.grn_number)
         .first()
     )
-    if grn:
+    # يعود الإذن «غير مفوتر» فقط إن كان مفوتراً بهذه الفاتورة (لا نُحيي إذناً ملغى)
+    if grn and grn.invoice_status == "invoiced":
         grn.invoice_status = "not_invoiced"
 
     if invoice.journal_entry_id:
@@ -1926,7 +1951,10 @@ def cancel_purchase_invoice(
         if entry and entry.status == "posted":
             entry.status = "cancelled"
 
-    _log_activity(db, "purchase_invoice", invoice.inv_number, "cancelled", actor)
+    _log_activity(
+        db, "purchase_invoice", invoice.inv_number, "cancelled", who,
+        f"أُلغي القيد المحاسبي؛ إذن الاستلام {invoice.grn_number} عاد غير مفوتر؛ حركات المخزون لم تتأثر",
+    )
 
     db.commit()
     db.refresh(invoice)

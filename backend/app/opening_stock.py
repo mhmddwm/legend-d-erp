@@ -19,8 +19,9 @@ from app.account_defaults import get_default_account
 from app.models.audit_log import AuditLog
 from app.models.models import (
     Account, DeliveryNoteLine, GoodsReceipt, GoodsReceiptLine, Item, JournalEntry, JournalEntryLine,
-    PriceListItem, PurchaseInvoiceLine, PurchaseOrderLine, PurchaseReturnLine, SalesInvoiceLine,
-    SalesOrderLine, SalesQuoteLine, SalesReturnLine, StockMove,
+    PriceListItem, PurchaseInvoice, PurchaseInvoiceLine, PurchaseOrderLine, PurchaseReturn,
+    PurchaseReturnLine, SalesInvoice, SalesInvoiceLine, SalesOrderLine, SalesQuoteLine, SalesReturn,
+    SalesReturnLine, StockMove,
 )
 from app.models.warehouse_stock import WarehouseStock
 
@@ -223,45 +224,102 @@ def find_opening_receipts(db, item_id):
     return rows
 
 
-def item_blockers(db, item):
-    """المستندات التي تمنع حذف الصنف: {الاسم: العدد}."""
-    iid = item.id
-    checks = [
+CANCELLED = "cancelled"
+
+
+def _doc_specs(db, iid):
+    """المستندات التي قد تحتوي الصنف: (الاسم، الاستعلام الكامل، استعلام الملغى فقط، عمود الرقم).
+    المستند الملغى لا يؤثر على المخزون ولا على القيود، فلا يمنع الحذف (يبقى للأثر)."""
+    grn_q = db.query(GoodsReceiptLine).join(GoodsReceipt, GoodsReceipt.grn_number == GoodsReceiptLine.grn_number)
+    pinv_q = db.query(PurchaseInvoiceLine).join(PurchaseInvoice, PurchaseInvoice.inv_number == PurchaseInvoiceLine.inv_number)
+    prt_q = db.query(PurchaseReturnLine).join(PurchaseReturn, PurchaseReturn.rt_number == PurchaseReturnLine.rt_number)
+    sinv_q = db.query(SalesInvoiceLine).join(SalesInvoice, SalesInvoice.inv_number == SalesInvoiceLine.inv_number)
+    srt_q = db.query(SalesReturnLine).join(SalesReturn, SalesReturn.rt_number == SalesReturnLine.rt_number)
+    return [
+        # (الاسم, استعلام الصنف, شرط الملغى, شرط النشط, عمود الرقم)
+        ("أذون استلام مشتريات", grn_q.filter(GoodsReceiptLine.item_id == iid, GoodsReceipt.invoice_status != OPENING_STATUS),
+         GoodsReceipt.invoice_status == CANCELLED, GoodsReceipt.invoice_status != CANCELLED, GoodsReceiptLine.grn_number),
+        ("فواتير مشتريات", pinv_q.filter(PurchaseInvoiceLine.item_id == iid),
+         PurchaseInvoice.status == CANCELLED, PurchaseInvoice.status != CANCELLED, PurchaseInvoiceLine.inv_number),
+        ("مرتجعات مشتريات", prt_q.filter(PurchaseReturnLine.item_id == iid),
+         PurchaseReturn.status == CANCELLED, PurchaseReturn.status != CANCELLED, PurchaseReturnLine.rt_number),
+        ("فواتير مبيعات", sinv_q.filter(SalesInvoiceLine.item_id == iid),
+         SalesInvoice.status == CANCELLED, SalesInvoice.status != CANCELLED, SalesInvoiceLine.inv_number),
+        ("مرتجعات مبيعات", srt_q.filter(SalesReturnLine.item_id == iid),
+         SalesReturn.status == CANCELLED, SalesReturn.status != CANCELLED, SalesReturnLine.rt_number),
+    ]
+
+
+def _plain_checks(db, iid):
+    return [
         ("أوامر شراء", db.query(PurchaseOrderLine).filter(PurchaseOrderLine.item_id == iid)),
-        ("أذون استلام مشتريات", db.query(GoodsReceiptLine).join(
-            GoodsReceipt, GoodsReceipt.grn_number == GoodsReceiptLine.grn_number)
-            .filter(GoodsReceiptLine.item_id == iid, GoodsReceipt.invoice_status != OPENING_STATUS)),
-        ("فواتير مشتريات", db.query(PurchaseInvoiceLine).filter(PurchaseInvoiceLine.item_id == iid)),
-        ("مرتجعات مشتريات", db.query(PurchaseReturnLine).filter(PurchaseReturnLine.item_id == iid)),
-        ("فواتير مبيعات", db.query(SalesInvoiceLine).filter(SalesInvoiceLine.item_id == iid)),
         ("أوامر بيع", db.query(SalesOrderLine).filter(SalesOrderLine.item_id == iid)),
         ("أذون تسليم", db.query(DeliveryNoteLine).filter(DeliveryNoteLine.item_id == iid)),
         ("عروض أسعار", db.query(SalesQuoteLine).filter(SalesQuoteLine.item_id == iid)),
-        ("مرتجعات مبيعات", db.query(SalesReturnLine).filter(SalesReturnLine.item_id == iid)),
     ]
+
+
+def item_blockers(db, item):
+    """المستندات *الفعّالة* التي تمنع حذف الصنف: {الاسم: العدد}. الملغاة لا تُحسب."""
+    iid = item.id
     out = {}
-    for label, q in checks:
+    for label, q in _plain_checks(db, iid):
         n = q.count()
+        if n:
+            out[label] = n
+    for label, q, _cancelled, active, _num in _doc_specs(db, iid):
+        n = q.filter(active).count()
         if n:
             out[label] = n
     return out
 
 
+def item_blocker_refs(db, item):
+    """أرقام المستندات الفعّالة المانعة {الاسم: [أرقام]} لتوضيح ما يجب إلغاؤه أولاً."""
+    refs = {}
+    for label, q, _cancelled, active, num in _doc_specs(db, item.id):
+        nums = sorted({r[0] for r in q.filter(active).with_entities(num).all() if r[0]})
+        if nums:
+            refs[label] = nums
+    return refs
+
+
+def item_cancelled_refs(db, item):
+    """أرقام المستندات *الملغاة* التي فيها الصنف {الاسم: [أرقام]} — تبقى للأثر ولا تمنع الحذف."""
+    refs = {}
+    for label, q, cancelled, _active, num in _doc_specs(db, item.id):
+        nums = sorted({r[0] for r in q.filter(cancelled).with_entities(num).all() if r[0]})
+        if nums:
+            refs[label] = nums
+    return refs
+
+
+def _fmt_refs(refs, limit=3):
+    parts = []
+    for label, nums in refs.items():
+        shown = "، ".join(nums[:limit]) + ("…" if len(nums) > limit else "")
+        parts.append(f"{label} ({len(nums)}): {shown}")
+    return "؛ ".join(parts)
+
+
 def delete_plan(db, item):
     """يقرر هل يُحذف الصنف وما الذي سيُحذف معه. لا يغيّر شيئاً."""
     blockers = item_blockers(db, item)
+    refs = item_blocker_refs(db, item) if blockers else {}
+    cancelled_refs = item_cancelled_refs(db, item)
     moves = db.query(StockMove).filter(StockMove.item_id == item.id).all()
     receipts = find_opening_receipts(db, item.id)
     price_rows = db.query(PriceListItem).filter(PriceListItem.item_id == item.id).count()
 
     reason = None
     if blockers:
-        reason = "لا يمكن حذف الصنف: عليه عمليات — " + "، ".join(f"{k} ({v})" for k, v in blockers.items())
+        detail = _fmt_refs(refs) if refs else "، ".join(f"{k} ({v})" for k, v in blockers.items())
+        reason = ("لا يمكن حذف الصنف: عليه عمليات فعّالة — " + detail +
+                  ". ألغِ هذه المستندات أولاً (بالترتيب العكسي: فاتورة ← استلام) ثم أعد المحاولة.")
     elif any((m.move_type or "") != OPENING_MOVE_TYPE for m in moves):
         reason = "لا يمكن حذف صنف له حركات مخزون غير الرصيد الافتتاحي"
     elif abs(float(item.qty or 0) - sum(float(m.qty or 0) for m in moves)) > 0.0001:
         reason = "لا يمكن حذف الصنف: رصيده الحالي تغيّر عن الرصيد الافتتاحي"
-
 
     numbers = [g.grn_number for g in receipts]
     parts = []
@@ -269,6 +327,9 @@ def delete_plan(db, item):
         parts.append("سطر الصنف من إذن الرصيد الافتتاحي (" + "، ".join(numbers) + ") ومبلغه من القيد الافتتاحي (مدين المخزون / دائن أرصدة افتتاحية)")
     if price_rows:
         parts.append(f"إدراجه في قوائم الأسعار ({price_rows})")
+    if cancelled_refs:
+        parts.append("إزالته من أسطر مستندات ملغاة — " + _fmt_refs(cancelled_refs, 4) +
+                     " (تبقى هذه المستندات بأرقامها وحالة «ملغاة» وإجمالياتها للأثر)")
     needs_confirmation = bool(parts)
     message = reason or (
         (f"سيتم حذف الصنف {item.code} مع " + " و".join(parts) + ". هل توافق؟") if parts
@@ -281,6 +342,8 @@ def delete_plan(db, item):
         "opening_receipts": numbers,
         "price_list_rows": price_rows,
         "blockers": blockers,
+        "blocker_refs": refs,
+        "cancelled_refs": cancelled_refs,
         "message": message,
     }
 
@@ -305,6 +368,15 @@ def _remove_item(db, item):
             g.total = round(float(g.total or 0) - amount, 2)
             _log(db, num, "edit_opening", f"أُزيل الصنف {item.code} (مبلغ {amount}) من إذن الرصيد الافتتاحي المجمّع")
         _reduce_entry(db, je_id, amount)
+    # أسطر هذا الصنف في مستندات ملغاة: تُزال (المستند نفسه يبقى بسريال وحالة «ملغاة») وإلا منع المفتاح الأجنبي الحذف
+    for label, q, cancelled, _active, num in _doc_specs(db, item.id):
+        for line in q.filter(cancelled).all():
+            doc_no = getattr(line, "grn_number", None) or getattr(line, "inv_number", None) or getattr(line, "rt_number", None)
+            db.add(AuditLog(entity_type="goods_receipt" if label.startswith("أذون") else "purchase_invoice" if label == "فواتير مشتريات" else "document",
+                            entity_id=doc_no, action="item_removed",
+                            actor="مستخدم النظام", details=f"أُزيل الصنف {item.code} من سطور المستند الملغى عند حذف الصنف"))
+            db.delete(line)
+    db.flush()
     db.query(StockMove).filter(StockMove.item_id == item.id).delete(synchronize_session=False)
     db.query(WarehouseStock).filter(WarehouseStock.item_id == item.id).delete(synchronize_session=False)
     db.query(PriceListItem).filter(PriceListItem.item_id == item.id).delete(synchronize_session=False)
@@ -350,6 +422,15 @@ def opening_receipt_plan(db, grn_number):
     else:
         message = (f"سيتم حذف إذن الرصيد الافتتاحي {grn_number} مع {len(items)} صنف (إجمالي {total:.2f}) "
                    "ومبلغها من القيد الافتتاحي ومن رصيد المخزون. هل توافق؟")
+        archived = {}
+        for p_ in plans:
+            for label, nums in (p_.get("cancelled_refs") or {}).items():
+                archived.setdefault(label, set()).update(nums)
+        if archived:
+            message = message.replace(" هل توافق؟", "") + (
+                " كما ستُزال هذه الأصناف من أسطر مستندات ملغاة (" +
+                _fmt_refs({k: sorted(v) for k, v in archived.items()}, 4) +
+                ") وتبقى المستندات بأرقامها وحالة «ملغاة». هل توافق؟")
     return {"grn_number": grn_number, "items": [it.code for it in items], "total": total, "can_delete": not blocked,
             "blocked": [{"code": c, "reason": m} for c, m in blocked], "message": message}
 
