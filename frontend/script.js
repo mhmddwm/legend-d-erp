@@ -7086,8 +7086,8 @@ async function saveCategory(){
     if(editingCategoryId){
       await api('PUT', `/api/categories/${encodeURIComponent(editingCategoryId)}`, {name_ar, parent_code, description});
     }else{
-      if(!code) code=slugifyCategoryCode(name_ar);
-      await api('POST', '/api/categories', {code, name_ar, parent_code, description});
+      // الكود يُولَّد في الخادم تلقائياً (CAT-0001 ...) إن تُرك فارغاً
+      await api('POST', '/api/categories', {code: code||null, name_ar, parent_code, description});
     }
     closeCategoryForm();
     await loadAll();

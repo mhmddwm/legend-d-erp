@@ -1,3 +1,4 @@
+import re
 from typing import List, Optional
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -19,7 +20,7 @@ from app.models.models import GoodsReceipt
 from app.schemas.inventory import (
     UnitTemplateLevelIn,
     ItemIn, ItemUpdate, ItemOut, StockMoveOut, SupplierIn, SupplierUpdate, SupplierOut,
-    CategoryIn, CategoryUpdate, CategoryOut, BrandIn, BrandUpdate, BrandOut,
+    CategoryIn, CategoryUpdate, CategoryOut, CategoryImportIn, BrandIn, BrandUpdate, BrandOut,
     UnitTemplateIn, UnitTemplateUpdate, UnitTemplateOut, UnitTemplateImportIn,
     PriceListIn, PriceListUpdate, PriceListOut, PriceListItemIn, PriceListItemOut,
 )
@@ -469,17 +470,242 @@ def list_categories(db: Session = Depends(get_db)):
     return db.query(Category).order_by(Category.code.asc()).all()
 
 
+CAT_PREFIX = "CAT-"
+_CAT_CODE_RE = re.compile(r"^[A-Za-z0-9_\-.\u0600-\u06FF]+$")
+
+
+def _last_cat_seq(db, extra=()):
+    """أكبر رقم تسلسلي مستخدم في أكواد CAT-#### (من القاعدة + أكواد الملف)."""
+    best = 0
+    codes = [c for (c,) in db.query(Category.code).all()] + list(extra)
+    for c in codes:
+        m = re.match(r"^CAT-(\d+)$", str(c or ""))
+        if m:
+            best = max(best, int(m.group(1)))
+    return best
+
+
+def _fmt_cat_code(n):
+    return f"{CAT_PREFIX}{n:04d}"
+
+
 @category_router.post("", response_model=CategoryOut, status_code=201)
 def create_category(payload: CategoryIn, db: Session = Depends(get_db)):
-    if db.query(Category).filter(Category.code == payload.code).first():
-        raise HTTPException(400, "كود التصنيف مستخدم من قبل")
+    data = payload.model_dump()
+    code = (data.get("code") or "").strip()
+    if not code:
+        n = _last_cat_seq(db) + 1
+        code = _fmt_cat_code(n)
+        while db.query(Category).filter(Category.code == code).first():
+            n += 1
+            code = _fmt_cat_code(n)
+    data["code"] = code
+    if db.query(Category).filter(Category.code == code).first():
+        raise HTTPException(400, "كود التصنيف موجود مسبقًا")
     if payload.parent_code and not db.query(Category).filter(Category.code == payload.parent_code).first():
-        raise HTTPException(404, "التصنيف الرئيسي غير موجود")
-    category = Category(**payload.model_dump())
+        raise HTTPException(400, "التصنيف الرئيسي غير موجود")
+    category = Category(**data)
     db.add(category)
     db.commit()
     db.refresh(category)
     return category
+
+
+@category_router.post("/import")
+def import_categories(payload: CategoryImportIn, db: Session = Depends(get_db)):
+    """استيراد التصنيفات من Excel (الصفوف تُحلَّل بالواجهة). dry_run=true = معاينة بلا حفظ.
+    المطابقة: بالكود ثم بالاسم. الرئيسي يُحدَّد بكوده أو اسمه (ويجوز أن يكون صفاً جديداً بالملف نفسه).
+    لا يحذف شيئاً أبداً. mode=skip يتخطى الموجود، mode=update يحدّث الاسم/الإنجليزي/الرئيسي/الوصف/الحالة."""
+    if len(payload.rows) > 2000:
+        raise HTTPException(400, "الحد الأقصى 2000 صف في الاستيراد الواحد")
+    existing = db.query(Category).all()
+    by_code = {c.code: c for c in existing}
+    by_name = {}
+    for c in existing:
+        by_name.setdefault(_norm_name(c.name_ar), c)
+    items_cnt = dict(db.query(Item.category_code, func.count(Item.code)).filter(Item.category_code.isnot(None)).group_by(Item.category_code).all())
+
+    taken = [r.code.strip() for r in payload.rows if (r.code or "").strip()]
+    seq = _last_cat_seq(db, taken)
+    seen_names, seen_codes, out, plan = {}, {}, {}, []
+
+    def res(r, st, msg, code=None, name=None):
+        out[r.row if r.row else id(r)] = {"row": r.row, "status": st, "code": code or ((r.code or "").strip() or None),
+                                          "name": name if name is not None else " ".join((r.name_ar or "").split()),
+                                          "message": msg, "linked": items_cnt.get(code or (r.code or "").strip(), 0)}
+
+    for r in payload.rows:
+        name = " ".join((r.name_ar or "").split())
+        code = (r.code or "").strip()
+        if not name and not code and not (r.parent or "").strip() and not (r.description or "").strip():
+            continue
+        if not name:
+            res(r, "error", "اسم التصنيف مطلوب"); continue
+        if len(name) > 200:
+            res(r, "error", "اسم التصنيف أطول من 200 حرف"); continue
+        if code and (len(code) > 30 or not _CAT_CODE_RE.match(code)):
+            res(r, "error", "كود غير صالح (حتى 30 حرفاً، بلا مسافات أو رموز خاصة)"); continue
+        if (r.name_en or "").strip() and len((r.name_en or "").strip()) > 200:
+            res(r, "error", "الاسم الإنجليزي أطول من 200 حرف"); continue
+        nk = _norm_name(name)
+        if nk in seen_names:
+            res(r, "error", f"الاسم مكرر في الملف (الصف {seen_names[nk]})"); continue
+        if code and code in seen_codes:
+            res(r, "error", f"الكود مكرر في الملف (الصف {seen_codes[code]})"); continue
+        cur = by_code.get(code) if code else None
+        if cur is None:
+            by_n = by_name.get(nk)
+            if by_n is not None and code and by_n.code != code:
+                res(r, "error", f"الاسم مستخدم تحت الكود {by_n.code}"); continue
+            cur = by_n
+        seen_names[nk] = r.row
+        if code:
+            seen_codes[code] = r.row
+        if cur is not None and cur.code in seen_codes and seen_codes[cur.code] != r.row and not code:
+            res(r, "error", f"يطابق التصنيف {cur.code} المذكور في صف آخر"); continue
+        if cur is not None:
+            seen_codes.setdefault(cur.code, r.row)
+        if cur is None:
+            if not code:
+                seq += 1
+                code = _fmt_cat_code(seq)
+                while code in by_code or code in seen_codes:
+                    seq += 1
+                    code = _fmt_cat_code(seq)
+                seen_codes[code] = r.row
+        else:
+            code = cur.code
+        plan.append({"r": r, "name": name, "code": code, "cur": cur, "skip": cur is not None and payload.mode == "skip"})
+
+    # --- بناء خريطة الأسماء/الأكواد لتحليل «الرئيسي» (يشمل الصفوف الجديدة بالملف)
+    file_by_code = {p["code"]: p for p in plan}
+    file_by_name = {_norm_name(p["name"]): p for p in plan}
+
+    def resolve_parent(ref):
+        ref = (ref or "").strip()
+        if not ref:
+            return None, None
+        if ref in file_by_code:
+            return ref, None
+        if ref in by_code:
+            return ref, None
+        k = _norm_name(ref)
+        if k in file_by_name:
+            return file_by_name[k]["code"], None
+        if k in by_name:
+            return by_name[k].code, None
+        return None, f"التصنيف الرئيسي «{ref}» غير موجود (لا في النظام ولا في الملف)"
+
+    for p in plan:
+        p["parent"], p["perr"] = (None, None) if p["skip"] else resolve_parent(p["r"].parent)
+        if p["parent"] == p["code"]:
+            p["perr"] = "التصنيف لا يكون رئيسياً لنفسه"
+        if p["perr"]:
+            res(p["r"], "error", p["perr"], p["code"], p["name"]); p["bad"] = True
+
+    # --- كشف الحلقات: الأب النهائي لكل تصنيف (الموجود يُستبدل بما بالملف إن كان سيُطبَّق)
+    def final_parents():
+        fp = {c.code: c.parent_code for c in existing}
+        for p in plan:
+            if not p.get("bad") and not p["skip"]:
+                fp[p["code"]] = p["parent"]
+        return fp
+    changed = True
+    while changed:
+        changed = False
+        fp = final_parents()
+        for p in plan:
+            if p.get("bad") or p["skip"]:
+                continue
+            seen, cur_code = {p["code"]}, fp.get(p["code"])
+            while cur_code:
+                if cur_code in seen:
+                    res(p["r"], "error", "الرئيسي يسبب حلقة (التصنيف يصبح أصلاً لنفسه)", p["code"], p["name"])
+                    p["bad"] = True; changed = True
+                    break
+                seen.add(cur_code)
+                cur_code = fp.get(cur_code)
+            if changed:
+                break
+    # صف رئيسيه بالملف خاطئ ← خطأ أيضاً (لا يُنشأ تحت أب لن يُنشأ)
+    changed = True
+    while changed:
+        changed = False
+        for p in plan:
+            if p.get("bad") or p["skip"] or not p["parent"]:
+                continue
+            par = file_by_code.get(p["parent"])
+            if par is not None and par.get("bad") and par["cur"] is None:
+                res(p["r"], "error", f"التصنيف الرئيسي «{par['name']}» صفه به خطأ فلن يُنشأ", p["code"], p["name"])
+                p["bad"] = True; changed = True
+
+    for p in plan:
+        if p.get("bad"):
+            continue
+        r, cur = p["r"], p["cur"]
+        en = (r.name_en or "").strip() or None
+        desc = (r.description or "").strip() or None
+        if cur is None:
+            pn = (file_by_code[p["parent"]]["name"] if p["parent"] in file_by_code else (by_code[p["parent"]].name_ar if p["parent"] in by_code else ""))
+            res(r, "new", "تصنيف جديد" + (f" تحت «{pn}»" if p["parent"] else " (رئيسي)"), p["code"], p["name"])
+            p["apply"] = "new"; continue
+        if p["skip"]:
+            res(r, "skip", "موجود مسبقاً — تُخطّي (اختر «تحديث الموجود» لتعديله)", p["code"], p["name"]); continue
+        diffs = []
+        if _norm_name(cur.name_ar) != _norm_name(p["name"]):
+            diffs.append(f"الاسم: «{cur.name_ar}» ← «{p['name']}»")
+        if (cur.name_en or None) != en and en is not None:
+            diffs.append("الاسم الإنجليزي")
+        if (cur.parent_code or None) != p["parent"]:
+            diffs.append("التصنيف الرئيسي")
+        if desc is not None and (cur.description or None) != desc:
+            diffs.append("الوصف")
+        if r.is_active is not None and bool(cur.is_active) != bool(r.is_active):
+            diffs.append("الحالة")
+        if diffs:
+            res(r, "update", "تعديل: " + "، ".join(diffs), p["code"], p["name"]); p["apply"] = "update"
+        else:
+            res(r, "unchanged", "مطابق للموجود", p["code"], p["name"])
+
+    rows_out = sorted(out.values(), key=lambda x: x["row"])
+    summary = {k: sum(1 for x in rows_out if x["status"] == k) for k in ("new", "update", "unchanged", "skip", "error")}
+    result = {"dry_run": payload.dry_run, "mode": payload.mode, "summary": summary, "rows": rows_out}
+    if payload.dry_run:
+        return result
+
+    try:
+        for p in plan:                                      # التحديثات أولاً
+            if p.get("apply") == "update":
+                cur, r = p["cur"], p["r"]
+                cur.name_ar = p["name"]
+                if (r.name_en or "").strip():
+                    cur.name_en = r.name_en.strip()
+                cur.parent_code = p["parent"]
+                if (r.description or "").strip():
+                    cur.description = r.description.strip()
+                if r.is_active is not None:
+                    cur.is_active = bool(r.is_active)
+        pending = [p for p in plan if p.get("apply") == "new"]
+        added = set(by_code)
+        guard = 0
+        while pending and guard < 20:
+            guard += 1
+            rest = []
+            for p in pending:
+                if p["parent"] and p["parent"] not in added:
+                    rest.append(p); continue
+                r = p["r"]
+                db.add(Category(code=p["code"], name_ar=p["name"], name_en=(r.name_en or "").strip() or None,
+                                parent_code=p["parent"], description=(r.description or "").strip() or None,
+                                is_active=True if r.is_active is None else bool(r.is_active)))
+                added.add(p["code"])
+            db.flush()
+            pending = rest
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return result
 
 
 @category_router.put("/{code}", response_model=CategoryOut)

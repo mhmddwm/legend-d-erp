@@ -401,7 +401,7 @@
 
   root.UnitTemplatesXls = {
     exportXlsx: exportXlsx, template: template, pick: pick, commit: commit, close: closeDialog, errors: errors,
-    filter: function (k) { if (S.imp) { S.imp.filter = k; paint(); } }, render: render
+    filter: function (k) { if (S.imp) { S.imp.filter = k; paint(); } }, render: render, css: css, ensureXlsx: ensureXlsx
   };
   document.addEventListener('DOMContentLoaded', function () { setTimeout(install, 0); });
   if (document.readyState !== 'loading') setTimeout(install, 0);

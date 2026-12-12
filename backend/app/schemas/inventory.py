@@ -72,12 +72,28 @@ class ItemOut(BaseModel):
 
 
 class CategoryIn(BaseModel):
-    code: str
+    code: Optional[str] = None                     # يُولَّد تلقائياً (CAT-0001) إن تُرك فارغاً
     name_ar: str
     name_en: Optional[str] = None
     parent_code: Optional[str] = None
     description: Optional[str] = None
     image_url: Optional[str] = None
+
+
+class CategoryImportRow(BaseModel):
+    row: int = 0                                   # رقم الصف في ملف Excel (للتقرير فقط)
+    code: Optional[str] = None
+    name_ar: str = ""
+    name_en: Optional[str] = None
+    parent: Optional[str] = None                   # كود أو اسم التصنيف الرئيسي
+    description: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class CategoryImportIn(BaseModel):
+    rows: List[CategoryImportRow]
+    mode: str = Field("skip", pattern="^(skip|update)$")
+    dry_run: bool = True
 
 
 class CategoryUpdate(BaseModel):
