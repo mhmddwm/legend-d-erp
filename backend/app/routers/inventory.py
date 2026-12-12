@@ -713,7 +713,27 @@ def update_category(code: str, payload: CategoryUpdate, db: Session = Depends(ge
     category = db.query(Category).filter(Category.code == code).first()
     if not category:
         raise HTTPException(404, "التصنيف غير موجود")
-    for k, v in payload.model_dump(exclude_unset=True).items():
+    data = payload.model_dump(exclude_unset=True)
+    if "name_ar" in data:
+        data["name_ar"] = " ".join((data["name_ar"] or "").split())
+        if not data["name_ar"]:
+            raise HTTPException(400, "اسم التصنيف مطلوب")
+    if "parent_code" in data:
+        parent = (data["parent_code"] or "").strip() or None
+        data["parent_code"] = parent
+        if parent:
+            if parent == code:
+                raise HTTPException(400, "لا يمكن أن يكون التصنيف رئيسياً لنفسه")
+            if not db.query(Category).filter(Category.code == parent).first():
+                raise HTTPException(400, "التصنيف الرئيسي غير موجود")
+            cur, hops = parent, 0                       # لا يُنقل تحت أحد فروعه (حلقة)
+            while cur and hops < 100:
+                row = db.query(Category.parent_code).filter(Category.code == cur).first()
+                cur = row[0] if row else None
+                hops += 1
+                if cur == code:
+                    raise HTTPException(400, "لا يمكن نقل التصنيف تحت أحد فروعه")
+    for k, v in data.items():
         setattr(category, k, v)
     db.commit()
     db.refresh(category)

@@ -61,13 +61,15 @@
     var start = (S.page - 1) * S.size, part = list.slice(start, start + S.size);
     body.innerHTML = part.length ? part.map(function (r, i) {
       var c = r.c, ind = S.q ? 0 : r.depth;
-      return '<tr><td><input type="checkbox" class="catCheck" value="' + esc(c.code) + '" onchange="showCatActions()"></td>' +
+      return '<tr ondblclick="CategoriesXls.edit(this.querySelector(\'.catCheck\').value)" title="انقر مرتين للتعديل"><td><input type="checkbox" class="catCheck" value="' + esc(c.code) + '" onchange="showCatActions()"></td>' +
         '<td class="utx-serial">' + (start + i + 1) + '</td><td><span class="utx-code">' + esc(c.code) + '</span></td>' +
         '<td style="padding-inline-start:' + (10 + ind * 22) + 'px">' + (ind ? '<span style="color:#94a3b8">↳ </span>' : '') + '<b style="font-weight:' + (ind ? 500 : 700) + '">' + esc(c.name_ar) + '</b>' +
         (c.is_active === false ? ' <span class="utx-b skip">موقوف</span>' : '') + '</td>' +
         '<td>' + (c.parent_code ? esc(nameOf(c.parent_code)) : '<span style="color:#64748b">تصنيف رئيسي</span>') + '</td>' +
-        '<td>' + esc(c.description || '') + '</td><td style="text-align:center">' + (cnt[c.code] || 0) + '</td></tr>';
-    }).join('') : '<tr><td colspan="7" class="empty-msg">' + (S.q ? 'لا توجد نتائج مطابقة للبحث' : 'لا توجد تصنيفات') + '</td></tr>';
+        '<td>' + esc(c.description || '') + '</td><td style="text-align:center">' + (cnt[c.code] || 0) + '</td>' +
+        '<td style="white-space:nowrap"><button type="button" class="btn secondary" style="padding:4px 12px" onclick="CategoriesXls.edit(\'' + esc(c.code).replace(/&#39;/g, '') + '\')">✏ تعديل</button> ' +
+        '<button type="button" class="btn danger" style="padding:4px 10px" onclick="CategoriesXls.del(\'' + esc(c.code).replace(/&#39;/g, '') + '\')" title="حذف">🗑</button></td></tr>';
+    }).join('') : '<tr><td colspan="8" class="empty-msg">' + (S.q ? 'لا توجد نتائج مطابقة للبحث' : 'لا توجد تصنيفات') + '</td></tr>';
     var info = $('catIndexInfo');
     if (info) info.textContent = total ? 'عرض ' + (start + 1) + ' - ' + (start + part.length) + ' من إجمالي ' + total + (S.q ? ' (بعد البحث)' : '') : 'لا توجد صفوف';
     var pv = $('catPrevBtn'), nx = $('catNextBtn');
@@ -80,7 +82,7 @@
     var anchor = $('catIndexToolbar'); if (!anchor) return;
     if (X().css) X().css();
     var head = document.querySelector('#panel-categories table.grid thead tr');
-    if (head) head.innerHTML = '<th><input type="checkbox" id="catSelectAll" onchange="CategoriesXls.toggleAll(this)"></th><th class="utx-c">م</th><th>الكود</th><th>اسم التصنيف</th><th>الرئيسي</th><th>الوصف</th><th class="utx-c">الأصناف</th>';
+    if (head) head.innerHTML = '<th><input type="checkbox" id="catSelectAll" onchange="CategoriesXls.toggleAll(this)"></th><th class="utx-c">م</th><th>الكود</th><th>اسم التصنيف</th><th>الرئيسي</th><th>الوصف</th><th class="utx-c">الأصناف</th><th>إجراءات</th>';
     var bar = document.createElement('div'); bar.id = 'catxToolbar'; bar.className = 'utx-bar';
     bar.innerHTML =
       '<input class="utx-search" id="catxSearch" type="search" placeholder="🔍 بحث بالاسم أو الكود أو الرئيسي" autocomplete="off">' +
@@ -258,8 +260,87 @@
     catch (e) { csv(data, 'categories_import_errors.csv'); }
   }
 
+  // ------------------------------------------------------------ التعديل والحذف
+  function descendants(code) {
+    var out = {}, stack = [code];
+    while (stack.length) { var cur = stack.pop(); cats().forEach(function (c) { if (c.parent_code === cur && !out[c.code]) { out[c.code] = true; stack.push(c.code); } }); }
+    return out;
+  }
+  function parentOptions(editCode) {
+    var skip = editCode ? descendants(editCode) : {}; if (editCode) skip[editCode] = true;
+    var sel = $('catParent'); if (!sel) return;
+    sel.innerHTML = '<option value="">تصنيف رئيسي</option>' + treeOrder(cats()).filter(function (r) { return !skip[r.c.code]; }).map(function (r) {
+      return '<option value="' + esc(r.c.code) + '">' + '\u00a0\u00a0'.repeat(r.depth) + (r.depth ? '↳ ' : '') + esc(r.c.name_ar) + '</option>';
+    }).join('');
+  }
+  function augmentForm() {
+    if ($('catNameEn')) return;
+    var name = $('catName'); if (!name) return;
+    var f = name.closest('.field');
+    var en = document.createElement('div'); en.className = 'field'; en.innerHTML = '<label>الاسم بالإنجليزية (اختياري)</label><input id="catNameEn" dir="ltr">';
+    var st = document.createElement('div'); st.className = 'field'; st.innerHTML = '<label>الحالة</label><select id="catStatus"><option value="1">نشط</option><option value="0">موقوف</option></select>';
+    f.parentNode.insertBefore(en, f.nextSibling); en.parentNode.insertBefore(st, en.nextSibling);
+    var form = $('catForm'), h = document.createElement('h4'); h.id = 'catFormTitle'; h.style.cssText = 'margin:0 0 10px;color:#12304f'; h.textContent = 'إضافة تصنيف';
+    form.insertBefore(h, form.firstChild);
+  }
+  function resetExtra() { if ($('catNameEn')) $('catNameEn').value = ''; if ($('catStatus')) $('catStatus').value = '1'; if ($('catFormTitle')) $('catFormTitle').textContent = 'إضافة تصنيف'; }
+  function edit(code) {
+    var c = cats().find(function (x) { return x.code === code; }); if (!c) return;
+    augmentForm();
+    try { editingCategoryId = c.code; } catch (e) { root.editingCategoryId = c.code; }
+    $('catForm').style.display = 'block';
+    $('catEditCode').value = c.code; $('catCode').value = c.code; $('catCode').disabled = true;
+    $('catName').value = c.name_ar || ''; $('catNameEn').value = c.name_en || ''; $('catDesc').value = c.description || '';
+    $('catStatus').value = c.is_active === false ? '0' : '1';
+    parentOptions(c.code); $('catParent').value = c.parent_code || '';
+    $('catFormTitle').textContent = 'تعديل التصنيف: ' + c.name_ar + ' (' + c.code + ')';
+    $('catForm').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('catName').focus();
+  }
+  async function del(code) {
+    var c = cats().find(function (x) { return x.code === code; }); if (!c) return;
+    var n = counts()[code] || 0;
+    if (n) return alert('لا يمكن حذف «' + c.name_ar + '» لأنه مرتبط بـ ' + n + ' صنف. انقل الأصناف لتصنيف آخر أو أوقف التصنيف بدلاً من حذفه (تعديل ← الحالة: موقوف).');
+    if (cats().some(function (x) { return x.parent_code === code; })) return alert('لا يمكن حذف «' + c.name_ar + '» لأن له تصنيفات فرعية.');
+    if (!confirm('حذف التصنيف «' + c.name_ar + '»؟')) return;
+    try { await window.api('DELETE', '/api/categories/' + encodeURIComponent(code)); toast('تم حذف التصنيف'); if (typeof loadAll === 'function') await loadAll(); render(); }
+    catch (e) { alert('تعذر الحذف: ' + e.message); }
+  }
+  async function saveCat() {
+    augmentForm();
+    var name = $('catName').value.trim(), editing = $('catEditCode').value.trim();
+    if (!name) { alert('يرجى إدخال اسم التصنيف'); return; }
+    var body = { name_ar: name, name_en: $('catNameEn').value.trim() || null, parent_code: $('catParent').value || null,
+                 description: $('catDesc').value.trim() || null, is_active: $('catStatus').value !== '0' };
+    try {
+      if (editing) await window.api('PUT', '/api/categories/' + encodeURIComponent(editing), body);
+      else { body.code = $('catCode').value.trim() || null; await window.api('POST', '/api/categories', body); }
+      if (typeof closeCategoryForm === 'function') closeCategoryForm();
+      resetExtra();
+      if (typeof loadAll === 'function') await loadAll();
+      if (typeof loadProductDropdowns === 'function') { try { loadProductDropdowns(); } catch (e) { /* */ } }
+      if (typeof loadSearchCategories === 'function') { try { loadSearchCategories(); } catch (e) { /* */ } }
+      render(); toast(editing ? 'تم حفظ التعديلات' : 'تم إضافة التصنيف');
+    } catch (e) { alert('تعذر حفظ التصنيف: ' + e.message); }
+  }
+
   // ------------------------------------------------------------ الربط بالشاشة
   function install() {
+    augmentForm();
+    var origClose = root.closeCategoryForm;
+    if (typeof origClose === 'function' && !origClose.__ext) {
+      root.closeCategoryForm = function () { origClose(); resetExtra(); }; root.closeCategoryForm.__ext = true;
+      try { closeCategoryForm = root.closeCategoryForm; } catch (e) { /* */ }
+    }
+    var origOpen = root.openCategoryForm;
+    if (typeof origOpen === 'function' && !origOpen.__ext) {
+      root.openCategoryForm = function () { origOpen(); parentOptions($('catEditCode').value.trim()); if (!$('catEditCode').value) resetExtra(); }; root.openCategoryForm.__ext = true;
+      try { openCategoryForm = root.openCategoryForm; } catch (e) { /* */ }
+    }
+    root.loadCategoryParents = function () { parentOptions(($('catEditCode') || {}).value || ''); };
+    try { loadCategoryParents = root.loadCategoryParents; } catch (e) { /* */ }
+    root.saveCategory = saveCat; try { saveCategory = saveCat; } catch (e) { /* */ }
+    root.editSelectedCategory = function () { var c = document.querySelector('.catCheck:checked'); if (c) edit(c.value); };
+    try { editSelectedCategory = root.editSelectedCategory; } catch (e) { /* */ }
     if (!$('categoryBody')) return;
     root.openCategories = render; root.renderCategoriesList = render;
     try { openCategories = render; } catch (e) { /* */ }
@@ -271,7 +352,7 @@
     mountToolbar(); render();
   }
   root.CategoriesXls = {
-    exportXlsx: exportXlsx, template: template, pick: pick, commit: commit, close: closeDialog, errors: errors, render: render,
+    edit: edit, del: del, exportXlsx: exportXlsx, template: template, pick: pick, commit: commit, close: closeDialog, errors: errors, render: render,
     filter: function (k) { if (S.imp) { S.imp.filter = k; paint(); } },
     toggleAll: function (el) { document.querySelectorAll('#categoryBody .catCheck').forEach(function (c) { c.checked = el.checked; }); if (typeof showCatActions === 'function') showCatActions(); }
   };
