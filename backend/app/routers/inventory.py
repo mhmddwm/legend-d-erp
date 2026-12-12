@@ -13,7 +13,7 @@ from app.opening_stock import (
 from datetime import date as date_type
 from decimal import Decimal
 from app.database import get_db
-from app.models.models import Item, StockMove, Supplier, PurchaseInvoice, PurchaseReturn, Account, SupplierPayment, SupplierPaymentAllocation, Category, Brand, UnitTemplate, PriceList, PriceListItem, UnitTemplateLevel
+from app.models.models import ItemUnitPrice, Item, StockMove, Supplier, PurchaseInvoice, PurchaseReturn, Account, SupplierPayment, SupplierPaymentAllocation, Category, Brand, UnitTemplate, PriceList, PriceListItem, UnitTemplateLevel
 from app.models.warehouse_stock import WarehouseStock
 from app.models.warehouse import Warehouse
 from app.models.models import GoodsReceipt
@@ -782,6 +782,32 @@ def delete_brand(code: str, db: Session = Depends(get_db)):
 # ITEMS
 # ============================================================
 
+def _set_unit_prices(db, item, prices):
+    """يحفظ أسعار بيع الوحدات الأعلى للصنف (استبدال كامل). الوحدة الأدنى تبقى في item.price،
+    والقيم الفارغة/الصفرية تُعتبر «غير محدد» فيُرجع النظام لسعر الوحدة الأدنى."""
+    if prices is None:
+        return
+    clean = {}
+    for k, v in prices.items():
+        name = " ".join(str(k or "").split())
+        try:
+            val = float(v)
+        except (TypeError, ValueError):
+            continue
+        if not name or len(name) > 60 or val <= 0 or name == (item.unit or ""):
+            continue
+        clean[name] = val
+    cur = {u.unit_name: u for u in item.unit_prices}
+    for n, u in list(cur.items()):
+        if n not in clean:
+            item.unit_prices.remove(u)             # delete-orphan
+    for n, v in clean.items():
+        if n in cur:
+            cur[n].price = v
+        else:
+            item.unit_prices.append(ItemUnitPrice(unit_name=n, price=v))
+
+
 @router.get("", response_model=list[ItemOut])
 def list_items(db: Session = Depends(get_db)):
     return db.query(Item).filter(Item.is_active == True).all()  # noqa: E712
@@ -824,6 +850,7 @@ def create_item(payload: ItemIn, db: Session = Depends(get_db)):
         avg_cost=default_cost,
         reorder_level=float(payload.reorder_level or 0),
     )
+    _set_unit_prices(db, item, payload.unit_sale_prices)
     db.add(item)
     db.flush()  # نحتاج item.id فوراً لإنشاء حركة المخزون الافتتاحية قبل الـ commit النهائي
 
@@ -890,6 +917,7 @@ def import_items_batch(body: ItemImportBatch, db: Session = Depends(get_db)):
             default_cost=default_cost, price=float(payload.price or 0), qty=opening_qty, avg_cost=default_cost,
             reorder_level=float(payload.reorder_level or 0),
         )
+        _set_unit_prices(db, item, payload.unit_sale_prices)
         seen.add(payload.code)
         prepared.append((item, payload, opening_qty, default_cost))
 
@@ -929,6 +957,7 @@ def update_item(code: str, payload: ItemUpdate, db: Session = Depends(get_db)):
 
     data = payload.model_dump(exclude_unset=True)
     new_code = data.pop("code", None)
+    unit_prices = data.pop("unit_sale_prices", None)
 
     if "category_code" in data and data["category_code"] and not db.query(Category).filter(Category.code == data["category_code"]).first():
         raise HTTPException(404, "التصنيف غير موجود")
@@ -944,6 +973,8 @@ def update_item(code: str, payload: ItemUpdate, db: Session = Depends(get_db)):
 
     for k, v in data.items():
         setattr(item, k, v)
+    if unit_prices is not None:
+        _set_unit_prices(db, item, unit_prices)
 
     if new_code and new_code != code:
         if db.query(Item).filter(Item.code == new_code).first():

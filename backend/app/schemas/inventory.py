@@ -1,5 +1,5 @@
 from pydantic import BaseModel, ConfigDict, Field
-from typing import List, Optional
+from typing import Dict, List, Optional
 from datetime import date
 
 
@@ -20,6 +20,7 @@ class ItemIn(BaseModel):
     unit_template: Optional[str] = None
     default_cost: float = 0
     price: float = 0
+    unit_sale_prices: Optional[Dict[str, float]] = None   # أسعار الوحدات الأعلى {اسم الوحدة: السعر}
     opening_qty: float = 0
     reorder_level: float = 0
 
@@ -41,6 +42,7 @@ class ItemUpdate(BaseModel):
     unit_template: Optional[str] = None
     default_cost: Optional[float] = None
     price: Optional[float] = None
+    unit_sale_prices: Optional[Dict[str, float]] = None
     reorder_level: Optional[float] = None
 
 
@@ -62,6 +64,7 @@ class ItemOut(BaseModel):
     unit_template: Optional[str] = None
     default_cost: float
     price: float
+    unit_sale_prices: Dict[str, float] = Field(default_factory=dict)
     qty: float
     avg_cost: float
     reorder_level: float

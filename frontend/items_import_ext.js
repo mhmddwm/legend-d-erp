@@ -13,10 +13,12 @@
   var REF_SHEET = 'القوائم المرجعية';
   var HEADERS = ['كود المنتج', 'اسم المنتج', 'اسم المنتج (إنجليزي)', 'الوصف', 'الباركود', 'كود التصنيف',
     'كود الماركة', 'كود المورد الافتراضي', 'كود المنتج عند المورد', 'الوحدة', 'كود قالب الوحدة (اختياري)',
-    'سعر التكلفة الافتراضي', 'سعر البيع', 'الرصيد الافتتاحي (الكمية)', 'حد إعادة الطلب', 'كود المستودع',
+    'سعر التكلفة الافتراضي', 'سعر البيع (الوحدة الأدنى)', 'سعر بيع الوحدة الأعلى 1', 'سعر بيع الوحدة الأعلى 2',
+    'سعر بيع الوحدة الأعلى 3', 'سعر بيع الوحدة الأعلى 4', 'سعر بيع الوحدة الأعلى 5', 'سعر بيع الوحدة الأعلى 6',
+    'الرصيد الافتتاحي (الكمية)', 'حد إعادة الطلب', 'كود المستودع',
     'الحالة (active/paused/inactive)'];
   var SAMPLE = ['SKU-1001', 'قهوة عربية 250 جرام', 'Arabic Coffee 250g', 'قهوة عربية مطحونة فاخرة',
-    '6221234567890', '', '', '', '', 'حبة', '', '18', '25', '50', '10', '', 'active'];
+    '6221234567890', '', '', '', '', 'حبة', '', '18', '25', '', '', '', '', '', '', '50', '10', '', 'active'];
   var MAX_ROWS = 2000; // عدد الصفوف التي يشملها التحقق المنسدل في النموذج
 
   /* ===================== أدوات نقية (قابلة للاختبار) ===================== */
@@ -25,6 +27,12 @@
       .replace(/ى/g, 'ي').replace(/ة/g, 'ه').trim().toLowerCase();
   }
   function normHeader(h) { return normText(h); }
+  function parsePrice(v) { // يقبل الأرقام العربية والفاصلة؛ null إن لم يكن رقماً غير سالب
+    var t = String(v == null ? '' : v).trim().replace(/[٠-٩]/g, function (d) { return String(d.charCodeAt(0) - 1632); })
+      .replace(/٫/g, '.').replace(/[,٬\s]/g, '');
+    if (!/^\d+(\.\d+)?$/.test(t)) return null;
+    return Number(t);
+  }
 
   function labelOf(code, name) {
     code = String(code == null ? '' : code).trim();
@@ -60,7 +68,7 @@
   }
   function templateLabel(t) { return t.name || t.code; }
   function templateDetail(t) {
-    var lv = (t.levels || []).map(function (l) { return l.unit + ' × ' + l.factor; }).join(' ← ');
+    var lv = (t.levels || []).map(function (l, i) { return '[' + (i + 1) + '] ' + l.unit + ' × ' + l.factor; }).join(' ← ');
     return (t.name || t.code) + ': ' + (t.base_unit || '—') + (lv ? ' ← ' + lv : '');
   }
 
@@ -153,7 +161,7 @@
         default_warehouse_id: null,
         status: 'active',
         default_cost: parseFloat(g(['سعر التكلفة الافتراضي', 'التكلفة', 'Default Cost']) || 0) || 0,
-        price: parseFloat(g(['سعر البيع', 'Price']) || 0) || 0,
+        price: parseFloat(g(['سعر البيع (الوحدة الأدنى)', 'سعر البيع', 'Price']) || 0) || 0,
         opening_qty: parseFloat(g(['الرصيد الافتتاحي (الكمية)', 'الرصيد الافتتاحي', 'Opening Qty']) || 0) || 0,
         reorder_level: parseFloat(g(['حد إعادة الطلب', 'Reorder Level']) || 0) || 0
       };
@@ -184,6 +192,21 @@
       if (wh && wh.ok && wh.item && wh.item.id != null) p.default_warehouse_id = wh.item.id;
       if (!p.unit && tp && tp.ok && tp.item && tp.item.base_unit) p.unit = tp.item.base_unit; // الوحدة من القالب
       if (!p.unit) p.unit = 'حبة';
+
+      // أسعار بيع الوحدات الأعلى: العمود N = المستوى N في قالب الوحدات المختار (الشدة/الكرتون...)
+      var upr = {};
+      for (var lvn = 1; lvn <= 6; lvn++) {
+        var rawP = g(['سعر بيع الوحدة الأعلى ' + lvn]);
+        if (!rawP) continue;
+        var pv = parsePrice(rawP);
+        if (pv == null) { reasons.push('سعر بيع الوحدة الأعلى ' + lvn + ' «' + rawP + '» ليس رقماً صحيحاً'); continue; }
+        if (pv === 0) continue;
+        if (!tp || !tp.ok || !tp.item) { reasons.push('سعر بيع الوحدة الأعلى ' + lvn + ' يحتاج «كود قالب الوحدة» لمعرفة الوحدة'); continue; }
+        var lvls = normalizeTemplate(tp.item).levels;
+        if (!lvls[lvn - 1]) { reasons.push('قالب «' + (tp.item.name || tp.item.code) + '» ليس فيه وحدة أعلى رقم ' + lvn + ' (عدد وحداته الأعلى ' + lvls.length + ')'); continue; }
+        upr[lvls[lvn - 1].unit] = pv;
+      }
+      if (Object.keys(upr).length) p.unit_sale_prices = upr;
 
       if (!p.code) reasons.push('كود المنتج فارغ');
       if (!p.name) reasons.push('اسم المنتج فارغ');
@@ -292,7 +315,8 @@
       ['2) أعمدة التصنيف والماركة والمورد وقالب الوحدة والمستودع فيها قائمة منسدلة من المسجَّل في النظام؛ اتركها فارغة إن لم تحتجها.'],
       ['3) إن لم تجد التصنيف المطلوب فأنشئه في النظام أولاً ثم نزّل هذا النموذج من جديد.'],
       ['4) عمود الوحدة يقبل أي وحدة؛ وإن تُرك فارغاً مع اختيار قالب وحدة تُؤخذ الوحدة الأساسية من القالب.'],
-      ['5) لا تغيّر ترتيب الأعمدة ولا أسماءها.']].concat(empties.map(function (e) { return ['تنبيه: ' + e]; }));
+      ['5) لا تغيّر ترتيب الأعمدة ولا أسماءها.'],
+      ['6) «سعر البيع (الوحدة الأدنى)» هو سعر الوحدة الأساسية (حبة مثلاً). أما «سعر بيع الوحدة الأعلى 1..6» فهي أسعار الوحدات الأعلى في قالب الوحدات بالترتيب نفسه: 1 = أول وحدة أعلى (شدة)، 2 = الثانية (كرتون)... وهي أسعار يدوية لا تُحسب بضرب سعر الحبة. تحتاج اختيار قالب الوحدة، وارقام الوحدات موضحة بين [ ] في عمود «تفاصيل قوالب الوحدات» بالورقة المرجعية.']].concat(empties.map(function (e) { return ['تنبيه: ' + e]; }));
 
     return { dvs: dvs, refRows: refRows, help: help };
   }
@@ -686,6 +710,11 @@
             'name' in body && 'unit' in body && !('unit_template' in body)) {
           var name = itemFormTemplateName(body.code);
           if (name) body.unit_template = name;
+          if (!('unit_sale_prices' in body) && name !== null && typeof root.collectUnitSalePrices === 'function') {
+            var edit0 = byId('itemEditCode'), plain0 = byId('itemCode');
+            var fc = String((edit0 && edit0.value) || (plain0 && plain0.value) || '').trim();
+            if (fc && fc === String(body.code || fc)) body.unit_sale_prices = root.collectUnitSalePrices();
+          }
         }
       } catch (e) { /* لا يمنع الحفظ */ }
       return origApi.apply(this, arguments);

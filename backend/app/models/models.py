@@ -300,6 +300,24 @@ class Item(Base):
         server_default=func.now()
     )
 
+    # أسعار البيع اليدوية للوحدات الأعلى في قالب الوحدات (الوحدة الأدنى تبقى في price)
+    unit_prices = relationship("ItemUnitPrice", cascade="all, delete-orphan", lazy="selectin")
+
+    @property
+    def unit_sale_prices(self):
+        return {u.unit_name: float(u.price or 0) for u in (self.unit_prices or [])}
+
+
+class ItemUnitPrice(Base):
+    __tablename__ = "item_unit_prices"
+
+    id = Column(Integer, primary_key=True)
+    item_id = Column(Integer, ForeignKey("items.id", ondelete="CASCADE"), nullable=False, index=True)
+    unit_name = Column(String(60), nullable=False)
+    price = Column(Numeric(18, 4), nullable=False, default=0)
+
+    __table_args__ = (UniqueConstraint("item_id", "unit_name", name="uq_item_unit_price"),)
+
 
 class StockMove(Base):
     __tablename__ = "stock_moves"
