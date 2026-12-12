@@ -6,6 +6,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.account_defaults import get_default_account
+from app.inventory_policy import allow_negative
 from app.database import get_db
 from app.models.models import (
     Account,
@@ -490,7 +491,7 @@ def create_delivery_note(payload: DeliveryNoteIn, db: Session = Depends(get_db))
         item = db.query(Item).filter(Item.code == line.item_code, Item.is_active.is_(True)).first()
         if not item:
             raise HTTPException(404, f"الصنف {line.item_code} غير موجود أو غير نشط")
-        if _to_float(item.qty) < line.qty:
+        if _to_float(item.qty) < line.qty and not allow_negative(db):
             raise HTTPException(400, f"الكمية المتاحة من الصنف {item.code} ({item.qty}) أقل من الكمية المطلوبة ({line.qty})")
         prepared.append((item, line.qty, line.unit_price))
 
@@ -532,7 +533,7 @@ def create_delivery_note(payload: DeliveryNoteIn, db: Session = Depends(get_db))
                     .first()
                 )
                 if row:
-                    row.quantity = max(_to_float(row.quantity) - qty, 0)
+                    row.quantity = (_to_float(row.quantity) - qty) if allow_negative(db) else max(_to_float(row.quantity) - qty, 0)
 
         delivery.cogs_total = round(cogs_total, 2)
         _post_delivery_note_journal(db, delivery, delivery.cogs_total)
@@ -638,7 +639,7 @@ def create_sales_invoice(
         item = db.query(Item).filter(Item.code == line.item_code, Item.is_active.is_(True)).first()
         if not item:
             raise HTTPException(404, f"الصنف {line.item_code} غير موجود أو غير نشط")
-        if _to_float(item.qty) < line.qty:
+        if _to_float(item.qty) < line.qty and not allow_negative(db):
             raise HTTPException(400, f"الكمية المتاحة من الصنف {item.code} ({item.qty}) أقل من الكمية المطلوبة ({line.qty})")
         prepared_lines.append((item, line.qty, line.unit_price))
 
@@ -690,7 +691,7 @@ def create_sales_invoice(
                     .first()
                 )
                 if row:
-                    row.quantity = max(_to_float(row.quantity) - qty, 0)
+                    row.quantity = (_to_float(row.quantity) - qty) if allow_negative(db) else max(_to_float(row.quantity) - qty, 0)
 
         subtotal, tax_amount, total, tax_type = _resolve_invoice_tax(
             db, lines_total, payload.tax_type_code, payload.tax_calc_method

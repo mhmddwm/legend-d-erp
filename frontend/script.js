@@ -9494,7 +9494,8 @@ window.submitResetTransactions = submitResetTransactions;
         try{ saved=await api('PUT','/api/unit-templates/'+encodeURIComponent(String(id)), payload); }
         catch(e){ if(!/غير موجود|not found/i.test(e.message)) throw e; saved=await api('POST','/api/unit-templates', Object.assign({code:String(id)}, payload)); }
       } else {
-        saved=await api('POST','/api/unit-templates', Object.assign({code:String(id)}, payload));
+        // الكود يُولَّد في الخادم تلقائياً بترقيم تسلسلي (UT-0001 ...)
+        saved=await api('POST','/api/unit-templates', payload);
       }
     }catch(e){ msg('تعذر حفظ القالب: '+e.message,true); return; }
     var U=window.__ut, t=U.fromServer(saved);

@@ -20,7 +20,7 @@ from app.schemas.inventory import (
     UnitTemplateLevelIn,
     ItemIn, ItemUpdate, ItemOut, StockMoveOut, SupplierIn, SupplierUpdate, SupplierOut,
     CategoryIn, CategoryUpdate, CategoryOut, BrandIn, BrandUpdate, BrandOut,
-    UnitTemplateIn, UnitTemplateUpdate, UnitTemplateOut,
+    UnitTemplateIn, UnitTemplateUpdate, UnitTemplateOut, UnitTemplateImportIn,
     PriceListIn, PriceListUpdate, PriceListOut, PriceListItemIn, PriceListItemOut,
 )
 from app.schemas.purchasing import SupplierOpenInvoiceOut
@@ -235,8 +235,150 @@ def list_unit_templates(db: Session = Depends(get_db)):
     return db.query(UnitTemplate).order_by(UnitTemplate.code.asc()).all()
 
 
+UT_PREFIX = "UT-"
+
+
+def _last_ut_seq(db, extra=()):
+    """أكبر رقم تسلسلي مستخدم في أكواد القوالب (UT-0007 ← 7)."""
+    best = 0
+    for (c,) in db.query(UnitTemplate.code).filter(UnitTemplate.code.like(UT_PREFIX + "%")).all():
+        tail = (c or "")[len(UT_PREFIX):]
+        if tail.isdigit():
+            best = max(best, int(tail))
+    for c in extra:
+        tail = (c or "")[len(UT_PREFIX):] if (c or "").startswith(UT_PREFIX) else ""
+        if tail.isdigit():
+            best = max(best, int(tail))
+    return best
+
+
+def _fmt_ut_code(n):
+    return f"{UT_PREFIX}{n:04d}"
+
+
+@unit_template_router.post("/import")
+def import_unit_templates(payload: UnitTemplateImportIn, db: Session = Depends(get_db)):
+    """استيراد قوالب الوحدات من Excel (الصفوف تُحلَّل بالواجهة). dry_run=true يعيد المعاينة دون حفظ.
+    المطابقة: بالكود أولاً ثم باسم القالب. الاستيراد لا يحذف شيئاً أبداً.
+      - mode=skip   : الموجود يُتخطّى.
+      - mode=update : الموجود يُحدَّث (الاسم/الوحدة الأساسية/المستويات) بنفس قواعد التعديل اليدوي.
+    الصفوف الخاطئة تُتخطّى ويُذكر سببها، والصحيحة تُحفظ."""
+    if len(payload.rows) > 2000:
+        raise HTTPException(400, "الحد الأقصى 2000 صف في الاستيراد الواحد")
+    existing = db.query(UnitTemplate).all()
+    by_code = {t.code: t for t in existing}
+    by_name = {_norm_name(t.name): t for t in existing}
+    linked_cnt = {}
+    for name, n in db.query(Item.unit_template, func.count(Item.code)).filter(Item.unit_template.isnot(None)).group_by(Item.unit_template).all():
+        linked_cnt[_norm_name(name)] = n
+
+    seen_names, seen_codes, plan, out = {}, {}, [], []
+    taken_new_codes = [r.code.strip() for r in payload.rows if (r.code or "").strip()]
+    seq = _last_ut_seq(db, taken_new_codes)
+
+    def fail(r, msg, st="error"):
+        out.append({"row": r.row, "status": st, "code": (r.code or "").strip() or None, "name": (r.name or "").strip(), "message": msg, "linked": 0})
+
+    for r in payload.rows:
+        name, base, code = " ".join((r.name or "").split()), " ".join((r.base_unit or "").split()), (r.code or "").strip()
+        if not name and not base and not code and not r.levels:
+            continue                                   # صف فارغ
+        if not name:
+            fail(r, "اسم القالب مطلوب"); continue
+        if len(name) > 200:
+            fail(r, "اسم القالب أطول من 200 حرف"); continue
+        if not base:
+            fail(r, "الوحدة الأساسية مطلوبة"); continue
+        if len(base) > 50:
+            fail(r, "الوحدة الأساسية أطول من 50 حرفاً"); continue
+        if code and (len(code) > 30 or any(ch in code for ch in " /\\?#%")):
+            fail(r, "الكود غير صالح (30 حرفاً كحد أقصى، دون مسافات أو رموز خاصة)"); continue
+        nn = _norm_name(name)
+        if nn in seen_names:
+            fail(r, f"اسم القالب مكرر داخل الملف (الصف {seen_names[nn]})"); continue
+        if code and code in seen_codes:
+            fail(r, f"الكود مكرر داخل الملف (الصف {seen_codes[code]})"); continue
+        try:
+            built = _build_levels(base, r.levels)
+        except HTTPException as e:
+            fail(r, str(e.detail)); continue
+
+        tpl = by_code.get(code) if code else None
+        if tpl is None:
+            tpl_by_name = by_name.get(nn)
+            if tpl_by_name is not None:
+                if code:
+                    fail(r, f"الاسم «{name}» مستخدم بالكود {tpl_by_name.code} — صحّح الكود أو اتركه فارغاً"); continue
+                tpl = tpl_by_name
+        elif _norm_name(tpl.name) != nn and by_name.get(nn) is not None and by_name[nn].code != tpl.code:
+            fail(r, f"الاسم الجديد «{name}» مستخدم في قالب آخر ({by_name[nn].code})"); continue
+
+        seen_names[nn] = r.row
+        if code:
+            seen_codes[code] = r.row
+        if tpl is None:
+            if not code:
+                seq += 1
+                code = _fmt_ut_code(seq)
+                while code in by_code or code in seen_codes:
+                    seq += 1; code = _fmt_ut_code(seq)
+            seen_codes[code] = r.row
+            plan.append(("new", None, code, name, base, built))
+            out.append({"row": r.row, "status": "new", "code": code, "name": name, "message": "قالب جديد", "linked": 0})
+            continue
+
+        n_linked = linked_cnt.get(_norm_name(tpl.name), 0)
+        cur = [(_norm_name(l.unit_name), float(l.per_parent)) for l in tpl.effective_levels]
+        new = [(_norm_name(b["unit"]), float(b["per_parent"])) for b in built]
+        same = (_norm_name(tpl.name) == nn and _norm_name(tpl.base_unit) == _norm_name(base) and cur == new
+                and " ".join(tpl.name.split()) == name and " ".join(tpl.base_unit.split()) == base)
+        if payload.mode == "skip":
+            out.append({"row": r.row, "status": "unchanged" if same else "skip", "code": tpl.code, "name": name,
+                        "message": "مطابق للموجود" if same else "موجود مسبقاً — تُرك دون تغيير", "linked": n_linked}); continue
+        if same:
+            out.append({"row": r.row, "status": "unchanged", "code": tpl.code, "name": name, "message": "مطابق للموجود", "linked": n_linked}); continue
+        if _norm_name(tpl.base_unit) != _norm_name(base) and n_linked:
+            fail(r, f"لا يمكن تغيير الوحدة الأساسية: {n_linked} صنف مرتبط بالقالب. غيّر وحدة الأصناف أولاً"); continue
+        notes = []
+        if _norm_name(tpl.name) != nn:
+            notes.append(f"إعادة تسمية من «{tpl.name}»")
+        if cur != new and n_linked:
+            notes.append(f"تغيير المستويات سيؤثر على {n_linked} صنف مرتبط")
+        plan.append(("update", tpl.code, tpl.code, name, base, built))
+        out.append({"row": r.row, "status": "update", "code": tpl.code, "name": name,
+                    "message": "؛ ".join(notes) or "تحديث", "linked": n_linked})
+        by_name[nn] = tpl
+
+    if not payload.dry_run:
+        try:
+            for kind, old_code, code, name, base, built in plan:
+                if kind == "new":
+                    t = UnitTemplate(code=code, name=name, base_unit=base)
+                    t.levels.extend(_apply_levels(t, built))
+                    db.add(t)
+                else:
+                    t = db.query(UnitTemplate).filter(UnitTemplate.code == old_code).first()
+                    old_name = t.name
+                    if _norm_name(old_name) != _norm_name(name) or old_name != name:
+                        db.query(Item).filter(Item.unit_template == old_name).update({Item.unit_template: name}, synchronize_session=False)
+                    t.name, t.base_unit = name, base
+                    new_levels = _apply_levels(t, built)
+                    db.flush()
+                    t.levels.extend(new_levels)
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, "تعذر الحفظ بسبب تعارض بيانات (كود أو اسم مستخدم). أعد المعاينة وحاول مجدداً")
+    summary = {k: sum(1 for x in out if x["status"] == k) for k in ("new", "update", "unchanged", "skip", "error")}
+    return {"dry_run": payload.dry_run, "mode": payload.mode, "summary": summary, "rows": out}
+
+
 @unit_template_router.post("", response_model=UnitTemplateOut, status_code=201)
 def create_unit_template(payload: UnitTemplateIn, db: Session = Depends(get_db)):
+    code = (payload.code or "").strip()
+    if not code:
+        code = _fmt_ut_code(_last_ut_seq(db) + 1)
+    payload.code = code
     if db.query(UnitTemplate).filter(UnitTemplate.code == payload.code).first():
         raise HTTPException(400, "كود قالب الوحدة مستخدم من قبل")
     if any(_norm_name(t.name) == _norm_name(payload.name) for t in db.query(UnitTemplate).all()):
@@ -932,3 +1074,19 @@ def delete_supplier(code: str, db: Session = Depends(get_db)):
     db.delete(s)
     db.commit()
     return None
+
+
+# ================= سياسة المخزون (الرصيد السالب) =================
+from app.inventory_policy import allow_negative as _allow_neg, set_allow_negative as _set_allow_neg  # noqa: E402
+
+
+@stock_router.get("/policy/negative")
+def get_negative_policy(db: Session = Depends(get_db)):
+    return {"allow_negative": _allow_neg(db)}
+
+
+@stock_router.put("/policy/negative")
+def set_negative_policy(payload: dict, db: Session = Depends(get_db)):
+    _set_allow_neg(db, bool(payload.get("allow_negative")))
+    db.commit()
+    return {"allow_negative": _allow_neg(db)}

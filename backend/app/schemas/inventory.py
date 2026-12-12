@@ -188,7 +188,7 @@ class UnitTemplateLevelOut(BaseModel):
 
 
 class UnitTemplateIn(BaseModel):
-    code: str
+    code: Optional[str] = None      # اتركه فارغاً ليُولَّد تسلسلياً (UT-0001)
     name: str
     base_unit: str
     # القالب متعدد المستويات: ترسل levels. الحقلان القديمان (higher_unit + factor) يعنيان مستوى واحداً
@@ -197,6 +197,20 @@ class UnitTemplateIn(BaseModel):
     levels: Optional[List[UnitTemplateLevelIn]] = None
     min_price: Optional[float] = None
     max_price: Optional[float] = None
+
+
+class UnitTemplateImportRow(BaseModel):
+    row: int = 0                                  # رقم الصف في ملف Excel (للتقرير فقط)
+    code: Optional[str] = None
+    name: str = ""
+    base_unit: str = ""
+    levels: List[UnitTemplateLevelIn] = Field(default_factory=list)
+
+
+class UnitTemplateImportIn(BaseModel):
+    rows: List[UnitTemplateImportRow]
+    mode: str = Field("skip", pattern="^(skip|update)$")   # skip: تخطي الموجود | update: تحديث الموجود
+    dry_run: bool = True                                    # معاينة بلا حفظ
 
 
 class UnitTemplateUpdate(BaseModel):

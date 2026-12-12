@@ -803,7 +803,7 @@ def _resolve_warehouse_and_location(db: Session, warehouse_id, location_id):
     return warehouse, location
 
 
-def _adjust_warehouse_stock(db: Session, item_id: int, warehouse_id: int, location_id, qty_delta: float, avg_cost: float):
+def _adjust_warehouse_stock(db: Session, item_id: int, warehouse_id: int, location_id, qty_delta: float, avg_cost: float, allow_negative: bool = False):
     """يحدّث رصيد الصنف بمستودع/موقع معيّن (warehouse_stock) بفارق الكمية
     المُمرَّر (موجب = إضافة، سالب = خصم)، ثم يزامن avg_cost على كل صفوف
     هذا الصنف بكل المستودعات دفعة واحدة لتبقى معكوسة لآخر تكلفة متوسطة
@@ -824,7 +824,7 @@ def _adjust_warehouse_stock(db: Session, item_id: int, warehouse_id: int, locati
         db.flush()
 
     new_qty = _to_float(row.quantity) + qty_delta
-    row.quantity = max(new_qty, 0)
+    row.quantity = new_qty if allow_negative else max(new_qty, 0)
     row.avg_cost = avg_cost
 
     db.query(WarehouseStock).filter(WarehouseStock.item_id == item_id).update(
@@ -940,11 +940,12 @@ def _create_grn_core(
             old_avg_cost = _to_float(item.avg_cost)
             new_qty = old_qty + qty
 
-            new_avg_cost = (
-                ((old_avg_cost * old_qty) + (unit_cost * qty)) / new_qty
-                if new_qty > 0
-                else 0
-            )
+            if new_qty > 0 and old_qty > 0:
+                new_avg_cost = ((old_avg_cost * old_qty) + (unit_cost * qty)) / new_qty
+            elif new_qty > 0:
+                new_avg_cost = unit_cost          # الرصيد السابق صفر/سالب: التكلفة = تكلفة هذا الاستلام
+            else:
+                new_avg_cost = old_avg_cost       # لا يُصفَّر المتوسط
 
             db.add(
                 GoodsReceiptLine(
@@ -1219,7 +1220,8 @@ def cancel_grn(
 
     الترتيب العكسي للدورة: فاتورة ← استلام ← أمر شراء ← عرض سعر ← طلب شراء.
     - مرفوض إن كان مفوتراً (ألغِ الفاتورة أولاً) أو رصيداً افتتاحياً.
-    - مرفوض إن تأثرت أصنافه بحركة مخزون لاحقة (استخدم مرتجع مشتريات).
+    - مسموح حتى بعد حركات لاحقة (بيع...): تُحذف حركة الاستلام دون أثر في الكارت،
+      وقد يصبح الرصيد سالباً، ويبقى المتوسط القائم إن تعذّر عكسه.
     - يعكس الكمية والتكلفة المتوسطة والمخزون بالمستودع، ويُلغي قيد الاستلام،
       ويُرجع حالة أمر الشراء (لا يبقى «مستلماً»).
     """
@@ -1240,36 +1242,33 @@ def cancel_grn(
             status_code=400,
             detail="لا يمكن إلغاء الاستلام: مرتبط بفاتورة" + (f" {inv[0]}" if inv else "") + ". ألغِ الفاتورة أولاً.",
         )
-    safe, reason = _is_grn_edit_safe(db, grn)
-    if not safe:
-        raise HTTPException(status_code=400, detail=reason.replace("التعديل الكامل", "إلغاء الاستلام"))
-
     try:
         for old_line in db.query(GoodsReceiptLine).filter(GoodsReceiptLine.grn_number == grn.grn_number).all():
             item = db.query(Item).filter(Item.id == old_line.item_id).first()
-            new_avg_after_reversal = 0.0
+            new_avg = None
             if item:
                 old_qty, old_avg = _to_float(item.qty), _to_float(item.avg_cost)
                 line_qty, line_cost = _to_float(old_line.qty), _to_float(old_line.unit_cost)
-                new_qty = old_qty - line_qty
-                if new_qty < -0.0001:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"لا يمكن إلغاء الاستلام: رصيد الصنف {item.code} الحالي أقل من الكمية المستلمة",
-                    )
-                new_qty = max(new_qty, 0)
+                new_qty = old_qty - line_qty          # قد يصبح سالباً إن بيعت الكمية لاحقاً
                 remaining_value = (old_qty * old_avg) - (line_qty * line_cost)
-                new_avg_after_reversal = (remaining_value / new_qty) if new_qty > 0 else 0
+                # المتوسط: يُعكس أثر هذا الاستلام إن كان الناتج منطقياً، وإلا يبقى المتوسط القائم
+                new_avg = (remaining_value / new_qty) if (new_qty > 0 and remaining_value > 0) else old_avg
                 item.qty = new_qty
-                item.avg_cost = new_avg_after_reversal
-            db.query(StockMove).filter(
-                StockMove.item_id == old_line.item_id,
-                StockMove.reference == f"GRN-{grn.grn_number}",
-            ).delete()
+                item.avg_cost = new_avg
+            own = (
+                db.query(StockMove)
+                .filter(StockMove.item_id == old_line.item_id, StockMove.reference == f"GRN-{grn.grn_number}")
+                .all()
+            )
+            for mv in own:
+                # الحركات اللاحقة يُعدَّل رصيدها التراكمي بعد حذف حركة الاستلام
+                db.query(StockMove).filter(StockMove.item_id == old_line.item_id, StockMove.id > mv.id).update(
+                    {StockMove.balance_after: StockMove.balance_after - mv.qty}, synchronize_session=False)
+                db.delete(mv)
             if grn.warehouse_id:
                 _adjust_warehouse_stock(
                     db, old_line.item_id, grn.warehouse_id, grn.location_id,
-                    -_to_float(old_line.qty), new_avg_after_reversal,
+                    -_to_float(old_line.qty), new_avg if new_avg is not None else 0, allow_negative=True,
                 )
         if grn.journal_entry_id:
             entry = db.query(JournalEntry).filter(JournalEntry.id == grn.journal_entry_id).first()
