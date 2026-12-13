@@ -1177,21 +1177,78 @@ def calc_payable(db: Session, supplier_code: str) -> float:
         SupplierPayment.supplier_code == supplier_code,
         SupplierPayment.status != "cancelled",
     ).scalar()
-    return float(invoiced or 0) - float(returned or 0) - float(paid or 0)
+    opening = db.query(Supplier.opening_balance).filter(Supplier.code == supplier_code).scalar()
+    return float(opening or 0) + float(invoiced or 0) - float(returned or 0) - float(paid or 0)
+
+
+
+_SUP_EXTRA = ["supplier_type", "trade_name", "first_name", "last_name", "mobile", "vat_no", "commercial_register",
+              "currency", "building_no", "street", "additional_no", "district", "city", "postal_code", "added_by",
+              "contacts", "contracts"]
+
+
+def _supplier_out(db, s):
+    d = dict(code=s.code, name=s.name, phone=s.phone, email=s.email, notes=s.notes,
+             account_code=s.account_code, payment_terms_days=s.payment_terms_days or 0,
+             payable_balance=calc_payable(db, s.code),
+             opening_balance=float(s.opening_balance or 0),
+             opening_date=s.opening_date.isoformat() if s.opening_date else None)
+    for k in _SUP_EXTRA:
+        d[k] = getattr(s, k, None)
+    return SupplierOut(**d)
+
+
+def _parse_date(v):
+    if not v:
+        return None
+    try:
+        return date_type.fromisoformat(str(v)[:10])
+    except ValueError:
+        raise HTTPException(400, "تاريخ الرصيد الافتتاحي غير صالح (الصيغة المطلوبة YYYY-MM-DD)")
+
+
+def _sync_supplier_opening(db, s):
+    """قيد الرصيد الافتتاحي للمورد: دائن حساب المورد / مدين «أرصدة افتتاحية».
+    قيد واحد لكل مورد يُحدَّث عند تغيير الرصيد ويُلغى إذا صار الرصيد صفراً — فلا يتكرر عند إعادة الاستيراد."""
+    from app.models.models import JournalEntry, JournalEntryLine
+    amt = round(float(s.opening_balance or 0), 2)
+    entry = db.query(JournalEntry).filter(JournalEntry.id == s.opening_entry_id).first() if s.opening_entry_id else None
+    if amt == 0:
+        if entry:
+            db.query(JournalEntryLine).filter(JournalEntryLine.entry_id == entry.id).delete(synchronize_session=False)
+            db.delete(entry)
+            s.opening_entry_id = None
+        return
+    eq_code = get_default_account(db, "opening_equity")
+    if not db.query(Account).filter(Account.code == eq_code).first():
+        raise HTTPException(400, f"حساب «أرصدة افتتاحية» ({eq_code}) غير موجود بدليل الحسابات — لا يمكن ترحيل الرصيد الافتتاحي للمورد")
+    a = abs(amt)
+    credit_sup = amt > 0   # رصيد دائن = مستحق للمورد
+    if not entry:
+        entry = JournalEntry(entry_date=s.opening_date or date_type.today(), source_type="opening_supplier",
+                             source_ref=s.code, status="posted", total_amount=a,
+                             description=f"رصيد افتتاحي — مورد {s.code} {s.name}")
+        db.add(entry)
+        db.flush()
+        s.opening_entry_id = entry.id
+    else:
+        entry.entry_date = s.opening_date or entry.entry_date
+        entry.total_amount = a
+        entry.description = f"رصيد افتتاحي — مورد {s.code} {s.name}"
+        entry.source_ref = s.code
+        db.query(JournalEntryLine).filter(JournalEntryLine.entry_id == entry.id).delete(synchronize_session=False)
+    db.add(JournalEntryLine(entry_id=entry.id, line_no=1, account_code=s.account_code,
+                            debit=0 if credit_sup else a, credit=a if credit_sup else 0,
+                            line_description=f"رصيد افتتاحي — {s.name}"))
+    db.add(JournalEntryLine(entry_id=entry.id, line_no=2, account_code=eq_code,
+                            debit=a if credit_sup else 0, credit=0 if credit_sup else a,
+                            line_description=f"أرصدة افتتاحية — مورد {s.code}"))
 
 
 @supplier_router.get("", response_model=list[SupplierOut])
 def list_suppliers(db: Session = Depends(get_db)):
     suppliers = db.query(Supplier).filter(Supplier.is_active == True).all()  # noqa: E712
-    result = []
-    for s in suppliers:
-        out = SupplierOut(
-            code=s.code, name=s.name, phone=s.phone,
-            email=s.email, notes=s.notes, account_code=s.account_code,
-            payable_balance=calc_payable(db, s.code)
-        )
-        result.append(out)
-    return result
+    return [_supplier_out(db, s) for s in suppliers]
 
 
 @supplier_router.post("", response_model=SupplierOut, status_code=201)
@@ -1200,12 +1257,15 @@ def create_supplier(payload: SupplierIn, db: Session = Depends(get_db)):
         raise HTTPException(400, "كود المورد مستخدم من قبل")
     data = payload.model_dump()
     data["account_code"] = _validate_supplier_account(db, data.get("account_code") or get_default_account(db, "payable", DEFAULT_SUPPLIER_ACCOUNT))
+    data["opening_date"] = _parse_date(data.get("opening_date"))
+    data["opening_balance"] = round(float(data.get("opening_balance") or 0), 2)
     s = Supplier(**data)
     db.add(s)
+    db.flush()
+    _sync_supplier_opening(db, s)
     db.commit()
     db.refresh(s)
-    return SupplierOut(code=s.code, name=s.name, phone=s.phone,
-                       email=s.email, notes=s.notes, account_code=s.account_code, payable_balance=0)
+    return _supplier_out(db, s)
 
 
 @supplier_router.put("/{code}", response_model=SupplierOut)
@@ -1219,6 +1279,11 @@ def update_supplier(code: str, payload: SupplierUpdate, db: Session = Depends(ge
     if "account_code" in data:
         data["account_code"] = _validate_supplier_account(db, data.get("account_code") or get_default_account(db, "payable", DEFAULT_SUPPLIER_ACCOUNT))
 
+    if "opening_date" in data:
+        data["opening_date"] = _parse_date(data["opening_date"])
+    if "opening_balance" in data:
+        data["opening_balance"] = round(float(data["opening_balance"] or 0), 2)
+    acct_changed = "account_code" in data and data["account_code"] != s.account_code
     for k, v in data.items():
         setattr(s, k, v)
 
@@ -1227,11 +1292,12 @@ def update_supplier(code: str, payload: SupplierUpdate, db: Session = Depends(ge
             raise HTTPException(400, "الكود الجديد مستخدم من قبل")
         s.code = new_code
 
+    if any(k in data for k in ("opening_balance", "opening_date", "name")) or acct_changed or (new_code and new_code != code):
+        _sync_supplier_opening(db, s)
+
     db.commit()
     db.refresh(s)
-    return SupplierOut(code=s.code, name=s.name, phone=s.phone,
-                       email=s.email, notes=s.notes, account_code=s.account_code,
-                       payable_balance=calc_payable(db, s.code))
+    return _supplier_out(db, s)
 
 
 @supplier_router.get("/{code}/statement")
@@ -1284,7 +1350,8 @@ def get_supplier_statement(code: str, db: Session = Depends(get_db)):
 
     movements.sort(key=lambda m: (m["date"], m["doc_number"]))
 
-    running = 0.0
+    opening = round(float(supplier.opening_balance or 0), 2)
+    running = opening
     entries = []
     for m in movements:
         running = round(running + m["credit"] - m["debit"], 2)
@@ -1292,7 +1359,7 @@ def get_supplier_statement(code: str, db: Session = Depends(get_db)):
 
     return {
         "supplier_code": supplier.code, "supplier_name": supplier.name,
-        "account_code": supplier.account_code, "opening_balance": 0.0,
+        "account_code": supplier.account_code, "opening_balance": opening,
         "closing_balance": running, "entries": entries,
     }
 
@@ -1348,6 +1415,12 @@ def delete_supplier(code: str, db: Session = Depends(get_db)):
     from app.models.service_catalog import ServiceInvoice
     if db.query(ServiceInvoice).filter(ServiceInvoice.direction == "purchase", ServiceInvoice.party_code == code).first():
         raise HTTPException(400, "لا يمكن حذف مورد له فواتير خدمات")
+    if db.query(PurchaseInvoice).filter(PurchaseInvoice.supplier_code == code, PurchaseInvoice.status != "cancelled").first():
+        raise HTTPException(400, "لا يمكن حذف مورد له فواتير مشتريات")
+    if db.query(SupplierPayment).filter(SupplierPayment.supplier_code == code, SupplierPayment.status != "cancelled").first():
+        raise HTTPException(400, "لا يمكن حذف مورد له مدفوعات")
+    s.opening_balance = 0
+    _sync_supplier_opening(db, s)
     db.delete(s)
     db.commit()
     return None

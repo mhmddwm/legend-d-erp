@@ -168,6 +168,25 @@ class SupplierIn(BaseModel):
     notes: Optional[str] = None
     account_code: Optional[str] = None
     payment_terms_days: int = 0
+    supplier_type: Optional[str] = None
+    trade_name: Optional[str] = None
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    mobile: Optional[str] = None
+    vat_no: Optional[str] = None
+    commercial_register: Optional[str] = None
+    currency: Optional[str] = None
+    building_no: Optional[str] = None
+    street: Optional[str] = None
+    additional_no: Optional[str] = None
+    district: Optional[str] = None
+    city: Optional[str] = None
+    postal_code: Optional[str] = None
+    added_by: Optional[str] = None
+    contacts: Optional[list] = None
+    contracts: Optional[list] = None
+    opening_balance: Optional[float] = None
+    opening_date: Optional[str] = None
 
 
 class SupplierUpdate(BaseModel):
@@ -178,6 +197,25 @@ class SupplierUpdate(BaseModel):
     notes: Optional[str] = None
     account_code: Optional[str] = None
     payment_terms_days: Optional[int] = None
+    supplier_type: Optional[str] = None
+    trade_name: Optional[str] = None
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    mobile: Optional[str] = None
+    vat_no: Optional[str] = None
+    commercial_register: Optional[str] = None
+    currency: Optional[str] = None
+    building_no: Optional[str] = None
+    street: Optional[str] = None
+    additional_no: Optional[str] = None
+    district: Optional[str] = None
+    city: Optional[str] = None
+    postal_code: Optional[str] = None
+    added_by: Optional[str] = None
+    contacts: Optional[list] = None
+    contracts: Optional[list] = None
+    opening_balance: Optional[float] = None
+    opening_date: Optional[str] = None
 
 
 class SupplierOut(BaseModel):
@@ -189,6 +227,25 @@ class SupplierOut(BaseModel):
     account_code: Optional[str] = None
     payment_terms_days: int = 0
     payable_balance: float = 0
+    supplier_type: Optional[str] = None
+    trade_name: Optional[str] = None
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    mobile: Optional[str] = None
+    vat_no: Optional[str] = None
+    commercial_register: Optional[str] = None
+    currency: Optional[str] = None
+    building_no: Optional[str] = None
+    street: Optional[str] = None
+    additional_no: Optional[str] = None
+    district: Optional[str] = None
+    city: Optional[str] = None
+    postal_code: Optional[str] = None
+    added_by: Optional[str] = None
+    contacts: Optional[list] = None
+    contracts: Optional[list] = None
+    opening_balance: float = 0
+    opening_date: Optional[str] = None
 
     class Config:
         from_attributes = True

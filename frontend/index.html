@@ -5390,7 +5390,7 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
   window.deleteSupplier=async function(code){
     if(hasSupplierTransactions(code)){ alert('لا يمكن حذف مورد عليه حركات'); return; }
     if(!confirm('حذف هذا المورد؟')) return;
-    try{ await api('DELETE',`/api/suppliers/${code}`); }catch(e){}
+    try{ await api('DELETE',`/api/suppliers/${code}`); }catch(e){ alert('تعذر حذف المورد: '+(e.message||e)); return; }
     suppliers=(suppliers||[]).filter(x=>String(x.code)!==String(code)); saveSuppliersCache(); renderAll();
   };
   window.deleteSelectedSuppliers=function(){

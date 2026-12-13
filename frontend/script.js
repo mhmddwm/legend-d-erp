@@ -228,15 +228,9 @@ suppliers = await safeLoad(
 "الموردين",
 "/api/suppliers"
 );
-// دمج نسخة الموردين المحفوظة محليًا حتى تظهر الإضافات والتعديلات في وضع الديمو
-try{
-  const cachedSuppliers = JSON.parse(localStorage.getItem('suppliers_cache') || '[]');
-  if(Array.isArray(cachedSuppliers) && cachedSuppliers.length){
-    const byCode = new Map((suppliers||[]).map(x=>[String(x.code), x]));
-    cachedSuppliers.forEach(x=>{ if(x && x.code) byCode.set(String(x.code), {...(byCode.get(String(x.code))||{}), ...x}); });
-    suppliers = Array.from(byCode.values());
-  }
-}catch(e){}
+// الخادم هو المصدر الوحيد لبيانات الموردين. النسخة المحلية القديمة (suppliers_cache)
+// تُرحَّل للخادم مرة واحدة ثم تُمسح — انظر migrateSuppliersCache.
+try{ await migrateSuppliersCache(); }catch(e){ console.warn('migrateSuppliersCache', e); }
 
 
 purchaseOrders = await safeLoad(
@@ -3089,7 +3083,7 @@ function supplierPayloadFromForm(){
   };
   return payload;
 }
-function saveSuppliersCache(){ try{ localStorage.setItem('suppliers_cache', JSON.stringify(suppliers||[])); }catch(e){} }
+function saveSuppliersCache(){ /* الخادم هو مصدر بيانات الموردين — لا نسخة محلية بعد الآن */ }
 async function submitSupplier(){
   const editCode=document.getElementById('supEditCode').value;
   const isNewSupplier=!editCode;
@@ -9914,3 +9908,37 @@ window.submitResetTransactions = submitResetTransactions;
   link('suppliers',     function(){ return suppliers; },     function(v){ suppliers = Array.isArray(v) ? v : []; });
   link('unitTemplates', function(){ return unitTemplates; }, function(v){ unitTemplates = Array.isArray(v) ? v : []; });
 })();
+
+
+// ترحيل بيانات الموردين المحفوظة في المتصفح (الرقم الضريبي، العنوان، جهات الاتصال، الرصيد الافتتاحي...)
+// إلى الخادم مرة واحدة. لا يكتب فوق حقل موجود بالخادم، ولا يمسح النسخة المحلية إلا بعد نجاح كل الصفوف.
+async function migrateSuppliersCache(){
+  let cached=[];
+  try{ cached=JSON.parse(localStorage.getItem('suppliers_cache')||'[]'); }catch(e){}
+  if(!Array.isArray(cached) || !cached.length) return;
+  const EXTRA=['supplier_type','trade_name','first_name','last_name','mobile','vat_no','commercial_register','currency','building_no','street','additional_no','district','city','postal_code','added_by','contacts','contracts','opening_date'];
+  const empty=v=>v===undefined||v===null||v===''||(Array.isArray(v)&&!v.length);
+  const server=new Map((suppliers||[]).map(x=>[String(x.code),x]));
+  let failed=0;
+  for(const c of cached){
+    if(!c||!c.code) continue;
+    const sv=server.get(String(c.code));
+    try{
+      if(!sv){
+        const body={...c, name:c.name||c.trade_name||c.code, opening_balance:parseFloat(c.opening_balance??c.balance??0)||0};
+        const saved=await api('POST','/api/suppliers',body);
+        suppliers.push(saved);
+      }else{
+        const patch={};
+        EXTRA.forEach(k=>{ if(empty(sv[k]) && !empty(c[k])) patch[k]=c[k]; });
+        const ob=parseFloat(c.opening_balance??c.balance??0)||0;
+        if(!(parseFloat(sv.opening_balance)||0) && ob) patch.opening_balance=ob;
+        if(Object.keys(patch).length){
+          const saved=await api('PUT','/api/suppliers/'+encodeURIComponent(c.code),patch);
+          const i=suppliers.findIndex(x=>String(x.code)===String(c.code)); if(i>=0) suppliers[i]=saved;
+        }
+      }
+    }catch(e){ failed++; console.warn('تعذر ترحيل المورد', c.code, e&&e.message); }
+  }
+  if(!failed){ try{ localStorage.removeItem('suppliers_cache'); }catch(e){} }
+}

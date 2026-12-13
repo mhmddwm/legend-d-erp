@@ -369,6 +369,29 @@ class Supplier(Base):
     # على مستوى كل فاتورة على حدة).
     payment_terms_days = Column(Integer, nullable=False, default=0)
 
+    # ---- بيانات تفصيلية (كانت تُحفظ في المتصفح فقط) ----
+    supplier_type = Column(String(20), nullable=True)          # commercial | individual
+    trade_name = Column(String(200), nullable=True)
+    first_name = Column(String(100), nullable=True)
+    last_name = Column(String(100), nullable=True)
+    mobile = Column(String(30), nullable=True)
+    vat_no = Column(String(30), nullable=True)
+    commercial_register = Column(String(50), nullable=True)
+    currency = Column(String(10), nullable=True)
+    building_no = Column(String(20), nullable=True)
+    street = Column(String(150), nullable=True)
+    additional_no = Column(String(20), nullable=True)
+    district = Column(String(100), nullable=True)
+    city = Column(String(100), nullable=True)
+    postal_code = Column(String(20), nullable=True)
+    added_by = Column(String(100), nullable=True)
+    contacts = Column(JSON, nullable=True)
+    contracts = Column(JSON, nullable=True)
+    # رصيد افتتاحي دائن (للمورد) + قيده المحاسبي
+    opening_balance = Column(Numeric(18, 2), nullable=False, default=0)
+    opening_date = Column(Date, nullable=True)
+    opening_entry_id = Column(Integer, nullable=True)  # بدون FK لتفادي غموض العلاقات مع JournalEntry.supplier
+
     is_active = Column(Boolean, nullable=False, default=True)
 
     created_at = Column(
