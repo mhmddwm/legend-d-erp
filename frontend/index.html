@@ -5573,32 +5573,59 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
       msg(`تم تحليل الملف بنجاح: ${valid.length} صف صحيح، ${errors.length} صف به أخطاء.`, errors.length===0);
     }catch(e){ msg('تعذر تحليل الملف: '+(e.message||e), false); }
   };
+  let v28Committing=false;
   window.commitSupplierImport=async function(){
+    if(v28Committing) return;                                   // منع النقر المزدوج (كان يسبب تكرار الأكواد)
     if(!v28Analysis.valid.length){ msg('لا توجد صفوف صحيحة للاستيراد. حل الأخطاء ثم أعد التحليل.', false); return; }
-    let ok=0; const failed=[];
-    for(const item of v28Analysis.valid){
-      const p=item.payload; p.code=p.code || (typeof generateUniqueSequenceNumber==='function'?generateUniqueSequenceNumber('الموردين'):('SUP-'+Date.now()+'-'+ok));
-      // يجب التأكد فعلياً من نجاح الحفظ بالخادم قبل اعتبار الصف "مستورد" —
-      // كان الخطأ يُبتلع بصمت هنا فتظهر رسالة نجاح رغم فشل الحفظ الفعلي
-      // بقاعدة البيانات (وهو سبب عدم ظهور الموردين المستوردين لاحقاً).
-      try{
-        await api('POST','/api/suppliers',p);
-      }catch(e){
-        failed.push({rowNo:item.rowNo, name:p.trade_name||p.name||p.code, reason:e.message||'خطأ غير معروف من الخادم'});
-        continue;
+    v28Committing=true;
+    const btn=byId('supplierImportCommitBtn'); if(btn) btn.disabled=true;
+    const total=v28Analysis.valid.length; let ok=0, done=0; const failed=[];
+    msg(`جارٍ حفظ ${total} مورد... يرجى عدم إغلاق الصفحة (0/${total})`, true);
+    try{
+      // توليد الأكواد أولاً ثم الحفظ بالتتابع (صف بصف) لضمان عدم تعارض الأكواد
+      const used=new Set(); try{ (window.suppliers||suppliers||[]).forEach(x=>used.add(String(x.code))); }catch(e){}
+      v28Analysis.valid.forEach(it=>{ if(it.payload.code) used.add(String(it.payload.code)); });
+      let prefix='SUP-', num=0, width=6;
+      try{ const g=String(generateUniqueSequenceNumber('الموردين')||''); const m=g.match(/^(.*?)(\d+)$/); if(m){ prefix=m[1]; num=parseInt(m[2],10)-1; width=m[2].length; } }catch(e){}
+      for(const item of v28Analysis.valid){
+        const p=item.payload;
+        if(!p.code){
+          let c; do{ num++; c=prefix+String(num).padStart(width,'0'); }while(used.has(c));
+          used.add(c); p.code=c;
+        }
       }
-      try{ const arr=(window.suppliers||suppliers); const idx=arr.findIndex(x=>String(x.code)===String(p.code)); if(idx>=0) arr[idx]={...arr[idx],...p}; else arr.push(p); }catch(e){}
-      try{ if(typeof consumeSequenceNumber==='function') consumeSequenceNumber('الموردين',p.code); }catch(e){}
-      ok++;
+      const queue=[...v28Analysis.valid];
+      async function worker(){
+        while(queue.length){
+          const item=queue.shift(); const p=item.payload;
+          try{
+            await api('POST','/api/suppliers',p);
+            try{ const arr=(window.suppliers||suppliers); const idx=arr.findIndex(x=>String(x.code)===String(p.code)); if(idx>=0) arr[idx]={...arr[idx],...p}; else arr.push(p); }catch(e){}
+            try{ if(typeof consumeSequenceNumber==='function') consumeSequenceNumber('الموردين',p.code); }catch(e){}
+            ok++;
+          }catch(e){
+            failed.push({rowNo:item.rowNo, name:p.trade_name||p.name||p.code, reason:(e&&e.message)||'خطأ غير معروف من الخادم'});
+          }
+          done++;
+          if(done%5===0||done===total) msg(`جارٍ حفظ الموردين... ${done}/${total}`, true);
+        }
+      }
+      await worker();
+    }catch(e){
+      msg('توقف الاستيراد بسبب خطأ غير متوقع: '+(e&&e.message||e)+` — حُفظ ${ok} مورد قبل التوقف.`, false);
+      v28Committing=false; if(btn) btn.disabled=false; return;
     }
     try{ if(typeof saveSuppliersCache==='function') saveSuppliersCache(); }catch(e){}
     try{ if(typeof renderAll==='function') renderAll(); else if(typeof renderSuppliers==='function') renderSuppliers(); }catch(e){}
+    v28Committing=false;
     if(failed.length){
+      failed.sort((a,b)=>a.rowNo-b.rowNo);
       const prev=byId('supplierImportPreview');
-      if(prev){ prev.style.display='block'; prev.innerHTML+=`<div class="scrollx"><table class="grid"><thead><tr><th>الصف</th><th>الحالة</th><th colspan="2">سبب فشل الحفظ بالخادم</th></tr></thead><tbody>${failed.map(f=>`<tr><td>${f.rowNo}</td><td>❌ فشل الحفظ</td><td colspan="2">${esc(f.name)} — ${esc(f.reason)}</td></tr>`).join('')}</tbody></table></div>`; }
-      msg(`تم حفظ ${ok} مورد بنجاح، وفشل حفظ ${failed.length} صف فعلياً بالخادم (انظر التفاصيل أسفله). لم يُحذف هؤلاء من قائمة التحليل حتى تعالج السبب وتعيد الاستيراد.`, ok>0);
-      v28Analysis.valid = v28Analysis.valid.filter(item=>failed.some(f=>f.rowNo===item.rowNo));
-      if(byId('supplierImportCommitBtn')) byId('supplierImportCommitBtn').disabled=!v28Analysis.valid.length;
+      if(prev){ prev.style.display='block'; prev.innerHTML=`<div class="scrollx"><table class="grid"><thead><tr><th>الصف</th><th>الحالة</th><th colspan="2">سبب فشل الحفظ بالخادم</th></tr></thead><tbody>${failed.map(f=>`<tr><td>${f.rowNo}</td><td>❌ فشل الحفظ</td><td colspan="2">${esc(f.name)} — ${esc(f.reason)}</td></tr>`).join('')}</tbody></table></div>`; }
+      msg(`تم حفظ ${ok} مورد بنجاح، وفشل حفظ ${failed.length} صف (التفاصيل أسفله). الصفوف الناجحة لن تُكرَّر عند إعادة المحاولة.`, ok>0);
+      const failedRows=new Set(failed.map(f=>f.rowNo));
+      v28Analysis.valid=v28Analysis.valid.filter(item=>failedRows.has(item.rowNo));
+      if(btn) btn.disabled=!v28Analysis.valid.length;
     } else {
       msg(`تم استيراد وحفظ ${ok} مورد بنجاح فعلياً بقاعدة البيانات.`, true); clear();
     }
