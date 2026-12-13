@@ -170,6 +170,8 @@ app.include_router(
 app.include_router(stocktakes.router, dependencies=PROTECTED)
 from app.routers import health as _health  # noqa: E402
 app.include_router(_health.router, dependencies=PROTECTED)
+from app.routers import pos as _pos  # noqa: E402
+app.include_router(_pos.router, dependencies=PROTECTED)
 
 # Inventory
 app.include_router(

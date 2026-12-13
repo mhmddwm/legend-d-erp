@@ -1068,3 +1068,4 @@ class PurchaseDocument(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now())
 
 from app.models.stocktake import Stocktake, StocktakeLine  # noqa: E402,F401  (الهجرة 044)
+from app.models.pos import PosSession, PosSale, PosSaleLine, PosPayment  # noqa: E402,F401  (الهجرة 049)
