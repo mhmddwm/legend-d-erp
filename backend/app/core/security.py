@@ -174,6 +174,7 @@ ROUTE_MODULES = [
     ("/api/warehouses", "inventory"),
     ("/api/warehouse-stock", "inventory"),
     ("/api/warehouse-locations", "inventory"),
+    ("/api/health-check", "reports"),
     ("/api/reports", "reports"),
     ("/api/branches", "general_settings"),
     ("/api/system", "general_settings"),
