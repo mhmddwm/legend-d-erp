@@ -846,6 +846,7 @@ def create_item(payload: ItemIn, db: Session = Depends(get_db)):
         raise HTTPException(404, "المورد غير موجود")
 
     unit_template = _resolve_item_template(db, payload.unit, payload.unit_template)
+    cashier_code = _norm_cashier(db, payload.cashier_code)
     opening_qty = float(payload.opening_qty or 0)
     default_cost = float(payload.default_cost or 0)
 
@@ -855,6 +856,7 @@ def create_item(payload: ItemIn, db: Session = Depends(get_db)):
         name_en=payload.name_en,
         description=payload.description,
         barcode=payload.barcode,
+        cashier_code=cashier_code,
         category_code=payload.category_code,
         brand_code=payload.brand_code,
         supplier_code=payload.supplier_code,
@@ -893,6 +895,36 @@ def create_item(payload: ItemIn, db: Session = Depends(get_db)):
     return item
 
 
+
+_CASHIER_RE = re.compile(r"^[0-9A-Za-z\u0621-\u064A_\-]{1,30}$")
+
+
+def _norm_cashier(db, raw, exclude_item_id=None, batch_seen=None):
+    """يطبّع كود الكاشير ويتحقق منه: اختياري، حروف وأرقام (و - _) حتى 30 خانة،
+    غير حساس لحالة الأحرف، لا يتكرر في صنف آخر ولا يطابق باركود أي صنف آخر."""
+    v = (raw or "").strip()
+    if not v:
+        return None
+    if not _CASHIER_RE.match(v):
+        raise HTTPException(400, "كود الكاشير: حروف وأرقام فقط (ويُسمح بـ - و _) وبحد أقصى 30 خانة بلا مسافات")
+    low = v.lower()
+    if batch_seen is not None and low in batch_seen:
+        raise HTTPException(400, f"كود الكاشير «{v}» مكرر داخل الملف")
+    q = db.query(Item.code).filter(func.lower(Item.cashier_code) == low)
+    q2 = db.query(Item.code).filter(func.lower(Item.barcode) == low)
+    if exclude_item_id is not None:
+        q, q2 = q.filter(Item.id != exclude_item_id), q2.filter(Item.id != exclude_item_id)
+    hit = q.first()
+    if hit:
+        raise HTTPException(400, f"كود الكاشير «{v}» مستخدم للصنف {hit[0]}")
+    hit = q2.first()
+    if hit:
+        raise HTTPException(400, f"كود الكاشير «{v}» يطابق باركود الصنف {hit[0]}")
+    if batch_seen is not None:
+        batch_seen.add(low)
+    return v
+
+
 def _resolve_location(db, warehouse_id, location_id):
     """موقع التخزين الفعلي للصنف المستورد: المحدَّد، وإلا أول موقع للمستودع (الموقع إلزامي في أرصدة المستودع)."""
     if not warehouse_id or location_id:
@@ -912,6 +944,7 @@ def import_items_batch(body: ItemImportBatch, db: Session = Depends(get_db)):
     """استيراد أصناف دفعة واحدة: الصنف غير الصحيح يُرفض وحده، والأرصدة الافتتاحية للباقي تُرحَّل
     في **قيد محاسبي واحد مجمّع** (مدين المخزون / دائن أرصدة افتتاحية) بدل قيد لكل صنف."""
     prepared, failed, seen = [], [], set()
+    seen_cashier = set()
     for idx, payload in enumerate(body.items):
         try:
             if payload.code in seen or db.query(Item).filter(Item.code == payload.code).first():
@@ -923,6 +956,7 @@ def import_items_batch(body: ItemImportBatch, db: Session = Depends(get_db)):
             if payload.supplier_code and not db.query(Supplier).filter(Supplier.code == payload.supplier_code).first():
                 raise HTTPException(404, "المورد غير موجود")
             unit_template = _resolve_item_template(db, payload.unit, payload.unit_template)
+            cashier_code = _norm_cashier(db, payload.cashier_code, batch_seen=seen_cashier)
         except HTTPException as e:
             failed.append({"index": idx, "code": payload.code, "reason": str(e.detail)})
             continue
@@ -930,7 +964,7 @@ def import_items_batch(body: ItemImportBatch, db: Session = Depends(get_db)):
         default_cost = float(payload.default_cost or 0)
         item = Item(
             code=payload.code, name=payload.name, name_en=payload.name_en, description=payload.description,
-            barcode=payload.barcode, category_code=payload.category_code, brand_code=payload.brand_code,
+            barcode=payload.barcode, cashier_code=cashier_code, category_code=payload.category_code, brand_code=payload.brand_code,
             supplier_code=payload.supplier_code, supplier_item_code=payload.supplier_item_code,
             status=payload.status or "active", default_warehouse_id=payload.default_warehouse_id,
             default_location_id=payload.default_location_id, unit=payload.unit, unit_template=unit_template,
@@ -985,6 +1019,9 @@ def update_item(code: str, payload: ItemUpdate, db: Session = Depends(get_db)):
         raise HTTPException(404, "الماركة غير موجودة")
     if "supplier_code" in data and data["supplier_code"] and not db.query(Supplier).filter(Supplier.code == data["supplier_code"]).first():
         raise HTTPException(404, "المورد غير موجود")
+
+    if "cashier_code" in data:
+        data["cashier_code"] = _norm_cashier(db, data["cashier_code"], exclude_item_id=item.id)
 
     if "unit" in data or "unit_template" in data:
         eff_unit = data["unit"] if "unit" in data else item.unit

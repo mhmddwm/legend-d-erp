@@ -9,6 +9,7 @@ class ItemIn(BaseModel):
     name_en: Optional[str] = None
     description: Optional[str] = None
     barcode: Optional[str] = None
+    cashier_code: Optional[str] = None
     category_code: Optional[str] = None
     brand_code: Optional[str] = None
     supplier_code: Optional[str] = None
@@ -31,6 +32,7 @@ class ItemUpdate(BaseModel):
     name_en: Optional[str] = None
     description: Optional[str] = None
     barcode: Optional[str] = None
+    cashier_code: Optional[str] = None
     category_code: Optional[str] = None
     brand_code: Optional[str] = None
     supplier_code: Optional[str] = None
@@ -53,6 +55,7 @@ class ItemOut(BaseModel):
     name_en: Optional[str] = None
     description: Optional[str] = None
     barcode: Optional[str] = None
+    cashier_code: Optional[str] = None
     category_code: Optional[str] = None
     brand_code: Optional[str] = None
     supplier_code: Optional[str] = None

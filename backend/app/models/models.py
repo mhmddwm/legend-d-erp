@@ -256,6 +256,8 @@ class Item(Base):
     name_en = Column(String(200), nullable=True)
     description = Column(Text, nullable=True)
     barcode = Column(String(80), nullable=True)
+    # كود الكاشير (PLU): اختياري، حروف وأرقام، فريد — لبيع أصناف بلا باركود من نقاط البيع
+    cashier_code = Column(String(30), nullable=True)
 
     category_code = Column(String(30), ForeignKey("categories.code"), nullable=True)
     brand_code = Column(String(30), ForeignKey("brands.code"), nullable=True)

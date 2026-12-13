@@ -2930,6 +2930,7 @@ async function submitItem(){
       name, name_en: document.getElementById('itemNameEn').value || null,
       description: document.getElementById('itemDesc').value || null,
       barcode: document.getElementById('itemBarcode').value || null,
+      cashier_code: (document.getElementById('itemCashierCode')||{}).value || null,
       category_code: document.getElementById('itemCategory').value || null,
       brand_code: document.getElementById('itemBrand').value || null,
       supplier_code: document.getElementById('itemSupplier').value || null,
@@ -2983,7 +2984,7 @@ function editItem(code){
   document.getElementById('itemName').value=it.name||'';
   document.getElementById('itemNameEn').value=it.name_en||'';
   document.getElementById('itemDesc').value=it.description||'';
-  document.getElementById('itemBarcode').value=it.barcode||'';
+  document.getElementById('itemBarcode').value=it.barcode||''; if(document.getElementById('itemCashierCode')) document.getElementById('itemCashierCode').value=it.cashier_code||'';
   document.getElementById('itemSupplierProductCode').value=it.supplier_item_code||'';
   document.getElementById('itemAvgPrice').value=it.avg_cost||0;
   document.getElementById('itemLastPurchase').value=it.avg_cost||0;
@@ -3028,7 +3029,7 @@ function refreshSupplierDropdown(){
 }
 
 function cancelItemEdit(){
-  const ids=['itemCode','itemName','itemNameEn','itemDesc','itemCategory','itemBrand','itemUnit','itemSupplier','itemSupplierProductCode','itemBarcode','itemCost','itemPrice','itemOpenQty','itemAvgPrice','itemLastPurchase','itemReorder','itemPriceLists','itemStatus','itemWarehouse','itemLocation'];
+  const ids=['itemCode','itemName','itemNameEn','itemDesc','itemCategory','itemBrand','itemUnit','itemSupplier','itemSupplierProductCode','itemBarcode','itemCashierCode','itemCost','itemPrice','itemOpenQty','itemAvgPrice','itemLastPurchase','itemReorder','itemPriceLists','itemStatus','itemWarehouse','itemLocation'];
   ids.forEach(id=>{const e=document.getElementById(id); if(e){e.disabled=false; e.value='';}});
   const edit=document.getElementById('itemEditCode'); if(edit) edit.value='';
   const code=document.getElementById('itemCode'); if(code) code.disabled=false;
@@ -7615,7 +7616,7 @@ function viewItem(code){
  editItem(code);
  const box=document.getElementById('itemFormBox');
  if(box) box.style.display='block';
- const ids=['itemCode','itemName','itemNameEn','itemDesc','itemCategory','itemBrand','itemUnit','itemSupplier','itemBarcode','itemCost','itemPrice','itemOpenQty','itemAvgPrice','itemLastPurchase','itemReorder'];
+ const ids=['itemCode','itemName','itemNameEn','itemDesc','itemCategory','itemBrand','itemUnit','itemSupplier','itemBarcode','itemCashierCode','itemCost','itemPrice','itemOpenQty','itemAvgPrice','itemLastPurchase','itemReorder'];
  ids.forEach(id=>{const e=document.getElementById(id); if(e)e.disabled=true;});
  const btn=document.getElementById('itemSubmitBtn');
  if(btn) btn.style.display='none';
@@ -7635,7 +7636,7 @@ function copyItem(code){
  const copyUnitTemplate=findUnitTemplateByValue(x.unit_template||x.unit);
  document.getElementById('itemUnit').value=copyUnitTemplate ? String(copyUnitTemplate.id||copyUnitTemplate.name||copyUnitTemplate.base) : (x.unit||'');
  document.getElementById('itemSupplier').value=x.supplier||'';
- document.getElementById('itemBarcode').value=x.barcode||'';
+ document.getElementById('itemBarcode').value=x.barcode||''; if(document.getElementById('itemCashierCode')) document.getElementById('itemCashierCode').value=x.cashier_code||'';
  document.getElementById('itemCost').value=x.default_cost||0;
  document.getElementById('itemPrice').value=x.sale_price||0;
  document.getElementById('itemOpenQty').value=x.opening_qty||0;
@@ -7980,6 +7981,7 @@ window.openSubModule=openSubModule;
       name, name_en: val('itemNameEn') || null,
       description: val('itemDesc') || null,
       barcode: val('itemBarcode') || null,
+      cashier_code: val('itemCashierCode') || null,
       category_code: categoryValue || null,
       brand_code: val('itemBrand') || null,
       supplier_code: val('itemSupplier') || null,
@@ -8012,7 +8014,7 @@ window.openSubModule=openSubModule;
     document.getElementById('itemName').value=it.name||'';
     document.getElementById('itemNameEn').value=it.name_en||'';
     document.getElementById('itemDesc').value=it.description||'';
-    document.getElementById('itemBarcode').value=it.barcode||'';
+    document.getElementById('itemBarcode').value=it.barcode||''; if(document.getElementById('itemCashierCode')) document.getElementById('itemCashierCode').value=it.cashier_code||'';
     document.getElementById('itemSupplierProductCode').value=it.supplier_item_code||'';
     document.getElementById('itemAvgPrice').value=it.avg_cost||0;
     document.getElementById('itemLastPurchase').value=it.avg_cost||0;
@@ -8147,7 +8149,7 @@ window.openSubModule=openSubModule;
   const baseEditItem = window.editItem || (typeof editItem==='function' ? editItem : null);
   window.enableItemViewEdit = function(code){
     if(baseEditItem) baseEditItem(code);
-    const ids=['itemCode','itemName','itemNameEn','itemDesc','itemCategory','itemBrand','itemUnit','itemSupplier','itemBarcode','itemCost','itemPrice','itemOpenQty','itemAvgPrice','itemLastPurchase','itemReorder','itemPriceLists','itemStatus'];
+    const ids=['itemCode','itemName','itemNameEn','itemDesc','itemCategory','itemBrand','itemUnit','itemSupplier','itemBarcode','itemCashierCode','itemCost','itemPrice','itemOpenQty','itemAvgPrice','itemLastPurchase','itemReorder','itemPriceLists','itemStatus'];
     ids.forEach(id=>{const e=document.getElementById(id); if(e)e.disabled=false;});
     const submit=document.getElementById('itemSubmitBtn');
     if(submit){ submit.textContent='حفظ التعديلات'; submit.classList.remove('product-view-edit-btn'); submit.setAttribute('onclick','submitItem()'); submit.style.display='inline-block'; }
@@ -8157,7 +8159,7 @@ window.openSubModule=openSubModule;
     const raw=(items||[]).find(i=>String(i.code)===String(code));
     if(!raw || !baseEditItem) return;
     baseEditItem(code);
-    const ids=['itemCode','itemName','itemNameEn','itemDesc','itemCategory','itemBrand','itemUnit','itemSupplier','itemBarcode','itemCost','itemPrice','itemOpenQty','itemAvgPrice','itemLastPurchase','itemReorder','itemPriceLists','itemStatus'];
+    const ids=['itemCode','itemName','itemNameEn','itemDesc','itemCategory','itemBrand','itemUnit','itemSupplier','itemBarcode','itemCashierCode','itemCost','itemPrice','itemOpenQty','itemAvgPrice','itemLastPurchase','itemReorder','itemPriceLists','itemStatus'];
     ids.forEach(id=>{const e=document.getElementById(id); if(e)e.disabled=true;});
     const submit=document.getElementById('itemSubmitBtn');
     if(submit){
