@@ -172,6 +172,9 @@ from app.routers import health as _health  # noqa: E402
 app.include_router(_health.router, dependencies=PROTECTED)
 from app.routers import pos as _pos  # noqa: E402
 app.include_router(_pos.router, dependencies=PROTECTED)
+from app.routers import receipts as _receipts  # noqa: E402
+app.include_router(_receipts.pm_router, dependencies=PROTECTED)
+app.include_router(_receipts.router, dependencies=PROTECTED)
 
 # Inventory
 app.include_router(

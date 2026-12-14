@@ -9,7 +9,8 @@
 • البيع بأي وحدة: الكمية تُحوَّل للوحدة الأساسية (× المعامل) وسعر الوحدة الأساسية = سعر الوحدة ÷ المعامل.
 • السعر يأتي من الخادم دائماً (لا يقبل سعراً من الواجهة) — الخصومات مرحلة لاحقة بصلاحية.
 """
-from datetime import date as date_type
+import hashlib
+from datetime import date as date_type, timedelta
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -25,12 +26,13 @@ from app.models.models import (
     TaxType, UnitTemplate,
 )
 from app.models.pos import PosPayment, PosSale, PosSaleLine, PosSession
+from app.models.receipts import PaymentMethod
 from app.models.warehouse import Warehouse
 
 router = APIRouter(prefix="/api/pos", tags=["POS"])
 
 SET_PREFIX = "pos_"
-SETTING_KEYS = ["cash_account", "card_account", "transfer_account", "customer", "tax_type", "tax_method", "warehouse_id"]
+SETTING_KEYS = ["override_pin_hash", "cash_account", "card_account", "transfer_account", "customer", "tax_type", "tax_method", "warehouse_id"]
 METHODS = {"cash": "نقدي", "card": "شبكة / بطاقة", "transfer": "تحويل بنكي"}
 CASH_CUSTOMER_CODE = "CASH"
 
@@ -75,13 +77,21 @@ def _effective(db) -> dict:
     return s
 
 
+def _methods(db):
+    """طرق الدفع الفعّالة غير الآجلة (التي يستلم بها الكاشير مالاً الآن)."""
+    return db.query(PaymentMethod).filter(PaymentMethod.is_active.is_(True), PaymentMethod.kind != "credit") \
+        .order_by(PaymentMethod.sort_order, PaymentMethod.code).all()
+
+
 def _problems(db, s) -> List[str]:
+    from app.routers.receipts import account_for_method
     out = []
-    if not s["cash_account"]:
-        out.append("حدّد حساب الصندوق (النقدي) من إعدادات نقاط البيع")
-    for k in ("cash_account", "card_account", "transfer_account"):
-        if s[k] and not db.query(Account).filter(Account.code == s[k]).first():
-            out.append(f"الحساب {s[k]} غير موجود بدليل الحسابات")
+    cash = [m for m in _methods(db) if m.kind == "cash"]
+    if not cash:
+        out.append("لا توجد طريقة دفع نقدية مفعّلة — أضفها من «طرق الدفع»")
+    for m in cash:
+        if not account_for_method(db, m):
+            out.append(f"حدّد حساب طريقة الدفع «{m.name}» من شاشة «طرق الدفع»")
     if s["tax_type"] and not db.query(TaxType).filter(TaxType.code == s["tax_type"], TaxType.is_active.is_(True)).first():
         out.append("نوع الضريبة المختار غير موجود أو غير مفعّل")
     return out
@@ -105,15 +115,22 @@ class SettingsIn(BaseModel):
     tax_type: Optional[str] = None
     tax_method: Optional[str] = None       # inclusive | exclusive
     warehouse_id: Optional[str] = None
+    override_pin: Optional[str] = None     # رمز اعتماد المدير (يُخزَّن مجزَّأً)؛ سلسلة فارغة = حذفه
+
+
+def _hash_pin(pin: str) -> str:
+    return hashlib.sha256(("legend-pos:" + pin).encode("utf-8")).hexdigest()
 
 
 @router.get("/settings")
 def get_settings(db: Session = Depends(get_db)):
+    from app.routers.receipts import method_out
     s = _effective(db)
     s["tax_method"] = s["tax_method"] or "inclusive"
-    return {
-        "settings": s, "problems": _problems(db, s), "methods": METHODS,
-        "accounts": [{"code": a.code, "name": a.name_ar, "type": a.account_type} for a in _leaf_accounts(db) if a.account_type == "assets"],
+    has_pin = bool(s.pop("override_pin_hash", ""))
+    return {"has_override_pin": has_pin,
+        "settings": s, "problems": _problems(db, s),
+        "methods": [method_out(db, m) for m in _methods(db)],
         "tax_types": [{"code": t.code, "name": t.name_ar, "rate": _f(t.rate)} for t in db.query(TaxType).filter(TaxType.is_active.is_(True)).all()],
         "warehouses": [{"id": w.id, "name": w.name} for w in db.query(Warehouse).order_by(Warehouse.id).all()],
     }
@@ -122,6 +139,11 @@ def get_settings(db: Session = Depends(get_db)):
 @router.put("/settings")
 def put_settings(body: SettingsIn, db: Session = Depends(get_db)):
     data = body.model_dump(exclude_unset=True)
+    if "override_pin" in data:
+        pin = (data.pop("override_pin") or "").strip()
+        if pin and (len(pin) < 4 or len(pin) > 30):
+            raise HTTPException(400, "رمز الاعتماد من 4 إلى 30 خانة")
+        data["override_pin_hash"] = _hash_pin(pin) if pin else ""
     if data.get("tax_method") not in (None, "", "inclusive", "exclusive"):
         raise HTTPException(400, "طريقة الضريبة: inclusive أو exclusive")
     for k, v in data.items():
@@ -176,18 +198,23 @@ def catalog(db: Session = Depends(get_db)):
 
 # ------------------------------------------------------------------ الجلسات
 def _session_totals(db, sess) -> dict:
-    sales = [s for s in sess.sales if s.status == "completed"]
-    by = {m: 0.0 for m in METHODS}
-    for s in sales:
-        for p in s.payments:
-            by[p.method] = by.get(p.method, 0.0) + _f(p.amount)
-    total = round(sum(_f(s.total) for s in sales), 2)
-    return {"sales_count": len(sales), "sales_total": total, "by_method": {k: round(v, 2) for k, v in by.items()},
-            "expected_cash": round(_f(sess.opening_cash) + by["cash"], 2)}
+    kinds = {m.code: m.kind for m in db.query(PaymentMethod).all()}
+    sales = [x for x in sess.sales if x.status == "completed"]
+    by, cash = {}, 0.0
+    for x in sales:
+        for p in x.payments:
+            by[p.method] = round(by.get(p.method, 0.0) + _f(p.amount), 2)
+            if kinds.get(p.method, "cash" if p.method == "cash" else "") == "cash":
+                cash += _f(p.amount)
+    total = round(sum(_f(x.total) for x in sales), 2)
+    credit = round(sum(_f(x.credit_amount) for x in sales), 2)
+    return {"sales_count": len(sales), "sales_total": total, "credit_total": credit, "by_method": by,
+            "expected_cash": round(_f(sess.opening_cash) + cash, 2)}
 
 
 def _session_out(db, s) -> dict:
     wh = db.query(Warehouse).filter(Warehouse.id == s.warehouse_id).first()
+    names = {m.code: m.name for m in db.query(PaymentMethod).all()}
     d = {"id": s.id, "code": s.code, "status": s.status, "warehouse_id": s.warehouse_id, "warehouse_name": wh.name if wh else "",
          "opened_by": s.opened_by, "opened_at": s.opened_at.isoformat() if s.opened_at else None,
          "opening_cash": _f(s.opening_cash), "closed_by": s.closed_by,
@@ -195,6 +222,7 @@ def _session_out(db, s) -> dict:
          "counted_cash": None if s.counted_cash is None else _f(s.counted_cash),
          "difference": None if s.difference is None else _f(s.difference), "notes": s.notes}
     d.update(_session_totals(db, s))
+    d["method_names"] = {k: names.get(k, {'cash': 'نقدي', 'card': 'شبكة', 'transfer': 'تحويل'}.get(k, k)) for k in d["by_method"]}
     if s.status == "closed" and s.expected_cash is not None:
         d["expected_cash"] = _f(s.expected_cash)
     return d
@@ -269,14 +297,68 @@ class SaleLineIn(BaseModel):
 
 
 class PaymentIn(BaseModel):
-    method: str
+    method: str                        # كود طريقة الدفع (CASH / MADA / ...)
     amount: float = Field(gt=0)        # المبلغ المستلم
+    reference: Optional[str] = None    # رقم العملية/المرجع (للشبكة والتحويل)
 
 
 class SaleIn(BaseModel):
     session_id: int
     lines: List[SaleLineIn]
-    payments: List[PaymentIn]
+    payments: List[PaymentIn] = []
+    customer_code: Optional[str] = None     # فارغ أو CASH = عميل نقدي (دفع كامل)
+    override_pin: Optional[str] = None      # اعتماد المدير لتجاوز حد الائتمان
+
+
+class CustomerQuickIn(BaseModel):
+    name: str = Field(min_length=2, max_length=200)
+    phone: Optional[str] = None
+    payment_terms_days: int = Field(0, ge=0, le=365)
+    credit_limit: float = Field(0, ge=0)
+
+
+def _cust_row(db, c) -> dict:
+    return {"code": c.code, "name": c.name, "phone": c.phone, "payment_terms_days": c.payment_terms_days or 0,
+            "credit_limit": _f(c.credit_limit), "balance": _balance(db, c.code)}
+
+
+@router.get("/customer-search")
+def customer_search(q: str = "", limit: int = Query(30, le=100), db: Session = Depends(get_db)):
+    """بحث العملاء التجاريين للكاشير (بالاسم/الكود/الجوال) مع الرصيد والحد."""
+    qq = db.query(Customer).filter(Customer.is_active.is_(True), Customer.code != CASH_CUSTOMER_CODE)
+    q = (q or "").strip()
+    if q:
+        like = f"%{q}%"
+        qq = qq.filter((Customer.name.ilike(like)) | (Customer.code.ilike(like)) | (Customer.phone.ilike(like)))
+    return [_cust_row(db, c) for c in qq.order_by(Customer.name).limit(limit).all()]
+
+
+@router.post("/customers", status_code=201)
+def quick_add_customer(body: CustomerQuickIn, db: Session = Depends(get_db)):
+    """إضافة عميل سريعة من الكاشير — تتطلب صلاحية «العملاء» (مسار مستقل في security)."""
+    last = [c for (c,) in db.query(Customer.code).filter(Customer.code.like("CUS-%")).all() if c[4:].isdigit()]
+    seq = max([int(c[4:]) for c in last] or [0]) + 1
+    c = Customer(code=f"CUS-{seq:06d}", name=body.name.strip(), phone=(body.phone or "").strip() or None,
+                 payment_terms_days=body.payment_terms_days, credit_limit=body.credit_limit,
+                 account_code=get_default_account(db, "receivable"), is_active=True)
+    db.add(c)
+    db.commit()
+    return _cust_row(db, c)
+
+
+def _method_name(db, code) -> str:
+    m = db.query(PaymentMethod).filter(PaymentMethod.code == code).first()
+    return m.name if m else {'cash': 'نقدي', 'card': 'شبكة', 'transfer': 'تحويل'}.get(code, code)
+
+
+def _cust_name(db, code) -> str:
+    c = db.query(Customer).filter(Customer.code == code).first()
+    return c.name if c else code
+
+
+def _balance(db, code) -> float:
+    from app.routers.sales import calc_receivable
+    return round(calc_receivable(db, code), 2)
 
 
 def _sale_out(db, sale) -> dict:
@@ -286,9 +368,12 @@ def _sale_out(db, sale) -> dict:
         "sale_date": sale.sale_date.isoformat(), "created_at": sale.created_at.isoformat() if sale.created_at else None,
         "subtotal": _f(sale.subtotal), "tax_amount": _f(sale.tax_amount), "total": _f(sale.total),
         "received": _f(sale.received), "change": _f(sale.change_amount), "status": sale.status, "created_by": sale.created_by,
+        "customer_code": sale.customer_code, "customer_name": _cust_name(db, sale.customer_code),
+        "credit_amount": _f(sale.credit_amount), "due_date": sale.due_date.isoformat() if sale.due_date else None,
+        "customer_balance": _balance(db, sale.customer_code) if _f(sale.credit_amount) > 0 else None,
         "lines": [{"item_code": names[l.item_id].code if l.item_id in names else "", "name": names[l.item_id].name if l.item_id in names else "",
                    "unit_name": l.unit_name, "qty": _f(l.unit_qty), "unit_price": _f(l.unit_price), "line_total": _f(l.line_total)} for l in sale.lines],
-        "payments": [{"method": p.method, "label": METHODS.get(p.method, p.method), "amount": _f(p.amount), "received": _f(p.received)} for p in sale.payments],
+        "payments": [{"method": p.method, "label": _method_name(db, p.method), "amount": _f(p.amount), "received": _f(p.received)} for p in sale.payments],
     }
 
 
@@ -343,62 +428,95 @@ def create_sale(body: SaleIn, db: Session = Depends(get_db), user=Depends(get_cu
     subtotal, tax_amount, total, _tt = _resolve_invoice_tax(db, round(lines_total, 2), tax_code, method)
 
     # ---- التحقق من المدفوعات قبل أي ترحيل ----
-    got = {m: 0.0 for m in METHODS}
+    from app.routers.receipts import account_for_method, create_receipt
+    pms = {m.code: m for m in _methods(db)}
+    got, refs = {}, {}
     for p in body.payments:
-        if p.method not in METHODS:
-            raise HTTPException(400, f"طريقة دفع غير معروفة: {p.method}")
-        if p.method != "cash" and not s[f"{p.method}_account"]:
-            raise HTTPException(400, f"حدّد حساب «{METHODS[p.method]}» في إعدادات نقاط البيع قبل استخدامه")
-        got[p.method] += p.amount
+        pm = pms.get(p.method)
+        if not pm:
+            raise HTTPException(400, f"طريقة دفع غير معروفة أو غير مفعّلة: {p.method}")
+        if not account_for_method(db, pm):
+            raise HTTPException(400, f"حدّد حساب طريقة الدفع «{pm.name}» من شاشة «طرق الدفع»")
+        if pm.requires_reference and not (p.reference or "").strip():
+            raise HTTPException(400, f"طريقة الدفع «{pm.name}» تتطلب رقم مرجع/عملية")
+        got[p.method] = round(got.get(p.method, 0.0) + p.amount, 2)
+        if p.reference:
+            refs[p.method] = p.reference
     received = round(sum(got.values()), 2)
-    non_cash = round(got["card"] + got["transfer"], 2)
-    if received + 0.001 < total:
-        raise HTTPException(400, f"المبلغ المستلم ({received:,.2f}) أقل من الإجمالي ({total:,.2f})")
+    cash_recv = round(sum(v for k, v in got.items() if pms[k].kind == "cash"), 2)
+    non_cash = round(received - cash_recv, 2)
+    code_in = (body.customer_code or "").strip()
+    is_cash_cust = not code_in or code_in == CASH_CUSTOMER_CODE
     if non_cash > total + 0.001:
-        raise HTTPException(400, "مبلغ الشبكة/التحويل يتجاوز إجمالي الفاتورة")
-    change = round(received - total, 2)
-    if change > got["cash"] + 0.001:
+        raise HTTPException(400, "المبالغ غير النقدية تتجاوز إجمالي الفاتورة")
+    credit = round(max(total - received, 0.0), 2)
+    if credit > 0 and is_cash_cust:
+        raise HTTPException(400, f"المبلغ المستلم ({received:,.2f}) أقل من الإجمالي ({total:,.2f}) — اختر عميلاً تجارياً للبيع الآجل")
+    change = round(max(received - total, 0.0), 2)
+    if change > cash_recv + 0.001:
         raise HTTPException(400, "الباقي للعميل يتجاوز المبلغ النقدي المستلم")
-    cash_applied = round(got["cash"] - change, 2)
 
-    cust = _ensure_cash_customer(db)
-    db.commit()  # يحفظ العميل النقدي إن أُنشئ الآن
+    if is_cash_cust:
+        cust = _ensure_cash_customer(db)
+        db.commit()  # يحفظ العميل النقدي إن أُنشئ الآن
+        terms = 0
+    else:
+        cust = db.query(Customer).filter(Customer.code == code_in, Customer.is_active.is_(True)).first()
+        if not cust:
+            raise HTTPException(404, "العميل غير موجود أو غير نشط")
+        terms = cust.payment_terms_days or 0
+    approved_by = None
+    if credit > 0:
+        limit = _f(cust.credit_limit)
+        before = _balance(db, cust.code)
+        if limit > 0 and before + credit > limit + 0.001:
+            msg = (f"تجاوز حد الائتمان للعميل «{cust.name}»: الحد {limit:,.2f} والرصيد الحالي {before:,.2f} "
+                   f"والآجل الجديد {credit:,.2f}")
+            stored = _get_settings(db).get("override_pin_hash", "")
+            if not body.override_pin:
+                raise HTTPException(409, "[CREDIT_LIMIT] " + msg + ("" if stored else " — لا يوجد رمز اعتماد مضبوط في إعدادات نقاط البيع"))
+            if not stored or _hash_pin(body.override_pin.strip()) != stored:
+                raise HTTPException(403, "رمز اعتماد المدير غير صحيح")
+            approved_by = _who(user)
 
     # ---- 1) فاتورة المبيعات (ذرّية داخلياً) ----
     today = date_type.today()
     inv = create_sales_invoice(SalesInvoiceIn(
-        inv_date=today, customer_code=cust.code, warehouse_id=sess.warehouse_id, payment_terms_days=0,
+        inv_date=today, customer_code=cust.code, warehouse_id=sess.warehouse_id, payment_terms_days=terms,
         tax_type_code=tax_code, tax_calc_method=method, notes=f"نقاط البيع — جلسة {sess.code}", lines=inv_lines,
     ), db=db, actor=None)
 
-    # ---- 2) قيد القبض + سجلات نقاط البيع؛ فشلها يُلغي الفاتورة (تعويض) ----
+    # ---- 2) سندات القبض (سند لكل طريقة دفع) + سجلات نقاط البيع؛ فشلها يُلغي الفاتورة (تعويض) ----
     try:
         if abs(_f(inv.total) - total) > 0.011:
             raise HTTPException(500, f"تعذّر مطابقة إجمالي الفاتورة ({_f(inv.total):,.2f}) مع المتوقع ({total:,.2f})")
-        recv_code = cust.account_code or get_default_account(db, "receivable")
         sale_no = _next_sale_no(db)
-        entry = JournalEntry(entry_date=today, description=f"قبض نقاط البيع {sale_no} — فاتورة {inv.inv_number}",
-                             source_type="pos_receipt", source_ref=sale_no, status="posted", total_amount=_f(inv.total))
-        db.add(entry)
-        db.flush()
-        ln_no = 1
-        applied = {"cash": cash_applied, "card": round(got["card"], 2), "transfer": round(got["transfer"], 2)}
-        for m, amt in applied.items():
-            if amt > 0:
-                db.add(JournalEntryLine(entry_id=entry.id, line_no=ln_no, account_code=s[f"{m}_account"], debit=amt, credit=0,
-                                        line_description=f"{METHODS[m]} — {sale_no}"))
-                ln_no += 1
-        db.add(JournalEntryLine(entry_id=entry.id, line_no=ln_no, account_code=recv_code, debit=0, credit=_f(inv.total),
-                                line_description=f"تسوية ذمة العميل النقدي — فاتورة {inv.inv_number}"))
+        # المبلغ المحسوب لكل طريقة: النقدي بعد خصم الباقي، وغير النقدي كما استُلم
+        applied, cash_left = {}, change
+        for code, amt in got.items():
+            if pms[code].kind == "cash":
+                take = min(cash_left, amt)
+                cash_left = round(cash_left - take, 2)
+                applied[code] = round(amt - take, 2)
+            else:
+                applied[code] = amt
         sale = PosSale(sale_no=sale_no, session_id=sess.id, inv_number=inv.inv_number, customer_code=cust.code, sale_date=today,
                        subtotal=subtotal, tax_amount=tax_amount, total=_f(inv.total), received=received, change_amount=change,
-                       receipt_entry_id=entry.id, created_by=_who(user))
+                       credit_amount=credit, due_date=(today + timedelta(days=terms)) if credit > 0 else None,
+                       approved_by=approved_by, created_by=_who(user))
         for item, unit, qty, lt in prepared:
             sale.lines.append(PosSaleLine(item_id=item.id, unit_name=unit["name"], unit_factor=unit["factor"], unit_qty=qty,
                                           unit_price=unit["price"], line_total=lt))
-        for m, amt in applied.items():
-            if got[m] > 0:
-                sale.payments.append(PosPayment(method=m, amount=amt, received=round(got[m], 2)))
+        first_entry = None
+        for code, amt in applied.items():
+            if amt <= 0:
+                continue
+            rc = create_receipt(db, customer_code=cust.code, method_code=code, allocations=[(inv.inv_number, amt)], receipt_date=today,
+                                reference=refs.get(code) or sale_no, notes=f"نقاط البيع — {sale_no}", source="pos",
+                                pos_session_id=sess.id, created_by=_who(user), commit=False)
+            first_entry = first_entry or rc.journal_entry_id
+            sale.payments.append(PosPayment(method=code, amount=amt, received=got[code]))
+        sale.receipt_entry_id = first_entry
         db.add(sale)
         db.commit()
         db.refresh(sale)

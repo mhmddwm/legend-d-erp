@@ -5655,6 +5655,7 @@ function toggleCustomerNewForm(forceOpen){
     document.getElementById('custPhone').value='';
     document.getElementById('custEmail').value='';
     document.getElementById('custTerms').value='0';
+    document.getElementById('custCreditLimit').value='0';
     document.getElementById('custNotes').value='';
     document.getElementById('custErr').textContent='';
     box.scrollIntoView({behavior:'smooth', block:'nearest'});
@@ -5681,6 +5682,7 @@ async function submitCustomer(){
     email: document.getElementById('custEmail').value||null,
     notes: document.getElementById('custNotes').value||null,
     payment_terms_days: parseInt(document.getElementById('custTerms').value)||0,
+    credit_limit: parseFloat(document.getElementById('custCreditLimit').value)||0,
   };
   try{
     if(editCode){
@@ -5705,6 +5707,7 @@ function editCustomer(code){
   document.getElementById('custPhone').value=c.phone||'';
   document.getElementById('custEmail').value=c.email||'';
   document.getElementById('custTerms').value=c.payment_terms_days||0;
+  document.getElementById('custCreditLimit').value=c.credit_limit||0;
   document.getElementById('custNotes').value=c.notes||'';
 }
 window.editCustomer = editCustomer;
@@ -5729,7 +5732,7 @@ function renderCustomers(){
       <td>${custEsc(c.name)}</td>
       <td>${custEsc(c.phone||'-')}</td>
       <td>${custEsc(c.email||'-')}</td>
-      <td>${c.payment_terms_days||0} يوم</td>
+      <td>${c.payment_terms_days||0} يوم${c.credit_limit>0?'<div style="font-size:11px;color:#64748b">حد: '+fmt(c.credit_limit)+'</div>':''}</td>
       <td style="font-weight:700;color:${c.receivable_balance>0?'#c62828':'#2e7d32'}">${fmt(c.receivable_balance||0)}</td>
       <td>${c.is_active===false?'<span class="badge returned">موقّف</span>':'<span class="badge posted">نشط</span>'}</td>
       <td style="text-align:center">
@@ -6763,7 +6766,7 @@ const MODULE_TAGS = {
   customer_payments:'المبيعات', sales_settings:'المبيعات',
   pos_start:'نقاط البيع', pos_sessions:'نقاط البيع',
   pos_reports:'نقاط البيع', pos_settings:'نقاط البيع',
-  customers:'العملاء', customer_add:'العملاء',
+  customers:'العملاء', customer_add:'العملاء', customer_statement:'العملاء', ar_aging:'العملاء',
   contact_lists:'العملاء', customer_settings:'العملاء',
   expenses:'المالية', receipts:'المالية', payments:'المالية',
   cash_banks:'المالية', payment_methods:'المالية', finance_settings:'المالية',

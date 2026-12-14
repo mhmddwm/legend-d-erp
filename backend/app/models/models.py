@@ -865,6 +865,7 @@ class Customer(Base):
     notes = Column(Text, nullable=True)
     account_code = Column(String(20), ForeignKey("accounts.code"), nullable=True)
     payment_terms_days = Column(Integer, nullable=False, default=0)
+    credit_limit = Column(Numeric(18, 2), nullable=False, default=0)   # 0 = بلا حد
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -1069,3 +1070,4 @@ class PurchaseDocument(Base):
 
 from app.models.stocktake import Stocktake, StocktakeLine  # noqa: E402,F401  (الهجرة 044)
 from app.models.pos import PosSession, PosSale, PosSaleLine, PosPayment  # noqa: E402,F401  (الهجرة 049)
+from app.models.receipts import PaymentMethod, CustomerReceipt, CustomerReceiptAllocation  # noqa: E402,F401  (الهجرة 050)

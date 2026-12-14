@@ -101,7 +101,8 @@ def calc_receivable(db: Session, customer_code: str) -> float:
         )
         .scalar()
     )
-    return float(invoiced or 0) + float(services or 0) - float(returned or 0)
+    from app.routers.receipts import customer_receipts_total
+    return float(invoiced or 0) + float(services or 0) - float(returned or 0) - customer_receipts_total(db, customer_code)
 
 
 # =========================================================
@@ -113,7 +114,7 @@ def list_customers(db: Session = Depends(get_db)):
     return [
         CustomerOut(
             code=c.code, name=c.name, phone=c.phone, email=c.email, notes=c.notes,
-            account_code=c.account_code, payment_terms_days=c.payment_terms_days,
+            account_code=c.account_code, payment_terms_days=c.payment_terms_days, credit_limit=float(c.credit_limit or 0),
             is_active=c.is_active, receivable_balance=calc_receivable(db, c.code),
         )
         for c in customers
@@ -133,7 +134,7 @@ def create_customer(payload: CustomerIn, db: Session = Depends(get_db)):
     return CustomerOut(
         code=customer.code, name=customer.name, phone=customer.phone, email=customer.email,
         notes=customer.notes, account_code=customer.account_code,
-        payment_terms_days=customer.payment_terms_days, is_active=customer.is_active,
+        payment_terms_days=customer.payment_terms_days, credit_limit=float(customer.credit_limit or 0), is_active=customer.is_active,
         receivable_balance=0,
     )
 
@@ -150,7 +151,7 @@ def update_customer(code: str, payload: CustomerUpdate, db: Session = Depends(ge
     return CustomerOut(
         code=customer.code, name=customer.name, phone=customer.phone, email=customer.email,
         notes=customer.notes, account_code=customer.account_code,
-        payment_terms_days=customer.payment_terms_days, is_active=customer.is_active,
+        payment_terms_days=customer.payment_terms_days, credit_limit=float(customer.credit_limit or 0), is_active=customer.is_active,
         receivable_balance=calc_receivable(db, customer.code),
     )
 
@@ -729,6 +730,10 @@ def cancel_sales_invoice(inv_number: str, db: Session = Depends(get_db)):
         raise HTTPException(404, "فاتورة المبيعات غير موجودة")
     if invoice.status == "cancelled":
         raise HTTPException(400, "الفاتورة ملغاة بالفعل")
+    from app.models.receipts import CustomerReceipt, CustomerReceiptAllocation
+    if db.query(CustomerReceiptAllocation.id).join(CustomerReceipt, CustomerReceipt.receipt_number == CustomerReceiptAllocation.receipt_number) \
+            .filter(CustomerReceiptAllocation.inv_number == inv_number, CustomerReceipt.status != "cancelled").first():
+        raise HTTPException(400, "على هذه الفاتورة سندات قبض — ألغِ السندات أولاً ثم الفاتورة")
 
     if invoice.delivery_number:
         delivery = db.query(DeliveryNote).filter(DeliveryNote.dn_number == invoice.delivery_number).first()

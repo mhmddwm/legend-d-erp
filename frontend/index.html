@@ -1386,6 +1386,8 @@ html[dir="ltr"] .brand-center{direction:ltr;}
     <div class="nav-dropdown">
       <button class="nav-dd-item" data-tab="customers">إدارة العملاء</button>
       <button class="nav-dd-item" data-tab="customer_add">إضافة عميل جديد</button>
+      <button class="nav-dd-item" data-tab="customer_statement">كشف حساب عميل</button>
+      <button class="nav-dd-item" data-tab="ar_aging">أعمار الديون</button>
       <button class="nav-dd-item" data-tab="contact_lists">قوائم الاتصال</button>
       <button class="nav-dd-item" data-tab="customer_settings">إعدادات العملاء</button>
     </div>
@@ -1559,6 +1561,8 @@ html[dir="ltr"] .brand-center{direction:ltr;}
     <div class="sb-items">
       <button class="sb-item" data-tab="customers">إدارة العملاء</button>
       <button class="sb-item" data-tab="customer_add">إضافة عميل جديد</button>
+      <button class="sb-item" data-tab="customer_statement">كشف حساب عميل</button>
+      <button class="sb-item" data-tab="ar_aging">أعمار الديون</button>
       <button class="sb-item" data-tab="contact_lists">قوائم الاتصال</button>
       <button class="sb-item" data-tab="customer_settings">إعدادات العملاء</button>
     </div>
@@ -3393,7 +3397,11 @@ html[dir="ltr"] .brand-center{direction:ltr;}
       </div>
       <div class="frow two">
         <div class="field"><label>فترة السماح الافتراضية (أيام)</label><input id="custTerms" type="number" min="0" value="0"></div>
+        <div class="field"><label>حد الائتمان (0 = بلا حد)</label><input id="custCreditLimit" type="number" min="0" step="0.01" value="0"></div>
+      </div>
+      <div class="frow two">
         <div class="field"><label>ملاحظات</label><input id="custNotes"></div>
+        <div class="field"></div>
       </div>
       <div style="margin-top:14px"><button class="btn" onclick="submitCustomer()">حفظ</button></div>
       <div class="err" id="custErr"></div>
@@ -8227,7 +8235,8 @@ input,select,textarea,button,table{font-family:inherit!important;}
 <script src="doc_status.js?v=20261201"></script>
 <script src="stocktake.js?v=20261210"></script>
 <script src="healthcheck.js?v=20261217"></script>
-<script src="pos.js?v=20261218"></script>
+<script src="pos.js?v=20261220"></script>
+<script src="receipts_ui.js?v=20261219"></script>
 <script src="unit_templates_ext.js?v=20261216"></script>
 <script src="categories_ext.js?v=20261215"></script>
 <script src="stockmoves_ext.js?v=20261214"></script>

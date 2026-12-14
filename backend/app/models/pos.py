@@ -41,6 +41,9 @@ class PosSale(Base):
     total = Column(Numeric(18, 2), nullable=False, default=0)
     received = Column(Numeric(18, 2), nullable=False, default=0)      # ما استلمه الكاشير فعلياً
     change_amount = Column(Numeric(18, 2), nullable=False, default=0)
+    credit_amount = Column(Numeric(18, 2), nullable=False, default=0)   # الجزء الآجل على العميل
+    due_date = Column(Date)
+    approved_by = Column(String(80))
     status = Column(String(20), nullable=False, default="completed")
     receipt_entry_id = Column(Integer)
     created_by = Column(String(80))
