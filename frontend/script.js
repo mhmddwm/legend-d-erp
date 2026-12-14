@@ -5656,6 +5656,7 @@ function toggleCustomerNewForm(forceOpen){
     document.getElementById('custEmail').value='';
     document.getElementById('custTerms').value='0';
     document.getElementById('custCreditLimit').value='0';
+    document.getElementById('custOpening').value='0'; document.getElementById('custOpeningDate').value='';
     document.getElementById('custNotes').value='';
     document.getElementById('custErr').textContent='';
     box.scrollIntoView({behavior:'smooth', block:'nearest'});
@@ -5683,6 +5684,8 @@ async function submitCustomer(){
     notes: document.getElementById('custNotes').value||null,
     payment_terms_days: parseInt(document.getElementById('custTerms').value)||0,
     credit_limit: parseFloat(document.getElementById('custCreditLimit').value)||0,
+    opening_balance: parseFloat(document.getElementById('custOpening').value)||0,
+    opening_date: document.getElementById('custOpeningDate').value||null,
   };
   try{
     if(editCode){
@@ -5708,6 +5711,7 @@ function editCustomer(code){
   document.getElementById('custEmail').value=c.email||'';
   document.getElementById('custTerms').value=c.payment_terms_days||0;
   document.getElementById('custCreditLimit').value=c.credit_limit||0;
+  document.getElementById('custOpening').value=c.opening_balance||0; document.getElementById('custOpeningDate').value=c.opening_date||'';
   document.getElementById('custNotes').value=c.notes||'';
 }
 window.editCustomer = editCustomer;
@@ -5732,7 +5736,7 @@ function renderCustomers(){
       <td>${custEsc(c.name)}</td>
       <td>${custEsc(c.phone||'-')}</td>
       <td>${custEsc(c.email||'-')}</td>
-      <td>${c.payment_terms_days||0} يوم${c.credit_limit>0?'<div style="font-size:11px;color:#64748b">حد: '+fmt(c.credit_limit)+'</div>':''}</td>
+      <td>${c.payment_terms_days||0} يوم${c.credit_limit>0?'<div style="font-size:11px;color:#64748b">حد: '+fmt(c.credit_limit)+'</div>':''}${c.opening_balance?'<div style="font-size:11px;color:#64748b">افتتاحي: '+fmt(c.opening_balance)+'</div>':''}</td>
       <td style="font-weight:700;color:${c.receivable_balance>0?'#c62828':'#2e7d32'}">${fmt(c.receivable_balance||0)}</td>
       <td>${c.is_active===false?'<span class="badge returned">موقّف</span>':'<span class="badge posted">نشط</span>'}</td>
       <td style="text-align:center">

@@ -102,41 +102,91 @@ def calc_receivable(db: Session, customer_code: str) -> float:
         .scalar()
     )
     from app.routers.receipts import customer_receipts_total
-    return float(invoiced or 0) + float(services or 0) - float(returned or 0) - customer_receipts_total(db, customer_code)
+    opening = db.query(Customer.opening_balance).filter(Customer.code == customer_code).scalar()
+    return float(opening or 0) + float(invoiced or 0) + float(services or 0) - float(returned or 0) - customer_receipts_total(db, customer_code)
 
 
 # =========================================================
 # CUSTOMERS
 # =========================================================
+def _parse_opening_date(v):
+    if v in (None, ""):
+        return None
+    try:
+        return date.fromisoformat(str(v)[:10])
+    except ValueError:
+        raise HTTPException(400, "تاريخ الرصيد الافتتاحي غير صالح (YYYY-MM-DD)")
+
+
+def _customer_out(db, c, balance=None) -> "CustomerOut":
+    from app.routers.receipts import opening_outstanding
+    return CustomerOut(
+        code=c.code, name=c.name, phone=c.phone, email=c.email, notes=c.notes,
+        account_code=c.account_code, payment_terms_days=c.payment_terms_days, credit_limit=float(c.credit_limit or 0),
+        opening_balance=float(c.opening_balance or 0), opening_date=c.opening_date.isoformat() if c.opening_date else None,
+        opening_outstanding=opening_outstanding(db, c),
+        is_active=c.is_active, receivable_balance=calc_receivable(db, c.code) if balance is None else balance,
+    )
+
+
+def _sync_customer_opening(db, c):
+    """قيد الرصيد الافتتاحي للعميل: مدين حساب العميل / دائن «أرصدة افتتاحية» (والعكس لرصيد دائن).
+    قيد واحد لكل عميل يُحدَّث عند التعديل ويُحذف إذا صار الرصيد صفراً."""
+    amt = round(float(c.opening_balance or 0), 2)
+    entry = db.query(JournalEntry).filter(JournalEntry.id == c.opening_entry_id).first() if c.opening_entry_id else None
+    if amt == 0:
+        if entry:
+            db.query(JournalEntryLine).filter(JournalEntryLine.entry_id == entry.id).delete(synchronize_session=False)
+            db.delete(entry)
+            c.opening_entry_id = None
+        return
+    eq_code = get_default_account(db, "opening_equity")
+    if not db.query(Account).filter(Account.code == eq_code).first():
+        raise HTTPException(400, f"حساب «أرصدة افتتاحية» ({eq_code}) غير موجود بدليل الحسابات — لا يمكن ترحيل الرصيد الافتتاحي")
+    acc = c.account_code or get_default_account(db, "receivable")
+    if not db.query(Account).filter(Account.code == acc).first():
+        raise HTTPException(400, f"حساب العميل ({acc}) غير موجود بدليل الحسابات")
+    a = abs(amt)
+    debit_cust = amt > 0
+    if not entry:
+        entry = JournalEntry(entry_date=c.opening_date or date.today(), source_type="opening_customer", source_ref=c.code,
+                             status="posted", total_amount=a, description=f"رصيد افتتاحي — عميل {c.code} {c.name}")
+        db.add(entry)
+        db.flush()
+        c.opening_entry_id = entry.id
+    else:
+        entry.entry_date = c.opening_date or entry.entry_date
+        entry.total_amount = a
+        entry.description = f"رصيد افتتاحي — عميل {c.code} {c.name}"
+        entry.source_ref = c.code
+        db.query(JournalEntryLine).filter(JournalEntryLine.entry_id == entry.id).delete(synchronize_session=False)
+    db.add(JournalEntryLine(entry_id=entry.id, line_no=1, account_code=acc, debit=a if debit_cust else 0, credit=0 if debit_cust else a,
+                            line_description=f"رصيد افتتاحي — {c.name}"))
+    db.add(JournalEntryLine(entry_id=entry.id, line_no=2, account_code=eq_code, debit=0 if debit_cust else a, credit=a if debit_cust else 0,
+                            line_description=f"أرصدة افتتاحية — عميل {c.code}"))
+
+
 @customer_router.get("", response_model=list[CustomerOut])
 def list_customers(db: Session = Depends(get_db)):
-    customers = db.query(Customer).order_by(Customer.code.asc()).all()
-    return [
-        CustomerOut(
-            code=c.code, name=c.name, phone=c.phone, email=c.email, notes=c.notes,
-            account_code=c.account_code, payment_terms_days=c.payment_terms_days, credit_limit=float(c.credit_limit or 0),
-            is_active=c.is_active, receivable_balance=calc_receivable(db, c.code),
-        )
-        for c in customers
-    ]
+    return [_customer_out(db, c) for c in db.query(Customer).order_by(Customer.code.asc()).all()]
 
 
 @customer_router.post("", response_model=CustomerOut, status_code=201)
 def create_customer(payload: CustomerIn, db: Session = Depends(get_db)):
     if db.query(Customer).filter(Customer.code == payload.code).first():
         raise HTTPException(400, "كود العميل مستخدم من قبل")
-    customer = Customer(**payload.model_dump())
+    data = payload.model_dump()
+    data["opening_date"] = _parse_opening_date(data.get("opening_date"))
+    data["opening_balance"] = round(float(data.get("opening_balance") or 0), 2)
+    customer = Customer(**data)
     if not customer.account_code:
         customer.account_code = get_default_account(db, "receivable")
     db.add(customer)
+    db.flush()
+    _sync_customer_opening(db, customer)
     db.commit()
     db.refresh(customer)
-    return CustomerOut(
-        code=customer.code, name=customer.name, phone=customer.phone, email=customer.email,
-        notes=customer.notes, account_code=customer.account_code,
-        payment_terms_days=customer.payment_terms_days, credit_limit=float(customer.credit_limit or 0), is_active=customer.is_active,
-        receivable_balance=0,
-    )
+    return _customer_out(db, customer)
 
 
 @customer_router.put("/{code}", response_model=CustomerOut)
@@ -144,16 +194,23 @@ def update_customer(code: str, payload: CustomerUpdate, db: Session = Depends(ge
     customer = db.query(Customer).filter(Customer.code == code).first()
     if not customer:
         raise HTTPException(404, "العميل غير موجود")
-    for k, v in payload.model_dump(exclude_unset=True).items():
+    data = payload.model_dump(exclude_unset=True)
+    if "opening_date" in data:
+        data["opening_date"] = _parse_opening_date(data["opening_date"])
+    if "opening_balance" in data:
+        data["opening_balance"] = round(float(data["opening_balance"] or 0), 2)
+        from app.routers.receipts import opening_applied
+        applied = opening_applied(db, customer.code)
+        if applied > 0.004 and data["opening_balance"] + 0.004 < applied:
+            raise HTTPException(400, f"لا يمكن تخفيض الرصيد الافتتاحي إلى أقل مما قُبض منه ({applied:,.2f}) — ألغِ السندات أولاً")
+    acct = "account_code" in data and data["account_code"] != customer.account_code
+    for k, v in data.items():
         setattr(customer, k, v)
+    if any(k in data for k in ("opening_balance", "opening_date", "name")) or acct:
+        _sync_customer_opening(db, customer)
     db.commit()
     db.refresh(customer)
-    return CustomerOut(
-        code=customer.code, name=customer.name, phone=customer.phone, email=customer.email,
-        notes=customer.notes, account_code=customer.account_code,
-        payment_terms_days=customer.payment_terms_days, credit_limit=float(customer.credit_limit or 0), is_active=customer.is_active,
-        receivable_balance=calc_receivable(db, customer.code),
-    )
+    return _customer_out(db, customer)
 
 
 @customer_router.delete("/{code}", status_code=204)
@@ -166,6 +223,11 @@ def delete_customer(code: str, db: Session = Depends(get_db)):
     from app.models.service_catalog import ServiceInvoice
     if db.query(ServiceInvoice).filter(ServiceInvoice.direction == "sales", ServiceInvoice.party_code == code).first():
         raise HTTPException(400, "لا يمكن حذف عميل عليه فواتير خدمات — يمكن إلغاء تنشيطه بدلاً من ذلك")
+    from app.models.receipts import CustomerReceipt
+    if db.query(CustomerReceipt).filter(CustomerReceipt.customer_code == code).first():
+        raise HTTPException(400, "لا يمكن حذف عميل له سندات قبض — يمكن إلغاء تنشيطه بدلاً من ذلك")
+    customer.opening_balance = 0
+    _sync_customer_opening(db, customer)          # يحذف قيد الرصيد الافتتاحي إن وُجد
     db.delete(customer)
     db.commit()
     return None

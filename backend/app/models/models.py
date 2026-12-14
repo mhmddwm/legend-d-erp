@@ -866,6 +866,9 @@ class Customer(Base):
     account_code = Column(String(20), ForeignKey("accounts.code"), nullable=True)
     payment_terms_days = Column(Integer, nullable=False, default=0)
     credit_limit = Column(Numeric(18, 2), nullable=False, default=0)   # 0 = بلا حد
+    opening_balance = Column(Numeric(18, 2), nullable=False, default=0)   # موجب = مستحق على العميل
+    opening_date = Column(Date, nullable=True)
+    opening_entry_id = Column(Integer, nullable=True)   # بلا FK لتفادي غموض العلاقات
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 

@@ -12,6 +12,8 @@ class CustomerIn(BaseModel):
     account_code: Optional[str] = None
     payment_terms_days: int = 0
     credit_limit: float = 0
+    opening_balance: float = 0
+    opening_date: Optional[str] = None
 
 
 class CustomerUpdate(BaseModel):
@@ -22,6 +24,8 @@ class CustomerUpdate(BaseModel):
     account_code: Optional[str] = None
     payment_terms_days: Optional[int] = None
     credit_limit: Optional[float] = None
+    opening_balance: Optional[float] = None
+    opening_date: Optional[str] = None
     is_active: Optional[bool] = None
 
 
@@ -34,6 +38,9 @@ class CustomerOut(BaseModel):
     account_code: Optional[str] = None
     payment_terms_days: int = 0
     credit_limit: float = 0
+    opening_balance: float = 0
+    opening_date: Optional[str] = None
+    opening_outstanding: float = 0
     is_active: bool = True
     receivable_balance: float = 0
 

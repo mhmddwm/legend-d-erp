@@ -10,6 +10,7 @@
   if (window.Pos) return;
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var invLbl = function (n) { return n === 'OPENING' ? 'رصيد افتتاحي' : n; };
   var fmt = function (n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
   var qfmt = function (n) { return (Number(n) || 0).toLocaleString('en-US', { maximumFractionDigits: 3 }); };
   var norm = function (s) { return String(s == null ? '' : s).toLowerCase().replace(/[ً-ْـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').trim(); };
@@ -488,7 +489,7 @@
     try {
       OPENINV = await window.api('GET', '/api/customer-receipts/open-invoices?q=' + encodeURIComponent($('stQ').value || ''));
       box.innerHTML = OPENINV.length ? '<table class="pos-tbl"><thead><tr><th>الفاتورة</th><th>العميل</th><th>الاستحقاق</th><th>المتبقي</th><th>يُقبض</th></tr></thead><tbody>' + OPENINV.map(function (i, k) {
-        return '<tr><td><b>' + esc(i.inv_number) + '</b></td><td>' + esc(i.customer_name || i.customer_code) + '</td><td>' + esc(i.due_date) + (i.days_overdue ? ' <span class="pos-bad">(' + i.days_overdue + ' يوم)</span>' : '') + '</td><td>' + fmt(i.outstanding) + '</td>' +
+        return '<tr><td><b>' + esc(invLbl(i.inv_number)) + '</b></td><td>' + esc(i.customer_name || i.customer_code) + '</td><td>' + esc(i.due_date) + (i.days_overdue ? ' <span class="pos-bad">(' + i.days_overdue + ' يوم)</span>' : '') + '</td><td>' + fmt(i.outstanding) + '</td>' +
           '<td><input class="stA" data-k="' + k + '" type="number" min="0" step="0.01" max="' + i.outstanding + '" style="width:90px"> <button class="pos-btn" style="padding:3px 8px" onclick="Pos.stFull(' + k + ')">كامل</button></td></tr>';
       }).join('') + '</tbody></table>' : '<div class="pos-empty">لا توجد فواتير آجلة مفتوحة' + ($('stQ').value ? ' لهذا البحث' : '') + '</div>';
       Array.prototype.forEach.call(document.querySelectorAll('.stA'), function (el) { el.addEventListener('input', stSum); }); stSum();

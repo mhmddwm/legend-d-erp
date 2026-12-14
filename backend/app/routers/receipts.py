@@ -180,6 +180,34 @@ def invoice_outstanding(db, inv: SalesInvoice) -> float:
     return round(_f(inv.total) - invoice_returned(db, inv.inv_number) - invoice_paid(db, inv.inv_number), 2)
 
 
+OPENING = "OPENING"      # تخصيص «الرصيد الافتتاحي» في سندات القبض
+
+
+def opening_applied(db, customer_code: str) -> float:
+    return round(_f(db.query(func.coalesce(func.sum(CustomerReceipt.opening_amount), 0))
+                    .filter(CustomerReceipt.customer_code == customer_code, CustomerReceipt.status != "cancelled").scalar()), 2)
+
+
+def opening_outstanding(db, c) -> float:
+    """المتبقي من الرصيد الافتتاحي المستحق على العميل (الرصيد الدائن لا يُسدَّد بسند قبض)."""
+    ob = round(_f(c.opening_balance), 2)
+    return max(round(ob - opening_applied(db, c.code), 2), 0.0) if ob > 0 else 0.0
+
+
+def _opening_due(c):
+    return (c.opening_date or date_type.today()) + timedelta(days=c.payment_terms_days or 0)
+
+
+def opening_row(db, c) -> Optional[dict]:
+    out = opening_outstanding(db, c)
+    if out <= 0.01:
+        return None
+    due = _opening_due(c)
+    return {"inv_number": OPENING, "is_opening": True, "inv_date": (c.opening_date or date_type.today()).isoformat(), "due_date": due.isoformat(),
+            "customer_code": c.code, "customer_name": c.name, "total": _f(c.opening_balance), "returned": 0.0,
+            "paid": round(_f(c.opening_balance) - out, 2), "outstanding": out, "days_overdue": max((date_type.today() - due).days, 0)}
+
+
 def customer_receipts_total(db, customer_code: str) -> float:
     """مجموع ما قُبض من العميل (سندات غير ملغاة + فواتير نقاط بيع قديمة) — يُطرح من رصيده."""
     rec = _f(db.query(func.coalesce(func.sum(CustomerReceipt.amount), 0))
@@ -219,11 +247,18 @@ def create_receipt(db, *, customer_code, method_code, allocations, receipt_date=
     if not allocations:
         raise HTTPException(400, "يجب تخصيص السند على فاتورة واحدة على الأقل")
 
-    total, checked = 0.0, []
+    total, checked, opening_amt = 0.0, [], 0.0
     for inv_no, amt in allocations:
         amt = round(float(amt), 2)
         if amt <= 0:
             raise HTTPException(400, "مبلغ التخصيص يجب أن يكون أكبر من صفر")
+        if inv_no == OPENING:
+            out = opening_outstanding(db, customer)
+            if amt > out + 0.01:
+                raise HTTPException(400, f"مبلغ التخصيص للرصيد الافتتاحي ({amt:,.2f}) أكبر من المتبقي منه ({out:,.2f})")
+            opening_amt += amt
+            total += amt
+            continue
         inv = db.query(SalesInvoice).filter(SalesInvoice.inv_number == inv_no).first()
         if not inv:
             raise HTTPException(404, f"الفاتورة {inv_no} غير موجودة")
@@ -244,8 +279,8 @@ def create_receipt(db, *, customer_code, method_code, allocations, receipt_date=
 
     rdate = receipt_date or date_type.today()
     r = CustomerReceipt(receipt_number=_next_receipt_no(db), receipt_date=rdate, customer_code=customer.code, method_code=pm.code,
-                        account_code=acc_code, amount=total, reference=reference, notes=notes, source=source,
-                        pos_session_id=pos_session_id, created_by=created_by, status="posted")
+                        account_code=acc_code, amount=total, opening_amount=round(opening_amt, 2), reference=reference, notes=notes,
+                        source=source, pos_session_id=pos_session_id, created_by=created_by, status="posted")
     db.add(r)
     db.flush()
     for inv_no, amt in checked:
@@ -311,7 +346,8 @@ def receipt_out(db, r: CustomerReceipt) -> dict:
     return {"receipt_number": r.receipt_number, "receipt_date": r.receipt_date.isoformat(), "customer_code": r.customer_code,
             "customer_name": c.name if c else "", "method_code": r.method_code, "method_name": pm.name if pm else r.method_code,
             "amount": _f(r.amount), "reference": r.reference, "notes": r.notes, "source": r.source, "status": r.status,
-            "created_by": r.created_by, "allocations": [{"inv_number": a.inv_number, "amount": _f(a.amount)} for a in r.allocations]}
+            "created_by": r.created_by, "allocations": ([{"inv_number": OPENING, "amount": _f(r.opening_amount)}] if _f(r.opening_amount) else []) +
+            [{"inv_number": a.inv_number, "amount": _f(a.amount)} for a in r.allocations]}
 
 
 class AllocIn(BaseModel):
@@ -372,6 +408,10 @@ def cancel_receipt(number: str, db: Session = Depends(get_db)):
 # ------------------------------------------------------------------ كشف الحساب والفواتير المفتوحة والأعمار
 def open_invoices(db, customer_code: str) -> list:
     out = []
+    cust = db.query(Customer).filter(Customer.code == customer_code).first()
+    orow = opening_row(db, cust) if cust else None
+    if orow:
+        out.append(orow)
     for inv in db.query(SalesInvoice).filter(SalesInvoice.customer_code == customer_code, SalesInvoice.status == "posted") \
             .order_by(SalesInvoice.inv_date, SalesInvoice.inv_number).all():
         ret, paid = invoice_returned(db, inv.inv_number), invoice_paid(db, inv.inv_number)
@@ -395,6 +435,11 @@ def search_open_invoices(q: str = "", limit: int = Query(50, le=200), db: Sessio
     """بحث عن فواتير مفتوحة (آجلة) بالرقم أو اسم/كود العميل — لسداد الفواتير الآجلة من نقاط البيع."""
     q = (q or "").strip().lower()
     out = []
+    for c in db.query(Customer).filter(Customer.is_active.is_(True), Customer.opening_balance > 0).all():
+        hay = f"opening افتتاحي {c.code} {c.name} {c.phone or ''}".lower()
+        row = opening_row(db, c)
+        if row and (not q or q in hay):
+            out.append(row)
     for inv in db.query(SalesInvoice).filter(SalesInvoice.status == "posted").order_by(SalesInvoice.inv_date.desc(), SalesInvoice.inv_number.desc()).all():
         c = db.query(Customer).filter(Customer.code == inv.customer_code).first()
         hay = f"{inv.inv_number} {inv.customer_code} {c.name if c else ''} {c.phone if c and c.phone else ''}".lower()
@@ -418,6 +463,10 @@ def customer_statement(customer_code: str, db: Session = Depends(get_db)):
     if not c:
         raise HTTPException(404, "العميل غير موجود")
     mv = []
+    ob = round(_f(c.opening_balance), 2)
+    if ob:
+        mv.append({"date": c.opening_date or date_type(2000, 1, 1), "doc_type": "opening", "doc_number": OPENING,
+                   "description": "رصيد افتتاحي", "debit": ob if ob > 0 else 0.0, "credit": -ob if ob < 0 else 0.0})
     for inv in db.query(SalesInvoice).filter(SalesInvoice.customer_code == customer_code, SalesInvoice.status == "posted").all():
         mv.append({"date": inv.inv_date, "doc_type": "sales_invoice", "doc_number": inv.inv_number,
                    "description": f"فاتورة مبيعات {inv.inv_number}", "debit": _f(inv.total), "credit": 0.0})
@@ -426,7 +475,8 @@ def customer_statement(customer_code: str, db: Session = Depends(get_db)):
                    "description": f"مرتجع مبيعات {rt.rt_number} (على فاتورة {rt.inv_number})", "debit": 0.0, "credit": _f(rt.total)})
     for r in db.query(CustomerReceipt).filter(CustomerReceipt.customer_code == customer_code, CustomerReceipt.status != "cancelled").all():
         pm = db.query(PaymentMethod).filter(PaymentMethod.code == r.method_code).first()
-        al = "، ".join(f"{a.inv_number} ({_f(a.amount):,.2f})" for a in r.allocations)
+        al = "، ".join(([f"رصيد افتتاحي ({_f(r.opening_amount):,.2f})"] if _f(r.opening_amount) else []) +
+                       [f"{a.inv_number} ({_f(a.amount):,.2f})" for a in r.allocations])
         mv.append({"date": r.receipt_date, "doc_type": "customer_receipt", "doc_number": r.receipt_number,
                    "description": f"قبض {r.receipt_number} — {pm.name if pm else r.method_code}" + (f" — {al}" if al else ""),
                    "debit": 0.0, "credit": _f(r.amount)})
@@ -450,6 +500,15 @@ def aging_report(db: Session = Depends(get_db)):
     """أعمار الديون: متبقي كل فاتورة مفتوحة موزعاً حسب تأخرها عن تاريخ الاستحقاق."""
     buckets = [("current", "غير مستحق"), ("d30", "1–30 يوماً"), ("d60", "31–60"), ("d90", "61–90"), ("d90p", "أكثر من 90")]
     rows = {}
+    for c in db.query(Customer).filter(Customer.opening_balance > 0).all():
+        row = opening_row(db, c)
+        if row:
+            late = row["days_overdue"]
+            b = "current" if late <= 0 else "d30" if late <= 30 else "d60" if late <= 60 else "d90" if late <= 90 else "d90p"
+            r = rows.setdefault(c.code, {k: 0.0 for k, _ in buckets} | {"total": 0.0, "invoices": 0})
+            r[b] += row["outstanding"]
+            r["total"] += row["outstanding"]
+            r["invoices"] += 1
     for inv in db.query(SalesInvoice).filter(SalesInvoice.status == "posted").all():
         out = invoice_outstanding(db, inv)
         if out <= 0.01:

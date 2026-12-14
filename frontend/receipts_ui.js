@@ -7,6 +7,7 @@
   if (window.CustReceipts) return;
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var invLbl = function (n) { return n === 'OPENING' ? 'رصيد افتتاحي' : n; };
   var fmt = function (n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
   var S = { pm: null, customers: [], stmtCode: '' };
 
@@ -108,7 +109,7 @@
       p.innerHTML = '<div class="cr-wrap"><div class="cr-card"><div class="cr-head"><h3>💵 سندات قبض العملاء</h3><span class="sp"></span><button class="cr-btn pri" onclick="CustReceipts.newReceipt()">＋ سند قبض جديد</button></div>' +
         (list.length ? '<div style="overflow:auto"><table class="cr-tbl"><thead><tr><th>السند</th><th>التاريخ</th><th>العميل</th><th>الطريقة</th><th>المبلغ</th><th>الفواتير</th><th>المرجع</th><th>المصدر</th><th>الحالة</th><th></th></tr></thead><tbody>' +
           list.map(function (r) {
-            return '<tr><td><b>' + esc(r.receipt_number) + '</b></td><td>' + esc(r.receipt_date) + '</td><td>' + esc(r.customer_name) + '</td><td>' + esc(r.method_name) + '</td><td><b>' + fmt(r.amount) + '</b></td><td>' + r.allocations.map(function (a) { return esc(a.inv_number); }).join('، ') + '</td><td>' + esc(r.reference || '') + '</td><td>' + (r.source === 'pos' ? 'نقاط البيع' : r.source === 'pos_settle' ? 'سداد من الكاشير' : r.source === 'pos_refund' ? 'استرداد مرتجع' : 'يدوي') + '</td><td><span class="cr-badge ' + (r.status === 'posted' ? 'ok' : 'off') + '">' + (r.status === 'posted' ? 'مرحّل' : 'ملغى') + '</span></td>' +
+            return '<tr><td><b>' + esc(r.receipt_number) + '</b></td><td>' + esc(r.receipt_date) + '</td><td>' + esc(r.customer_name) + '</td><td>' + esc(r.method_name) + '</td><td><b>' + fmt(r.amount) + '</b></td><td>' + r.allocations.map(function (a) { return esc(invLbl(a.inv_number)); }).join('، ') + '</td><td>' + esc(r.reference || '') + '</td><td>' + (r.source === 'pos' ? 'نقاط البيع' : r.source === 'pos_settle' ? 'سداد من الكاشير' : r.source === 'pos_refund' ? 'استرداد مرتجع' : 'يدوي') + '</td><td><span class="cr-badge ' + (r.status === 'posted' ? 'ok' : 'off') + '">' + (r.status === 'posted' ? 'مرحّل' : 'ملغى') + '</span></td>' +
               '<td>' + (r.status === 'posted' && r.source.indexOf('pos') !== 0 ? '<button class="cr-btn sm dan" onclick="CustReceipts.cancelReceipt(\'' + esc(r.receipt_number) + '\')">إلغاء</button>' : '') + '</td></tr>';
           }).join('') + '</tbody></table></div>' : '<div class="cr-empty">لا توجد سندات قبض بعد</div>') + '</div></div>';
     } catch (e) { p.innerHTML = '<div class="cr-err">' + esc(e.message || e) + '</div>'; }
@@ -135,7 +136,7 @@
     if (!c) { box.innerHTML = ''; return; }
     try { OPEN = await window.api('GET', '/api/customer-receipts/open-invoices/' + encodeURIComponent(c)); } catch (e) { box.innerHTML = '<div class="cr-err">' + esc(e.message || e) + '</div>'; return; }
     box.innerHTML = OPEN.length ? '<table class="cr-tbl"><thead><tr><th>الفاتورة</th><th>التاريخ</th><th>الاستحقاق</th><th>المتبقي</th><th>المبلغ المقبوض</th></tr></thead><tbody>' + OPEN.map(function (i, k) {
-      return '<tr><td><b>' + esc(i.inv_number) + '</b></td><td>' + esc(i.inv_date) + '</td><td>' + esc(i.due_date) + (i.days_overdue ? ' <span class="cr-badge bad">متأخرة ' + i.days_overdue + ' يوم</span>' : '') + '</td><td>' + fmt(i.outstanding) + '</td><td><input class="cr-amt rcA" data-k="' + k + '" type="number" min="0" step="0.01" max="' + i.outstanding + '"></td></tr>';
+      return '<tr><td><b>' + esc(invLbl(i.inv_number)) + '</b></td><td>' + esc(i.inv_date) + '</td><td>' + esc(i.due_date) + (i.days_overdue ? ' <span class="cr-badge bad">متأخرة ' + i.days_overdue + ' يوم</span>' : '') + '</td><td>' + fmt(i.outstanding) + '</td><td><input class="cr-amt rcA" data-k="' + k + '" type="number" min="0" step="0.01" max="' + i.outstanding + '"></td></tr>';
     }).join('') + '</tbody></table>' : '<div class="cr-empty">لا توجد فواتير مفتوحة لهذا العميل</div>';
     Array.prototype.forEach.call(document.querySelectorAll('.rcA'), function (el) { el.addEventListener('input', sumAlloc); });
     if (preselect && typeof preselect === 'string') { var k = OPEN.findIndex(function (i) { return i.inv_number === preselect; }); var el = document.querySelector('.rcA[data-k="' + k + '"]'); if (el) { el.value = OPEN[k].outstanding; $('rcAmt').value = OPEN[k].outstanding; } }
@@ -183,7 +184,7 @@
           return '<tr><td>' + esc(e.date) + '</td><td><b>' + esc(e.doc_number) + '</b></td><td>' + esc(e.description) + '</td><td>' + (e.debit ? fmt(e.debit) : '') + '</td><td>' + (e.credit ? fmt(e.credit) : '') + '</td><td><b>' + fmt(e.balance) + '</b></td></tr>';
         }).join('') + '<tr class="tot"><td colspan="3">الإجمالي</td><td>' + fmt(d.total_debit) + '</td><td>' + fmt(d.total_credit) + '</td><td>' + fmt(d.closing_balance) + '</td></tr></tbody></table></div>' : '<div class="cr-empty">لا توجد حركات</div>') +
         (d.open_invoices.length ? '<h4 style="margin:16px 0 6px;color:#12304f">الفواتير المفتوحة</h4><table class="cr-tbl"><thead><tr><th>الفاتورة</th><th>التاريخ</th><th>الاستحقاق</th><th>الإجمالي</th><th>المتبقي</th><th></th></tr></thead><tbody>' + d.open_invoices.map(function (i) {
-          return '<tr><td><b>' + esc(i.inv_number) + '</b></td><td>' + esc(i.inv_date) + '</td><td>' + esc(i.due_date) + (i.days_overdue ? ' <span class="cr-badge bad">متأخرة ' + i.days_overdue + ' يوم</span>' : '') + '</td><td>' + fmt(i.total) + '</td><td><b>' + fmt(i.outstanding) + '</b></td><td><button class="cr-btn sm" onclick="CustReceipts.newReceipt(\'' + esc(d.customer_code) + '\',\'' + esc(i.inv_number) + '\')">قبض</button></td></tr>';
+          return '<tr><td><b>' + esc(invLbl(i.inv_number)) + '</b></td><td>' + esc(i.inv_date) + '</td><td>' + esc(i.due_date) + (i.days_overdue ? ' <span class="cr-badge bad">متأخرة ' + i.days_overdue + ' يوم</span>' : '') + '</td><td>' + fmt(i.total) + '</td><td><b>' + fmt(i.outstanding) + '</b></td><td><button class="cr-btn sm" onclick="CustReceipts.newReceipt(\'' + esc(d.customer_code) + '\',\'' + esc(i.inv_number) + '\')">قبض</button></td></tr>';
         }).join('') + '</tbody></table>' : '');
       S.afterSave = null;
     } catch (e) { b.innerHTML = '<div class="cr-err">' + esc(e.message || e) + '</div>'; }

@@ -199,8 +199,22 @@ def chk_supplier_opening(db):
                 "{n} مورد رصيده الافتتاحي لا يطابق قيده.", "error", "أعد حفظ المورد (تعديل ثم حفظ) لإعادة بناء قيده.")
 
 
+def chk_customer_opening(db):
+    from app.models.models import Customer
+    ids = {r[0] for r in db.query(JournalEntry.id).filter(JournalEntry.status == "posted").all()}
+    rows = []
+    for c in db.query(Customer).all():
+        ob = round(_f(c.opening_balance), 2)
+        if ob and (not c.opening_entry_id or c.opening_entry_id not in ids):
+            rows.append({"العميل": c.code, "الاسم": c.name, "الرصيد الافتتاحي": ob, "المشكلة": "بلا قيد افتتاحي"})
+        elif not ob and c.opening_entry_id and c.opening_entry_id in ids:
+            rows.append({"العميل": c.code, "الاسم": c.name, "الرصيد الافتتاحي": ob, "المشكلة": "قيد افتتاحي لرصيد صفري"})
+    return _res("customer_opening", "الأرصدة الافتتاحية للعملاء", rows, "كل رصيد افتتاحي لعميل له قيده.",
+                "{n} عميل رصيده الافتتاحي لا يطابق قيده.", "error", "أعد حفظ العميل (تعديل ثم حفظ) لإعادة بناء قيده.")
+
+
 CHECKS = [chk_unbalanced, chk_docs_journal, chk_empty_entries, chk_inventory_gl, chk_item_vs_warehouse,
-          chk_item_vs_moves, chk_zero_cost, chk_negative, chk_opening_orphans, chk_suppliers_gl, chk_supplier_opening]
+          chk_item_vs_moves, chk_zero_cost, chk_negative, chk_opening_orphans, chk_suppliers_gl, chk_supplier_opening, chk_customer_opening]
 
 
 def run_all(db):

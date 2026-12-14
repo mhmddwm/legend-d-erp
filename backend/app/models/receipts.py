@@ -40,6 +40,7 @@ class CustomerReceipt(Base):
     method_code = Column(String(20), ForeignKey("payment_methods.code"), nullable=False)
     account_code = Column(String(20), ForeignKey("accounts.code"), nullable=False)
     amount = Column(Numeric(18, 2), nullable=False, default=0)
+    opening_amount = Column(Numeric(18, 2), nullable=False, default=0)   # الجزء المطبَّق على الرصيد الافتتاحي
     reference = Column(String(120))
     notes = Column(Text)
     source = Column(String(20), nullable=False, default="manual")       # manual | pos
