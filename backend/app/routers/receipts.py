@@ -318,7 +318,7 @@ def cancel_receipt(number: str, db: Session = Depends(get_db)):
         raise HTTPException(404, "السند غير موجود")
     if r.status == "cancelled":
         raise HTTPException(400, "السند ملغى بالفعل")
-    if r.source == "pos":
+    if r.source in ("pos", "pos_settle"):
         raise HTTPException(400, "سند ناتج عن بيع من نقاط البيع — يُعكس بإرجاع/إلغاء البيع وليس بإلغاء السند")
     if r.journal_entry_id:
         e = db.query(JournalEntry).filter(JournalEntry.id == r.journal_entry_id).first()
