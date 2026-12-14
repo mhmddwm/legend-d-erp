@@ -238,8 +238,8 @@
     var s = S.session;
     p.innerHTML = '<div class="pos-wrap">' +
       '<div class="pos-top"><b>🧾 ' + esc(s.code) + '</b><span class="tag">' + esc(s.warehouse_name) + '</span><span class="tag">الكاشير: ' + esc(s.opened_by) + '</span>' +
-      '<span class="tag">مبيعات الجلسة: ' + fmt(s.sales_total) + ' (' + s.sales_count + ')</span>' + (s.credit_total ? '<span class="tag">منها آجل: ' + fmt(s.credit_total) + '</span>' : '') + (s.settle_total ? '<span class="tag">تسديدات: ' + fmt(s.settle_total) + '</span>' : '') + '<span class="sp"></span>' +
-      '<button onclick="Pos.settle()">💰 تسديد فواتير آجلة</button><button onclick="Pos.closeDialog()">⏹ إغلاق الجلسة</button></div>' +
+      '<span class="tag">مبيعات الجلسة: ' + fmt(s.sales_total) + ' (' + s.sales_count + ')</span>' + (s.credit_total ? '<span class="tag">منها آجل: ' + fmt(s.credit_total) + '</span>' : '') + (s.settle_total ? '<span class="tag">تسديدات: ' + fmt(s.settle_total) + '</span>' : '') + (s.returns_count ? '<span class="tag">مرتجعات: ' + fmt(s.returns_total) + ' (' + s.returns_count + ')</span>' : '') + '<span class="sp"></span>' +
+      '<button onclick="Pos.settle()">💰 تسديد فواتير آجلة</button><button onclick="Pos.returns()">↩ مرتجع / إلغاء بيع</button><button onclick="Pos.closeDialog()">⏹ إغلاق الجلسة</button></div>' +
       '<div id="posTabs" class="pos-tabs"></div>' +
       '<div class="pos-grid"><div class="pos-card"><input id="posQ" class="pos-search" autocomplete="off" placeholder="🔍 امسح الباركود أو اكتب كود الكاشير / الكود / اسم المنتج…  (F2)">' +
       '<div class="pos-hint">Enter: إضافة المنتج المحدد بوحدته الأساسية — أو اضغط على الوحدة المطلوبة (حبة / شدة / كرتون…)</div><div id="posRes" class="pos-res"></div></div>' +
@@ -487,10 +487,95 @@
     } catch (e) { $('stGo').disabled = false; $('stErr').innerHTML = '<div class="pos-err">' + esc(e.message || e) + '</div>'; }
   }
 
+  /* ---- مرتجع / إلغاء بيع ---- */
+  var RS = { list: [], sale: null };
+  function returns() {
+    modal('<h3>↩ مرتجع / إلغاء بيع</h3><input id="rtQ" class="pos-search" style="font-size:16px;padding:10px" placeholder="رقم العملية PS-… أو رقم الفاتورة أو اسم العميل (اتركه فارغاً لآخر العمليات)">' +
+      '<div id="rtBody" style="margin-top:8px"></div>');
+    var inp = $('rtQ'), tm; inp.addEventListener('input', function () { clearTimeout(tm); tm = setTimeout(rtSearch, 300); }); inp.focus(); rtSearch();
+  }
+  async function rtSearch() {
+    var b = $('rtBody'); if (!b) return; RS.sale = null;
+    try {
+      RS.list = await window.api('GET', '/api/pos/sales/lookup?q=' + encodeURIComponent($('rtQ').value || ''));
+      b.innerHTML = RS.list.length ? '<div style="max-height:52vh;overflow:auto"><table class="pos-tbl"><thead><tr><th>العملية</th><th>الوقت</th><th>العميل</th><th>الإجمالي</th><th></th></tr></thead><tbody>' + RS.list.map(function (x, i) {
+        return '<tr><td><b>' + esc(x.sale_no) + '</b>' + (x.has_returns ? ' <span class="pos-bad" style="font-size:11px">(عليها مرتجع)</span>' : '') + '</td><td>' + new Date(x.created_at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) + '</td><td>' + esc(x.customer_name) + '</td><td><b>' + fmt(x.total) + '</b></td><td><button class="pos-btn pri" onclick="Pos.rtPick(' + i + ')">اختيار</button></td></tr>';
+      }).join('') + '</tbody></table></div>' : '<div class="pos-empty">لا توجد عمليات مطابقة</div>';
+      b.insertAdjacentHTML('beforeend', '<div style="margin-top:10px"><button class="pos-btn" onclick="Pos.closeModal()">إغلاق</button></div>');
+    } catch (e) { b.innerHTML = '<div class="pos-err">' + esc(e.message || e) + '</div>'; }
+  }
+  function rtPick(i) {
+    var x = RS.sale = RS.list[i], isCash = x.customer_code === 'CASH', mine = x.session_id === S.session.id && !x.has_returns;
+    var ms = (S.cfg.methods || []).filter(function (m) { return m.ready && m.kind !== 'credit'; });
+    $('rtBody').innerHTML = '<div class="pos-sum"><div class="r"><span>العملية</span><b>' + esc(x.sale_no) + ' — ' + esc(x.inv_number) + '</b></div><div class="r"><span>العميل</span><b>' + esc(x.customer_name) + '</b></div><div class="r"><span>الإجمالي</span><b>' + fmt(x.total) + '</b></div>' +
+      x.payments.map(function (p) { return '<div class="r"><span>' + esc(p.label) + '</span><span>' + fmt(p.amount) + '</span></div>'; }).join('') + (x.credit_amount ? '<div class="r"><span>آجل</span><span class="pos-bad">' + fmt(x.credit_amount) + '</span></div>' : '') + '</div>' +
+      '<table class="pos-tbl"><thead><tr><th>الصنف</th><th>الوحدة</th><th>المباع</th><th>مرتجع سابق</th><th>يُرجَع الآن</th></tr></thead><tbody>' + x.lines.map(function (l, k) {
+        return '<tr><td>' + esc(l.name) + '</td><td>' + esc(l.unit_name) + ' × ' + fmt(l.unit_price) + '</td><td>' + qfmt(l.unit_qty) + '</td><td>' + qfmt(l.returned_qty) + '</td><td>' + (l.returnable_qty > 0 ? '<input class="rtA" data-k="' + k + '" type="number" min="0" max="' + l.returnable_qty + '" step="any" style="width:80px"> <button class="pos-btn" style="padding:2px 8px" onclick="Pos.rtAll(' + k + ')">الكل</button>' : '—') + '</td></tr>';
+      }).join('') + '</tbody></table>' +
+      '<div class="pos-f"><label>صرف المبلغ</label><select id="rtMethod" style="flex:1;padding:8px;border:1px solid #cbd5e1;border-radius:10px" onchange="Pos.rtMethod()">' + (isCash ? '' : '<option value="">— تخفيض رصيد العميل (بلا صرف) —</option>') +
+      ms.map(function (m) { return '<option value="' + esc(m.code) + '" data-ref="' + (m.requires_reference ? 1 : 0) + '">' + esc(m.name) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="pos-f" id="rtRefRow" style="display:none"><label>رقم العملية</label><input id="rtRef" style="text-align:right"></div>' +
+      '<div class="pos-f"><label>السبب</label><input id="rtReason" style="text-align:right"></div><div id="rtErr"></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="pos-btn pri" style="flex:2" id="rtGo" onclick="Pos.rtDo()">↩ تنفيذ المرتجع</button>' +
+      (mine ? '<button class="pos-btn dan" style="flex:1" onclick="Pos.rtVoid()">🗑 إلغاء البيع كاملاً</button>' : '') + '<button class="pos-btn" style="flex:1" onclick="Pos.returns()">رجوع</button></div>' +
+      (mine ? '' : '<div class="pos-hint" style="margin-top:6px">إلغاء البيع الكامل متاح لعمليات الجلسة الحالية التي لا مرتجع عليها؛ غير ذلك استخدم المرتجع.</div>');
+    rtMethod();
+  }
+  function rtMethod() { var o = $('rtMethod') && $('rtMethod').selectedOptions[0]; if ($('rtRefRow')) $('rtRefRow').style.display = o && o.dataset.ref === '1' ? 'flex' : 'none'; }
+  function rtAll(k) { var el = document.querySelector('.rtA[data-k="' + k + '"]'); if (el) el.value = RS.sale.lines[k].returnable_qty; }
+  function rtPinBox(m) {
+    var had = $('rtPin') ? $('rtPin').value : '';
+    $('rtErr').innerHTML = '<div class="pos-err">' + esc(m.replace(/\[[A-Z_]+\]/g, '').trim()) + '</div><div class="pos-f"><label>رمز اعتماد المدير</label><input id="rtPin" type="password" autocomplete="off" value="' + esc(had) + '"></div><div class="pos-hint">أدخل الرمز ثم اضغط التنفيذ مجدداً.</div>';
+    var pi = $('rtPin'); if (pi) pi.focus();
+  }
+  async function rtDo() {
+    var x = RS.sale, lines = [];
+    Array.prototype.forEach.call(document.querySelectorAll('.rtA'), function (el) { var v = parseFloat(el.value) || 0; if (v > 0) lines.push({ sale_line_id: x.lines[parseInt(el.dataset.k, 10)].id, qty: v }); });
+    if (!lines.length) { $('rtErr').innerHTML = '<div class="pos-err">اكتب كمية المرتجع لبند واحد على الأقل</div>'; return; }
+    var pin = $('rtPin') ? $('rtPin').value : null; $('rtGo').disabled = true; $('rtErr').innerHTML = $('rtPin') ? $('rtErr').innerHTML : '';
+    try {
+      var r = await window.api('POST', '/api/pos/returns', { session_id: S.session.id, sale_no: x.sale_no, lines: lines, refund_method: $('rtMethod').value || null, reference: $('rtRef') ? $('rtRef').value || null : null, reason: $('rtReason').value || null, override_pin: pin || null });
+      S.session = r.session; var p = panel('pos_start'); if (p) renderCashier(p); loadCatalog(true).catch(function () { });
+      S.lastReturn = r; modal('<h3>✅ تم المرتجع ' + esc(r.return_no) + '</h3><div style="border:1px dashed #cbd5e1;border-radius:10px;padding:10px;margin:10px 0;background:#fff">' + returnHtml(r) + '</div>' +
+        '<div style="display:flex;gap:8px"><button class="pos-btn pri" style="flex:1" onclick="Pos.printRet()">🖨 طباعة</button><button class="pos-btn" style="flex:1" onclick="Pos.closeModal()">إغلاق</button></div>');
+    } catch (e) {
+      $('rtGo').disabled = false; var m = String(e.message || e);
+      if (m.indexOf('[RETURN]') >= 0 || m.indexOf('رمز اعتماد') >= 0) rtPinBox(m); else $('rtErr').innerHTML = '<div class="pos-err">' + esc(m) + '</div>';
+    }
+  }
+  async function rtVoid() {
+    var x = RS.sale; if (!confirm('إلغاء عملية البيع ' + x.sale_no + ' بالكامل؟ ستُلغى فاتورتها وسندات قبضها ويعود المخزون.')) return;
+    var pin = $('rtPin') ? $('rtPin').value : null; $('rtErr').innerHTML = $('rtPin') ? $('rtErr').innerHTML : '';
+    try {
+      var r = await window.api('POST', '/api/pos/sales/' + encodeURIComponent(x.sale_no) + '/void', { session_id: S.session.id, reason: $('rtReason').value || null, override_pin: pin || null });
+      S.session = r.session; var p = panel('pos_start'); if (p) renderCashier(p); loadCatalog(true).catch(function () { });
+      modal('<h3>✅ أُلغي البيع ' + esc(r.sale_no) + '</h3><div class="pos-sum"><div class="r"><span>الفاتورة الملغاة</span><b>' + esc(r.inv_number) + '</b></div><div class="r"><span>المبلغ</span><b>' + fmt(r.total) + '</b></div></div><div class="pos-hint">أُعيدت الكميات للمخزون وأُلغيت سندات القبض. أعد المبلغ للعميل من الدرج.</div><button class="pos-btn pri" style="width:100%;margin-top:8px" onclick="Pos.closeModal()">تم</button>');
+    } catch (e) {
+      var m = String(e.message || e);
+      if (m.indexOf('[VOID]') >= 0 || m.indexOf('رمز اعتماد') >= 0) rtPinBox(m); else $('rtErr').innerHTML = '<div class="pos-err">' + esc(m) + '</div>';
+    }
+  }
+  function returnHtml(r) {
+    var d = new Date(r.created_at || Date.now());
+    return '<div class="rcpt"><h4>LEGEND D</h4><div style="text-align:center">إيصال مرتجع ' + esc(r.return_no) + '</div><div style="text-align:center">' + d.toLocaleString('ar-EG') + '</div><div class="l"></div>' +
+      '<table>' + r.lines.map(function (l) { return '<tr><td>' + esc(l.name) + ' — ' + qfmt(l.qty) + ' ' + esc(l.unit_name) + '</td><td style="text-align:left">' + fmt(l.line_total) + '</td></tr>'; }).join('') + '</table><div class="l"></div>' +
+      '<table><tr><td>عن العملية</td><td style="text-align:left">' + esc(r.sale_no) + '</td></tr><tr><td><b>قيمة المرتجع</b></td><td style="text-align:left"><b>' + fmt(r.total) + '</b></td></tr>' +
+      (r.refund_amount ? '<tr><td>المصروف (' + esc(r.refund_method) + ')</td><td style="text-align:left">' + fmt(r.refund_amount) + '</td></tr>' : '') +
+      (r.customer_code !== 'CASH' ? '<tr><td>العميل</td><td style="text-align:left">' + esc(r.customer_name) + '</td></tr><tr><td>رصيده بعد المرتجع</td><td style="text-align:left">' + fmt(r.customer_balance) + '</td></tr>' : '') + '</table><div class="l"></div>' +
+      '<div style="text-align:center">' + esc(r.created_by || '') + '</div></div>';
+  }
+  function printReturn() {
+    var r = S.lastReturn; if (!r) return;
+    var f = document.createElement('iframe'); f.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden'; document.body.appendChild(f);
+    var d = f.contentWindow.document; d.open();
+    d.write('<html dir="rtl"><head><meta charset="utf-8"><style>body{margin:0}.rcpt{font-family:monospace;direction:rtl;width:72mm;margin:0 auto;font-size:12px;color:#000}.rcpt h4{text-align:center;margin:4px 0}.rcpt table{width:100%;border-collapse:collapse}.rcpt td{padding:2px 0;vertical-align:top}.rcpt .l{border-top:1px dashed #000;margin:6px 0}@page{margin:3mm}</style></head><body>' + returnHtml(r) + '</body></html>');
+    d.close(); f.contentWindow.focus(); setTimeout(function () { f.contentWindow.print(); setTimeout(function () { f.remove(); }, 1500); }, 250);
+  }
+
   /* ---- إغلاق الجلسة ---- */
   function closeDialog() {
     if (anyUnpaid() && !confirm('توجد فواتير مفتوحة بها أصناف غير مدفوعة. متابعة الإغلاق؟')) return;
-    modal('<h3>⏹ إغلاق الجلسة ' + esc(S.session.code) + '</h3><div class="pos-sum"><div class="r"><span>عدد الفواتير</span><b>' + S.session.sales_count + '</b></div><div class="r"><span>إجمالي المبيعات</span><b>' + fmt(S.session.sales_total) + '</b></div>' + (S.session.settle_total ? '<div class="r"><span>تسديدات آجل مقبوضة</span><b>' + fmt(S.session.settle_total) + '</b></div>' : '') + '<div class="r"><span>النقدية المتوقعة بالدرج</span><b>' + fmt(S.session.expected_cash) + '</b></div></div>' +
+    modal('<h3>⏹ إغلاق الجلسة ' + esc(S.session.code) + '</h3><div class="pos-sum"><div class="r"><span>عدد الفواتير</span><b>' + S.session.sales_count + '</b></div><div class="r"><span>إجمالي المبيعات</span><b>' + fmt(S.session.sales_total) + '</b></div>' + (S.session.settle_total ? '<div class="r"><span>تسديدات آجل مقبوضة</span><b>' + fmt(S.session.settle_total) + '</b></div>' : '') + (S.session.refund_total ? '<div class="r"><span>مبالغ مرتجعات مصروفة</span><b>' + fmt(S.session.refund_total) + '</b></div>' : '') + '<div class="r"><span>النقدية المتوقعة بالدرج</span><b>' + fmt(S.session.expected_cash) + '</b></div></div>' +
       '<div class="pos-f"><label>النقدية بالدرج (عدّ فعلي)</label><input id="cCash" type="number" min="0" step="0.01"></div><div class="pos-f"><label>ملاحظات</label><input id="cNote" style="text-align:right"></div><div id="cErr"></div>' +
       '<div style="display:flex;gap:8px"><button class="pos-btn pri" style="flex:2" onclick="Pos.doClose()">إغلاق وإظهار الفرق</button><button class="pos-btn" style="flex:1" onclick="Pos.closeModal()">إلغاء</button></div>');
     $('cCash').focus();
@@ -516,7 +601,7 @@
       p.innerHTML = '<div class="pos-wrap"><div class="pos-card"><h3 style="margin:0 0 10px;color:#12304f">🧾 جلسات نقاط البيع</h3>' + (list.length ?
         '<div style="overflow:auto"><table class="pos-tbl"><thead><tr><th>الجلسة</th><th>الكاشير</th><th>الفتح</th><th>الحالة</th><th>فواتير</th><th>المبيعات</th><th>حسب طريقة الدفع</th><th>النقدية المتوقعة</th><th>المعدود</th><th>الفرق</th><th></th></tr></thead><tbody>' +
         list.map(function (s) {
-          return '<tr><td><b>' + esc(s.code) + '</b></td><td>' + esc(s.opened_by) + '</td><td>' + new Date(s.opened_at).toLocaleString('ar-EG') + '</td><td><span class="pos-badge ' + s.status + '">' + (s.status === 'open' ? 'مفتوحة' : 'مغلقة') + '</span></td><td>' + s.sales_count + '</td><td>' + fmt(s.sales_total) + '</td><td>' + Object.keys(s.by_method).map(function (k) { return esc((s.method_names || {})[k] || k) + ' ' + fmt(s.by_method[k]); }).join(' · ') + (s.settle_total ? '<div style="color:#64748b;font-size:11px">تسديدات: ' + Object.keys(s.settle_by_method).map(function (k) { return esc((s.method_names || {})[k] || k) + ' ' + fmt(s.settle_by_method[k]); }).join(' · ') + '</div>' : '') + '</td><td>' + fmt(s.expected_cash) + '</td><td>' + (s.counted_cash == null ? '—' : fmt(s.counted_cash)) + '</td><td class="' + (s.difference ? 'pos-bad' : '') + '">' + (s.difference == null ? '—' : fmt(s.difference)) + '</td>' +
+          return '<tr><td><b>' + esc(s.code) + '</b></td><td>' + esc(s.opened_by) + '</td><td>' + new Date(s.opened_at).toLocaleString('ar-EG') + '</td><td><span class="pos-badge ' + s.status + '">' + (s.status === 'open' ? 'مفتوحة' : 'مغلقة') + '</span></td><td>' + s.sales_count + '</td><td>' + fmt(s.sales_total) + '</td><td>' + Object.keys(s.by_method).map(function (k) { return esc((s.method_names || {})[k] || k) + ' ' + fmt(s.by_method[k]); }).join(' · ') + (s.refund_total ? '<div style="color:#b91c1c;font-size:11px">مرتجعات مصروفة: ' + Object.keys(s.refund_by_method).map(function (k) { return esc((s.method_names || {})[k] || k) + ' ' + fmt(s.refund_by_method[k]); }).join(' · ') + '</div>' : '') + (s.settle_total ? '<div style="color:#64748b;font-size:11px">تسديدات: ' + Object.keys(s.settle_by_method).map(function (k) { return esc((s.method_names || {})[k] || k) + ' ' + fmt(s.settle_by_method[k]); }).join(' · ') + '</div>' : '') + '</td><td>' + fmt(s.expected_cash) + '</td><td>' + (s.counted_cash == null ? '—' : fmt(s.counted_cash)) + '</td><td class="' + (s.difference ? 'pos-bad' : '') + '">' + (s.difference == null ? '—' : fmt(s.difference)) + '</td>' +
             '<td><button class="pos-btn" onclick="Pos.sessionSales(' + s.id + ')">الفواتير</button>' + (s.status === 'open' ? ' <button class="pos-btn dan" onclick="Pos.closeFromList(' + s.id + ')">إغلاق</button>' : '') + '</td></tr>';
         }).join('') + '</tbody></table></div>' : '<div class="pos-empty">لا توجد جلسات بعد — ابدأ من «بدء الجلسة»</div>') + '</div></div>';
     } catch (e) { p.innerHTML = '<div class="pos-err">' + esc(e.message || e) + '</div>'; }
@@ -548,6 +633,8 @@
         '<div style="margin-top:8px"><a href="#" onclick="activateTab(\'payment_methods\');return false">إدارة طرق الدفع والحسابات ←</a></div></div>' +
         '<div class="pos-f"><label>ضريبة المبيعات</label><select id="psTax"><option value="">— بدون ضريبة —</option>' + cfg.tax_types.map(function (t) { return '<option value="' + esc(t.code) + '"' + (t.code === s.tax_type ? ' selected' : '') + '>' + esc(t.name) + ' (' + t.rate + '%)</option>'; }).join('') + '</select></div>' +
         '<div class="pos-f"><label>أسعار البيع</label><select id="psTm"><option value="inclusive"' + (s.tax_method !== 'exclusive' ? ' selected' : '') + '>شاملة الضريبة (المعتاد في التجزئة)</option><option value="exclusive"' + (s.tax_method === 'exclusive' ? ' selected' : '') + '>غير شاملة — الضريبة تُضاف</option></select></div>' +
+        '<div class="pos-f"><label>إلغاء بيع من الكاشير</label><select id="psVoid">' + POLS.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === s.void_policy ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
+        '<div class="pos-f"><label>مرتجع من الكاشير</label><select id="psRet">' + POLS.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === s.return_policy ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
         '<div class="pos-f"><label>البيع أقل من التكلفة</label><select id="psBc">' + POLS.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === s.below_cost_policy ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
         '<div class="pos-f"><label>البيع أقل من آخر سعر شراء</label><select id="psBl">' + POLS.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === s.below_last_policy ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
         '<div class="pos-hint" style="margin:-4px 0 8px">البيع بلا رصيد يتبع سياسة المخزون العامة (الآن: ' + (cfg.allow_negative ? 'مسموح بالسالب' : 'ممنوع') + ').</div>' +
@@ -560,7 +647,7 @@
   async function saveSettings() {
     var v = function (id) { return $(id).value; };
     try {
-      var body = { tax_type: v('psTax'), tax_method: v('psTm'), warehouse_id: v('psWh'), below_cost_policy: v('psBc'), below_last_policy: v('psBl') }, pin = v('psPin').trim();
+      var body = { tax_type: v('psTax'), tax_method: v('psTm'), warehouse_id: v('psWh'), below_cost_policy: v('psBc'), below_last_policy: v('psBl'), void_policy: v('psVoid'), return_policy: v('psRet') }, pin = v('psPin').trim();
       if (pin === '-') body.override_pin = ''; else if (pin) body.override_pin = pin;
       await window.api('PUT', '/api/pos/settings', body);
       await openSettings(); $('psMsg').innerHTML = '<div class="pos-sum pos-ok">✔ تم الحفظ</div>';
@@ -581,7 +668,7 @@
       var d = await window.api('GET', '/api/pos/reports?date_from=' + $('rpF').value + '&date_to=' + $('rpT').value), t = d.totals;
       var tbl = function (h, rows) { return '<table class="pos-tbl"><thead><tr>' + h.map(function (x) { return '<th>' + x + '</th>'; }).join('') + '</tr></thead><tbody>' + (rows.length ? rows.join('') : '<tr><td colspan="' + h.length + '" class="pos-empty">لا بيانات</td></tr>') + '</tbody></table>'; };
       b.innerHTML = '<div class="pos-sum" style="display:flex;gap:22px;flex-wrap:wrap"><div>عدد الفواتير<br><b style="font-size:20px">' + t.count + '</b></div><div>إجمالي المبيعات<br><b style="font-size:20px">' + fmt(t.total) + '</b></div><div>الضريبة<br><b style="font-size:20px">' + fmt(t.tax) + '</b></div>' +
-        '<div>مبيعات آجلة<br><b style="font-size:20px" class="pos-bad">' + fmt(t.credit) + '</b></div><div>تسديدات مقبوضة<br><b style="font-size:20px" class="pos-ok">' + fmt(t.settlements) + '</b></div></div>' +
+        '<div>مبيعات آجلة<br><b style="font-size:20px" class="pos-bad">' + fmt(t.credit) + '</b></div><div>تسديدات مقبوضة<br><b style="font-size:20px" class="pos-ok">' + fmt(t.settlements) + '</b></div><div>مرتجعات (' + t.returns_count + ')<br><b style="font-size:20px" class="pos-bad">' + fmt(t.returns_total) + '</b></div></div>' +
         '<h4>حسب طريقة الدفع</h4>' + tbl(['الطريقة', 'مبيعات', 'تسديدات آجل', 'المجموع'], d.by_method.map(function (m) { return '<tr><td>' + esc(m.name) + '</td><td>' + fmt(m.sales) + '</td><td>' + fmt(m.settlements) + '</td><td><b>' + fmt(m.sales + m.settlements) + '</b></td></tr>'; })) +
         '<h4>حسب الكاشير</h4>' + tbl(['الكاشير', 'الفواتير', 'الإجمالي'], d.by_cashier.map(function (c) { return '<tr><td>' + esc(c.cashier) + '</td><td>' + c.count + '</td><td><b>' + fmt(c.total) + '</b></td></tr>'; })) +
         '<h4>حسب اليوم</h4>' + tbl(['التاريخ', 'الفواتير', 'الإجمالي', 'منها آجل'], d.by_day.map(function (x) { return '<tr><td>' + esc(x.date) + '</td><td>' + x.count + '</td><td><b>' + fmt(x.total) + '</b></td><td>' + fmt(x.credit) + '</td></tr>'; })) +
@@ -618,6 +705,7 @@
     del: function (i) { S.cart.splice(i, 1); renderCart(); },
     clear: function () { if (S.cart.length && confirm('مسح كل السلة؟')) { S.cart = []; renderCart(); } },
     payDialog: payDialog, fill: fill, confirmPay: confirmPay, closeModal: closeModal, print: printReceipt,
+    returns: returns, rtPick: rtPick, rtMethod: rtMethod, rtAll: rtAll, rtDo: rtDo, rtVoid: rtVoid, printRet: printReturn,
     settle: settle, stMethod: stMethod, stFull: stFull, doSettle: doSettle,
     tab: switchTab, newTab: addTab, closeTab: closeTab, pickCust: pickCust, setCust: setCust, newCust: newCust, saveCust: saveCust,
     closeDialog: closeDialog, doClose: doClose, afterClose: afterClose, closeFromList: closeFromList,

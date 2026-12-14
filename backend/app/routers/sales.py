@@ -891,13 +891,20 @@ def create_sales_return(
         if not item:
             raise HTTPException(404, f"الصنف {line.item_code} غير موجود أو غير نشط")
 
-        invoice_line = (
+        inv_lines_all = (
             db.query(SalesInvoiceLine)
             .filter(SalesInvoiceLine.inv_number == invoice.inv_number, SalesInvoiceLine.item_id == item.id)
-            .first()
+            .all()
         )
-        if not invoice_line:
+        if not inv_lines_all:
             raise HTTPException(400, f"الصنف {line.item_code} غير موجود في فاتورة المبيعات")
+        # سطر واحد عادةً؛ وإن تكرر الصنف (وحدات مختلفة) تُجمع الكميات وتُوزَّن الأسعار والتكلفة
+        _q = sum(_to_float(x.qty) for x in inv_lines_all) or 1.0
+        invoice_line = type("L", (), {
+            "qty": sum(_to_float(x.qty) for x in inv_lines_all),
+            "unit_price": sum(_to_float(x.qty) * _to_float(x.unit_price) for x in inv_lines_all) / _q,
+            "unit_cost": sum(_to_float(x.qty) * _to_float(x.unit_cost) for x in inv_lines_all) / _q,
+        })()
 
         previously_returned = (
             db.query(func.coalesce(func.sum(SalesReturnLine.qty), 0))
@@ -910,14 +917,15 @@ def create_sales_return(
             .scalar()
         )
         invoiced_qty = _to_float(invoice_line.qty)
-        remaining_returnable = invoiced_qty - _to_float(previously_returned)
-        if line.qty > remaining_returnable:
+        in_payload = sum(q for (it_, q, _p, _c) in prepared_lines if it_.id == item.id)
+        remaining_returnable = invoiced_qty - _to_float(previously_returned) - in_payload
+        if line.qty > remaining_returnable + 1e-9:
             raise HTTPException(
                 400,
                 f"كمية مرتجع الصنف {line.item_code} أكبر من الكمية المتبقية القابلة للإرجاع ({remaining_returnable})",
             )
 
-        prepared_lines.append((item, line.qty, _to_float(invoice_line.unit_price), _to_float(invoice_line.unit_cost)))
+        prepared_lines.append((item, line.qty, _to_float(line.unit_price) if getattr(line, 'unit_price', None) else _to_float(invoice_line.unit_price), _to_float(invoice_line.unit_cost)))
 
     try:
         sales_return = SalesReturn(
@@ -964,7 +972,14 @@ def create_sales_return(
         if invoice.tax_type_code and _to_float(invoice.subtotal) > 0:
             tax_type = db.query(TaxType).filter(TaxType.code == invoice.tax_type_code).first()
             effective_rate = _to_float(invoice.tax_amount) / _to_float(invoice.subtotal)
-            tax_amount = round(subtotal * effective_rate, 2)
+            inv_gross = sum(_to_float(x.qty) * _to_float(x.unit_price) for x in invoice.lines)
+            if abs(inv_gross - _to_float(invoice.total)) < abs(inv_gross - _to_float(invoice.subtotal)):
+                # فاتورة بأسعار شاملة الضريبة: أسعار السطور إجمالية، فيُستخرج الصافي والضريبة منها
+                gross = subtotal
+                subtotal = round(gross / (1 + effective_rate), 2)
+                tax_amount = round(gross - subtotal, 2)
+            else:
+                tax_amount = round(subtotal * effective_rate, 2)
 
         total = round(subtotal + tax_amount, 2)
         sales_return.subtotal = round(subtotal, 2)

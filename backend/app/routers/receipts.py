@@ -265,6 +265,46 @@ def create_receipt(db, *, customer_code, method_code, allocations, receipt_date=
     return r
 
 
+def create_refund(db, *, customer_code, method_code, inv_number, amount, reference=None, notes=None,
+                  pos_session_id=None, created_by=None, commit=True) -> CustomerReceipt:
+    """صرف مبلغ للعميل (استرداد مرتجع): سند بمبلغ سالب يعكس القبض — مدين حساب العملاء / دائن حساب الطريقة."""
+    customer = db.query(Customer).filter(Customer.code == customer_code).first()
+    if not customer:
+        raise HTTPException(404, "العميل غير موجود")
+    pm = db.query(PaymentMethod).filter(PaymentMethod.code == method_code, PaymentMethod.is_active.is_(True)).first()
+    if not pm or pm.kind == "credit":
+        raise HTTPException(400, "طريقة استرداد غير صالحة")
+    acc_code = account_for_method(db, pm)
+    if not acc_code or not db.query(Account).filter(Account.code == acc_code).first():
+        raise HTTPException(400, f"حدّد حساب طريقة الدفع «{pm.name}» من شاشة طرق الدفع")
+    if pm.requires_reference and not (reference or "").strip():
+        raise HTTPException(400, f"طريقة الدفع «{pm.name}» تتطلب رقم مرجع/عملية")
+    amount = round(float(amount), 2)
+    if amount <= 0:
+        raise HTTPException(400, "مبلغ الاسترداد يجب أن يكون أكبر من صفر")
+    recv_code = customer.account_code or get_default_account(db, "receivable")
+    rdate = date_type.today()
+    r = CustomerReceipt(receipt_number=_next_receipt_no(db), receipt_date=rdate, customer_code=customer.code, method_code=pm.code,
+                        account_code=acc_code, amount=-amount, reference=reference, notes=notes, source="pos_refund",
+                        pos_session_id=pos_session_id, created_by=created_by, status="posted")
+    db.add(r)
+    db.flush()
+    db.add(CustomerReceiptAllocation(receipt_number=r.receipt_number, inv_number=inv_number, amount=-amount))
+    e = JournalEntry(entry_date=rdate, description=f"استرداد للعميل {customer.code} — {r.receipt_number} ({pm.name})",
+                     source_type="customer_receipt", source_ref=r.receipt_number, status="posted", total_amount=amount)
+    db.add(e)
+    db.flush()
+    db.add(JournalEntryLine(entry_id=e.id, line_no=1, account_code=recv_code, debit=amount, credit=0,
+                            line_description=f"استرداد للعميل {customer.code} — {r.receipt_number}"))
+    db.add(JournalEntryLine(entry_id=e.id, line_no=2, account_code=acc_code, debit=0, credit=amount,
+                            line_description=f"{pm.name} — {r.receipt_number}"))
+    r.journal_entry_id = e.id
+    if commit:
+        db.commit()
+        db.refresh(r)
+    return r
+
+
 def receipt_out(db, r: CustomerReceipt) -> dict:
     c = db.query(Customer).filter(Customer.code == r.customer_code).first()
     pm = db.query(PaymentMethod).filter(PaymentMethod.code == r.method_code).first()
@@ -318,7 +358,7 @@ def cancel_receipt(number: str, db: Session = Depends(get_db)):
         raise HTTPException(404, "السند غير موجود")
     if r.status == "cancelled":
         raise HTTPException(400, "السند ملغى بالفعل")
-    if r.source in ("pos", "pos_settle"):
+    if r.source in ("pos", "pos_settle", "pos_refund"):
         raise HTTPException(400, "سند ناتج عن بيع من نقاط البيع — يُعكس بإرجاع/إلغاء البيع وليس بإلغاء السند")
     if r.journal_entry_id:
         e = db.query(JournalEntry).filter(JournalEntry.id == r.journal_entry_id).first()

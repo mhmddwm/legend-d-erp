@@ -44,7 +44,10 @@ class PosSale(Base):
     credit_amount = Column(Numeric(18, 2), nullable=False, default=0)   # الجزء الآجل على العميل
     due_date = Column(Date)
     approved_by = Column(String(80))
-    status = Column(String(20), nullable=False, default="completed")
+    status = Column(String(20), nullable=False, default="completed")      # completed | voided
+    void_reason = Column(Text)
+    voided_by = Column(String(80))
+    voided_at = Column(DateTime(timezone=True))
     receipt_entry_id = Column(Integer)
     created_by = Column(String(80))
     created_at = Column(DateTime(timezone=True), server_default=func.now())
@@ -74,3 +77,35 @@ class PosPayment(Base):
     method = Column(String(20), nullable=False)                       # cash | card | transfer
     amount = Column(Numeric(18, 2), nullable=False)                  # المبلغ المحسوب للبيع (بعد خصم الباقي)
     received = Column(Numeric(18, 2), nullable=False)                 # المبلغ المستلم
+
+
+class PosReturn(Base):
+    __tablename__ = "pos_returns"
+
+    id = Column(Integer, primary_key=True)
+    return_no = Column(String(30), nullable=False, unique=True)
+    sale_id = Column(Integer, ForeignKey("pos_sales.id"), nullable=False, index=True)
+    session_id = Column(Integer, ForeignKey("pos_sessions.id"), nullable=False, index=True)
+    rt_number = Column(String(30))
+    total = Column(Numeric(18, 2), nullable=False, default=0)
+    refund_amount = Column(Numeric(18, 2), nullable=False, default=0)
+    refund_method = Column(String(20))
+    refund_receipt = Column(String(30))
+    reason = Column(Text)
+    approved_by = Column(String(80))
+    status = Column(String(20), nullable=False, default="completed")
+    created_by = Column(String(80))
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    sale = relationship("PosSale", backref="returns")
+    lines = relationship("PosReturnLine", backref="ret", cascade="all, delete-orphan", order_by="PosReturnLine.id")
+
+
+class PosReturnLine(Base):
+    __tablename__ = "pos_return_lines"
+
+    id = Column(Integer, primary_key=True)
+    return_id = Column(Integer, ForeignKey("pos_returns.id", ondelete="CASCADE"), nullable=False, index=True)
+    sale_line_id = Column(Integer, ForeignKey("pos_sale_lines.id"), nullable=False)
+    unit_qty = Column(Numeric(18, 4), nullable=False)
+    line_total = Column(Numeric(18, 2), nullable=False)

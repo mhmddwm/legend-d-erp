@@ -225,6 +225,7 @@ class SalesQuoteOut(BaseModel):
 class SRLineIn(BaseModel):
     item_code: str
     qty: float = Field(gt=0)
+    unit_price: Optional[float] = None   # سعر وحدة أساسية مخصص (نقاط البيع: البيع بأكثر من وحدة لنفس الصنف)
 
 
 class SalesReturnIn(BaseModel):

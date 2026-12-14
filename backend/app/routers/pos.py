@@ -25,14 +25,14 @@ from app.models.models import (
     Account, AccountSetting, Customer, Item, ItemUnitPrice, JournalEntry, JournalEntryLine, SalesInvoice,
     TaxType, UnitTemplate,
 )
-from app.models.pos import PosPayment, PosSale, PosSaleLine, PosSession
+from app.models.pos import PosPayment, PosReturn, PosReturnLine, PosSale, PosSaleLine, PosSession
 from app.models.receipts import PaymentMethod
 from app.models.warehouse import Warehouse
 
 router = APIRouter(prefix="/api/pos", tags=["POS"])
 
 SET_PREFIX = "pos_"
-SETTING_KEYS = ["below_cost_policy", "below_last_policy", "override_pin_hash", "cash_account", "card_account", "transfer_account", "customer", "tax_type", "tax_method", "warehouse_id"]
+SETTING_KEYS = ["void_policy", "return_policy", "below_cost_policy", "below_last_policy", "override_pin_hash", "cash_account", "card_account", "transfer_account", "customer", "tax_type", "tax_method", "warehouse_id"]
 METHODS = {"cash": "نقدي", "card": "شبكة / بطاقة", "transfer": "تحويل بنكي"}
 CASH_CUSTOMER_CODE = "CASH"
 POLICIES = ("block", "pin", "allow")
@@ -116,6 +116,8 @@ class SettingsIn(BaseModel):
     tax_type: Optional[str] = None
     tax_method: Optional[str] = None       # inclusive | exclusive
     warehouse_id: Optional[str] = None
+    void_policy: Optional[str] = None         # إلغاء البيع: block | pin | allow
+    return_policy: Optional[str] = None       # المرتجع
     below_cost_policy: Optional[str] = None   # block | pin | allow
     below_last_policy: Optional[str] = None
     override_pin: Optional[str] = None     # رمز اعتماد المدير (يُخزَّن مجزَّأً)؛ سلسلة فارغة = حذفه
@@ -132,6 +134,8 @@ def get_settings(db: Session = Depends(get_db)):
     s["tax_method"] = s["tax_method"] or "inclusive"
     for k in ("below_cost_policy", "below_last_policy"):
         s[k] = s[k] if s[k] in POLICIES else "block"
+    for k in ("void_policy", "return_policy"):
+        s[k] = s[k] if s[k] in POLICIES else "pin"
     from app.inventory_policy import allow_negative
     has_pin = bool(s.pop("override_pin_hash", ""))
     return {"has_override_pin": has_pin, "allow_negative": bool(allow_negative(db)),
@@ -150,7 +154,7 @@ def put_settings(body: SettingsIn, db: Session = Depends(get_db)):
         if pin and (len(pin) < 4 or len(pin) > 30):
             raise HTTPException(400, "رمز الاعتماد من 4 إلى 30 خانة")
         data["override_pin_hash"] = _hash_pin(pin) if pin else ""
-    for k in ("below_cost_policy", "below_last_policy"):
+    for k in ("below_cost_policy", "below_last_policy", "void_policy", "return_policy"):
         if data.get(k) not in (None, "") + POLICIES:
             raise HTTPException(400, "السياسة: block أو pin أو allow")
     if data.get("tax_method") not in (None, "", "inclusive", "exclusive"):
@@ -267,9 +271,19 @@ def _session_totals(db, sess) -> dict:
         st_total += _f(r.amount)
         if kinds.get(r.method_code) == "cash":
             st_cash += _f(r.amount)
+    rf, rf_cash, rf_total = {}, 0.0, 0.0
+    for r in db.query(CustomerReceipt).filter(CustomerReceipt.pos_session_id == sess.id, CustomerReceipt.source == "pos_refund",
+                                              CustomerReceipt.status == "posted").all():
+        rf[r.method_code] = round(rf.get(r.method_code, 0.0) + abs(_f(r.amount)), 2)
+        rf_total += abs(_f(r.amount))
+        if kinds.get(r.method_code) == "cash":
+            rf_cash += abs(_f(r.amount))
+    rets = db.query(PosReturn).filter(PosReturn.session_id == sess.id, PosReturn.status == "completed").all()
     return {"sales_count": len(sales), "sales_total": total, "credit_total": credit, "by_method": by,
             "settle_by_method": st, "settle_total": round(st_total, 2),
-            "expected_cash": round(_f(sess.opening_cash) + cash + st_cash, 2)}
+            "refund_by_method": rf, "refund_total": round(rf_total, 2),
+            "returns_count": len(rets), "returns_total": round(sum(_f(x.total) for x in rets), 2),
+            "expected_cash": round(_f(sess.opening_cash) + cash + st_cash - rf_cash, 2)}
 
 
 def _session_out(db, s) -> dict:
@@ -282,7 +296,7 @@ def _session_out(db, s) -> dict:
          "counted_cash": None if s.counted_cash is None else _f(s.counted_cash),
          "difference": None if s.difference is None else _f(s.difference), "notes": s.notes}
     d.update(_session_totals(db, s))
-    d["method_names"] = {k: names.get(k, {'cash': 'نقدي', 'card': 'شبكة', 'transfer': 'تحويل'}.get(k, k)) for k in list(d["by_method"]) + list(d["settle_by_method"])}
+    d["method_names"] = {k: names.get(k, {'cash': 'نقدي', 'card': 'شبكة', 'transfer': 'تحويل'}.get(k, k)) for k in list(d["by_method"]) + list(d["settle_by_method"]) + list(d["refund_by_method"])}
     if s.status == "closed" and s.expected_cash is not None:
         d["expected_cash"] = _f(s.expected_cash)
     return d
@@ -679,6 +693,8 @@ def reports(date_from: Optional[str] = None, date_to: Optional[str] = None, db: 
         for p in x.payments:
             m = meth.setdefault(p.method, {"method": p.method, "name": names.get(p.method, p.method), "sales": 0.0, "settlements": 0.0})
             m["sales"] += _f(p.amount)
+    rets = [x for x in db.query(PosReturn).filter(PosReturn.status == "completed").all()
+            if x.created_at and frm <= x.created_at.date() <= to]
     settle = db.query(CustomerReceipt).filter(CustomerReceipt.source == "pos_settle", CustomerReceipt.status == "posted",
                                               CustomerReceipt.receipt_date >= frm, CustomerReceipt.receipt_date <= to).all()
     for r in settle:
@@ -694,8 +710,217 @@ def reports(date_from: Optional[str] = None, date_to: Optional[str] = None, db: 
     r2 = lambda v: round(v, 2)
     return {"from": frm.isoformat(), "to": to.isoformat(),
             "totals": {"count": len(sales), "total": r2(sum(_f(x.total) for x in sales)), "tax": r2(sum(_f(x.tax_amount) for x in sales)),
-                       "credit": r2(sum(_f(x.credit_amount) for x in sales)), "settlements": r2(sum(_f(r.amount) for r in settle))},
+                       "credit": r2(sum(_f(x.credit_amount) for x in sales)), "settlements": r2(sum(_f(r.amount) for r in settle)),
+                       "returns_count": len(rets), "returns_total": r2(sum(_f(x.total) for x in rets))},
             "by_day": sorted([{**v, "total": r2(v["total"]), "credit": r2(v["credit"])} for v in day.values()], key=lambda z: z["date"]),
             "by_cashier": sorted([{**v, "total": r2(v["total"])} for v in cashier.values()], key=lambda z: -z["total"]),
             "by_method": [{**v, "sales": r2(v["sales"]), "settlements": r2(v["settlements"])} for v in meth.values()],
             "top_items": top}
+
+
+# ------------------------------------------------------------------ مرتجع وإلغاء بيع
+def _policy_of(db, key: str) -> str:
+    v = _get_settings(db).get(key, "")
+    return v if v in POLICIES else "pin"
+
+
+def _require_approval(db, key: str, tag: str, label: str, pin, user):
+    """يطبّق سياسة (ممنوع / برمز المدير / مسموح). يعيد اسم المعتمِد أو None."""
+    pol = _policy_of(db, key)
+    if pol == "block":
+        raise HTTPException(400, f"{label} غير مسموح في إعدادات نقاط البيع")
+    if pol == "allow":
+        return None
+    stored = _get_settings(db).get("override_pin_hash", "")
+    if not pin:
+        raise HTTPException(409, f"[{tag}] {label} يتطلب اعتماد المدير" + ("" if stored else " — لا يوجد رمز اعتماد مضبوط في إعدادات نقاط البيع"))
+    if not stored or _hash_pin(pin.strip()) != stored:
+        raise HTTPException(403, "رمز اعتماد المدير غير صحيح")
+    return _who(user)
+
+
+def _sale_lookup_out(db, x: PosSale) -> dict:
+    returned = {}
+    for r in x.returns:
+        if r.status != "completed":
+            continue
+        for l in r.lines:
+            returned[l.sale_line_id] = returned.get(l.sale_line_id, 0.0) + _f(l.unit_qty)
+    names = {i.id: i.name for i in db.query(Item).filter(Item.id.in_([l.item_id for l in x.lines])).all()} if x.lines else {}
+    pm = {m.code: m.name for m in db.query(PaymentMethod).all()}
+    return {"id": x.id, "sale_no": x.sale_no, "inv_number": x.inv_number, "customer_code": x.customer_code,
+            "customer_name": _cust_name(db, x.customer_code), "created_at": x.created_at.isoformat() if x.created_at else None,
+            "total": _f(x.total), "credit_amount": _f(x.credit_amount), "status": x.status, "session_id": x.session_id,
+            "created_by": x.created_by, "has_returns": bool(returned),
+            "payments": [{"method": p.method, "label": pm.get(p.method, p.method), "amount": _f(p.amount)} for p in x.payments],
+            "lines": [{"id": l.id, "name": names.get(l.item_id, ""), "unit_name": l.unit_name, "unit_qty": _f(l.unit_qty),
+                       "unit_price": _f(l.unit_price), "line_total": _f(l.line_total),
+                       "returned_qty": round(returned.get(l.id, 0.0), 4),
+                       "returnable_qty": round(_f(l.unit_qty) - returned.get(l.id, 0.0), 4)} for l in x.lines]}
+
+
+@router.get("/sales/lookup")
+def sales_lookup(q: str = "", limit: int = Query(20, le=100), db: Session = Depends(get_db)):
+    """بحث عن عمليات بيع (برقم العملية/الفاتورة/اسم العميل) لإرجاعها أو إلغائها."""
+    qq = db.query(PosSale).filter(PosSale.status == "completed")
+    q = (q or "").strip()
+    if q:
+        like = f"%{q}%"
+        codes = [c for (c,) in db.query(Customer.code).filter((Customer.name.ilike(like)) | (Customer.phone.ilike(like))).limit(200).all()]
+        cond = (PosSale.sale_no.ilike(like)) | (PosSale.inv_number.ilike(like)) | (PosSale.customer_code.ilike(like))
+        if codes:
+            cond = cond | PosSale.customer_code.in_(codes)
+        qq = qq.filter(cond)
+    return [_sale_lookup_out(db, x) for x in qq.order_by(PosSale.id.desc()).limit(limit).all()]
+
+
+class VoidIn(BaseModel):
+    session_id: int
+    reason: Optional[str] = None
+    override_pin: Optional[str] = None
+
+
+@router.post("/sales/{sale_no}/void")
+def void_sale(sale_no: str, body: VoidIn, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    """إلغاء بيع من الجلسة الحالية: تُلغى سندات قبضه وفاتورته ويعود المخزون."""
+    from app.models.receipts import CustomerReceipt, CustomerReceiptAllocation
+    from app.routers.sales import cancel_sales_invoice
+    sess = db.query(PosSession).filter(PosSession.id == body.session_id).first()
+    if not sess or sess.status != "open":
+        raise HTTPException(400, "لا توجد جلسة كاشير مفتوحة")
+    sale = db.query(PosSale).filter(PosSale.sale_no == sale_no).first()
+    if not sale:
+        raise HTTPException(404, "عملية البيع غير موجودة")
+    if sale.status != "completed":
+        raise HTTPException(400, "عملية البيع ملغاة بالفعل")
+    if sale.session_id != sess.id:
+        raise HTTPException(400, "الإلغاء متاح لمبيعات الجلسة الحالية فقط — لبيع جلسة سابقة استخدم «مرتجع»")
+    if any(r.status == "completed" for r in sale.returns):
+        raise HTTPException(400, "عليها مرتجع — لا يمكن إلغاؤها")
+    recs = (db.query(CustomerReceipt).join(CustomerReceiptAllocation, CustomerReceiptAllocation.receipt_number == CustomerReceipt.receipt_number)
+            .filter(CustomerReceiptAllocation.inv_number == sale.inv_number, CustomerReceipt.status != "cancelled").all())
+    if any(r.source != "pos" for r in recs):
+        raise HTTPException(400, "على فاتورة هذا البيع سندات تسديد/استرداد — استخدم «مرتجع»")
+    approved = _require_approval(db, "void_policy", "VOID", "إلغاء البيع", body.override_pin, user)
+    try:
+        for r in recs:
+            r.status = "cancelled"
+            if r.journal_entry_id:
+                e = db.query(JournalEntry).filter(JournalEntry.id == r.journal_entry_id).first()
+                if e and e.status == "posted":
+                    e.status = "cancelled"
+        sale.status = "voided"
+        sale.void_reason = (body.reason or "").strip() or None
+        sale.voided_by = approved or _who(user)
+        from sqlalchemy.sql import func as _fn
+        sale.voided_at = _fn.now()
+        db.flush()
+        cancel_sales_invoice(sale.inv_number, db)      # يعيد المخزون ويلغي القيد ويحفظ كل شيء دفعة واحدة
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(sess)
+    return {"sale_no": sale.sale_no, "inv_number": sale.inv_number, "total": _f(sale.total), "session": _session_out(db, sess)}
+
+
+class ReturnLineIn(BaseModel):
+    sale_line_id: int
+    qty: float = Field(gt=0)
+
+
+class ReturnIn(BaseModel):
+    session_id: int
+    sale_no: str
+    lines: List[ReturnLineIn]
+    refund_method: Optional[str] = None      # كود طريقة الصرف؛ فارغ = يبقى رصيداً للعميل (تجاري فقط)
+    reference: Optional[str] = None
+    reason: Optional[str] = None
+    override_pin: Optional[str] = None
+
+
+def _next_return_no(db) -> str:
+    last = db.query(PosReturn.return_no).filter(PosReturn.return_no.like("PR-%")).order_by(PosReturn.id.desc()).first()
+    seq = int(last[0].split("-")[-1]) + 1 if last and last[0].split("-")[-1].isdigit() else 1
+    return f"PR-{seq:06d}"
+
+
+@router.post("/returns", status_code=201)
+def create_return(body: ReturnIn, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    from app.routers.receipts import account_for_method, create_refund, invoice_outstanding
+    from app.routers.sales import cancel_sales_return, create_sales_return
+    from app.schemas.sales import SalesReturnIn, SRLineIn
+    sess = db.query(PosSession).filter(PosSession.id == body.session_id).first()
+    if not sess or sess.status != "open":
+        raise HTTPException(400, "لا توجد جلسة كاشير مفتوحة")
+    sale = db.query(PosSale).filter(PosSale.sale_no == body.sale_no).first()
+    if not sale or sale.status != "completed":
+        raise HTTPException(404, "عملية البيع غير موجودة أو ملغاة")
+    if not body.lines:
+        raise HTTPException(400, "اختر بنداً واحداً على الأقل للإرجاع")
+    info = {l["id"]: l for l in _sale_lookup_out(db, sale)["lines"]}
+    sl_by_id = {l.id: l for l in sale.lines}
+    chosen, seen = [], set()
+    for ln in body.lines:
+        if ln.sale_line_id in seen or ln.sale_line_id not in info:
+            raise HTTPException(400, "بند غير صالح في المرتجع")
+        seen.add(ln.sale_line_id)
+        if ln.qty > info[ln.sale_line_id]["returnable_qty"] + 1e-9:
+            raise HTTPException(400, f"كمية المرتجع للبند «{info[ln.sale_line_id]['name']}» أكبر من القابل للإرجاع ({info[ln.sale_line_id]['returnable_qty']})")
+        chosen.append((sl_by_id[ln.sale_line_id], ln.qty))
+    is_cash_cust = sale.customer_code == CASH_CUSTOMER_CODE
+    pm = None
+    if body.refund_method:
+        pm = next((m for m in _methods(db) if m.code == body.refund_method), None)
+        if not pm:
+            raise HTTPException(400, "طريقة الصرف غير معروفة أو غير مفعّلة")
+        if not account_for_method(db, pm):
+            raise HTTPException(400, f"حدّد حساب طريقة الدفع «{pm.name}» من شاشة «طرق الدفع»")
+        if pm.requires_reference and not (body.reference or "").strip():
+            raise HTTPException(400, f"طريقة الدفع «{pm.name}» تتطلب رقم مرجع/عملية")
+    elif is_cash_cust:
+        raise HTTPException(400, "اختر طريقة صرف المبلغ للعميل النقدي")
+    approved = _require_approval(db, "return_policy", "RETURN", "المرتجع", body.override_pin, user)
+
+    sr_lines = []
+    for sl, q in chosen:
+        f = _f(sl.unit_factor) or 1.0
+        item = db.query(Item).filter(Item.id == sl.item_id).first()
+        sr_lines.append(SRLineIn(item_code=item.code, qty=round(q * f, 4), unit_price=round(_f(sl.unit_price) / f, 4)))
+    today = date_type.today()
+    rt = create_sales_return(SalesReturnIn(rt_date=today, inv_number=sale.inv_number, lines=sr_lines), db=db, actor=None)   # يحفظ
+    try:
+        inv = db.query(SalesInvoice).filter(SalesInvoice.inv_number == sale.inv_number).first()
+        refundable = max(-invoice_outstanding(db, inv), 0.0)
+        refund_amt, rec_no = 0.0, None
+        ret = PosReturn(return_no=_next_return_no(db), sale_id=sale.id, session_id=sess.id, rt_number=rt.rt_number, total=_f(rt.total),
+                        reason=(body.reason or "").strip() or None, approved_by=approved, created_by=_who(user))
+        if refundable > 0.004 and pm:
+            rc = create_refund(db, customer_code=sale.customer_code, method_code=pm.code, inv_number=sale.inv_number, amount=refundable,
+                               reference=body.reference or ret.return_no, notes=f"مرتجع نقاط البيع — {ret.return_no}",
+                               pos_session_id=sess.id, created_by=_who(user), commit=False)
+            refund_amt, rec_no = round(refundable, 2), rc.receipt_number
+            ret.refund_method, ret.refund_receipt, ret.refund_amount = pm.code, rec_no, refund_amt
+        for sl, q in chosen:
+            ret.lines.append(PosReturnLine(sale_line_id=sl.id, unit_qty=q, line_total=round(q * _f(sl.unit_price), 2)))
+        db.add(ret)
+        db.commit()
+        db.refresh(ret)
+    except Exception as e:
+        db.rollback()
+        try:
+            cancel_sales_return(rt.rt_number, db)
+        except Exception:
+            pass
+        if isinstance(e, HTTPException):
+            raise
+        raise HTTPException(500, f"تعذّر إتمام المرتجع وأُلغي مستند المرتجع {rt.rt_number}: {type(e).__name__}")
+    db.refresh(sess)
+    names = {l["id"]: l for l in info.values()}
+    return {"return_no": ret.return_no, "sale_no": sale.sale_no, "inv_number": sale.inv_number, "customer_code": sale.customer_code,
+            "customer_name": _cust_name(db, sale.customer_code), "total": _f(ret.total), "refund_amount": _f(ret.refund_amount),
+            "refund_method": _method_name(db, ret.refund_method) if ret.refund_method else None,
+            "customer_balance": _balance(db, sale.customer_code), "created_at": ret.created_at.isoformat() if ret.created_at else None,
+            "created_by": ret.created_by,
+            "lines": [{"name": names[l.sale_line_id]["name"], "unit_name": names[l.sale_line_id]["unit_name"], "qty": _f(l.unit_qty),
+                       "line_total": _f(l.line_total)} for l in ret.lines],
+            "session": _session_out(db, sess)}
