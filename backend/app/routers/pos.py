@@ -32,7 +32,7 @@ from app.models.warehouse import Warehouse
 router = APIRouter(prefix="/api/pos", tags=["POS"])
 
 SET_PREFIX = "pos_"
-SETTING_KEYS = ["void_policy", "return_policy", "below_cost_policy", "below_last_policy", "override_pin_hash", "cash_account", "card_account", "transfer_account", "customer", "tax_type", "tax_method", "warehouse_id"]
+SETTING_KEYS = ["discount_policy", "discount_free_pct", "void_policy", "return_policy", "below_cost_policy", "below_last_policy", "override_pin_hash", "cash_account", "card_account", "transfer_account", "customer", "tax_type", "tax_method", "warehouse_id"]
 METHODS = {"cash": "نقدي", "card": "شبكة / بطاقة", "transfer": "تحويل بنكي"}
 CASH_CUSTOMER_CODE = "CASH"
 POLICIES = ("block", "pin", "allow")
@@ -116,6 +116,8 @@ class SettingsIn(BaseModel):
     tax_type: Optional[str] = None
     tax_method: Optional[str] = None       # inclusive | exclusive
     warehouse_id: Optional[str] = None
+    discount_policy: Optional[str] = None     # خصم يتجاوز الحد الحر: block | pin | allow
+    discount_free_pct: Optional[str] = None   # أعلى خصم % بلا اعتماد
     void_policy: Optional[str] = None         # إلغاء البيع: block | pin | allow
     return_policy: Optional[str] = None       # المرتجع
     below_cost_policy: Optional[str] = None   # block | pin | allow
@@ -134,8 +136,9 @@ def get_settings(db: Session = Depends(get_db)):
     s["tax_method"] = s["tax_method"] or "inclusive"
     for k in ("below_cost_policy", "below_last_policy"):
         s[k] = s[k] if s[k] in POLICIES else "block"
-    for k in ("void_policy", "return_policy"):
+    for k in ("void_policy", "return_policy", "discount_policy"):
         s[k] = s[k] if s[k] in POLICIES else "pin"
+    s["discount_free_pct"] = s["discount_free_pct"] or "0"
     from app.inventory_policy import allow_negative
     has_pin = bool(s.pop("override_pin_hash", ""))
     return {"has_override_pin": has_pin, "allow_negative": bool(allow_negative(db)),
@@ -154,7 +157,13 @@ def put_settings(body: SettingsIn, db: Session = Depends(get_db)):
         if pin and (len(pin) < 4 or len(pin) > 30):
             raise HTTPException(400, "رمز الاعتماد من 4 إلى 30 خانة")
         data["override_pin_hash"] = _hash_pin(pin) if pin else ""
-    for k in ("below_cost_policy", "below_last_policy", "void_policy", "return_policy"):
+    if data.get("discount_free_pct") not in (None, ""):
+        try:
+            if not 0 <= float(data["discount_free_pct"]) <= 100:
+                raise ValueError
+        except ValueError:
+            raise HTTPException(400, "الحد الحر للخصم نسبة بين 0 و100")
+    for k in ("below_cost_policy", "below_last_policy", "void_policy", "return_policy", "discount_policy"):
         if data.get(k) not in (None, "") + POLICIES:
             raise HTTPException(400, "السياسة: block أو pin أو allow")
     if data.get("tax_method") not in (None, "", "inclusive", "exclusive"):
@@ -279,7 +288,7 @@ def _session_totals(db, sess) -> dict:
         if kinds.get(r.method_code) == "cash":
             rf_cash += abs(_f(r.amount))
     rets = db.query(PosReturn).filter(PosReturn.session_id == sess.id, PosReturn.status == "completed").all()
-    return {"sales_count": len(sales), "sales_total": total, "credit_total": credit, "by_method": by,
+    return {"sales_count": len(sales), "sales_total": total, "credit_total": credit, "discount_total": round(sum(_f(x.discount_amount) for x in sales), 2), "by_method": by,
             "settle_by_method": st, "settle_total": round(st_total, 2),
             "refund_by_method": rf, "refund_total": round(rf_total, 2),
             "returns_count": len(rets), "returns_total": round(sum(_f(x.total) for x in rets), 2),
@@ -368,6 +377,8 @@ class SaleLineIn(BaseModel):
     item_code: str
     unit_name: str
     qty: float = Field(gt=0)
+    discount_pct: float = Field(0, ge=0, le=100)     # خصم السطر % (الأولوية على المبلغ)
+    discount_amount: float = Field(0, ge=0)          # أو مبلغ خصم على السطر
 
 
 class PaymentIn(BaseModel):
@@ -381,6 +392,8 @@ class SaleIn(BaseModel):
     lines: List[SaleLineIn]
     payments: List[PaymentIn] = []
     customer_code: Optional[str] = None     # فارغ أو CASH = عميل نقدي (دفع كامل)
+    discount_pct: float = Field(0, ge=0, le=100)     # خصم على الفاتورة %
+    discount_amount: float = Field(0, ge=0)          # أو مبلغ خصم على الفاتورة
     override_pin: Optional[str] = None      # اعتماد المدير لتجاوز حد الائتمان
 
 
@@ -443,10 +456,10 @@ def _sale_out(db, sale) -> dict:
         "subtotal": _f(sale.subtotal), "tax_amount": _f(sale.tax_amount), "total": _f(sale.total),
         "received": _f(sale.received), "change": _f(sale.change_amount), "status": sale.status, "created_by": sale.created_by,
         "customer_code": sale.customer_code, "customer_name": _cust_name(db, sale.customer_code),
-        "credit_amount": _f(sale.credit_amount), "due_date": sale.due_date.isoformat() if sale.due_date else None,
+        "credit_amount": _f(sale.credit_amount), "discount_amount": _f(sale.discount_amount), "due_date": sale.due_date.isoformat() if sale.due_date else None,
         "customer_balance": _balance(db, sale.customer_code) if _f(sale.credit_amount) > 0 else None,
         "lines": [{"item_code": names[l.item_id].code if l.item_id in names else "", "name": names[l.item_id].name if l.item_id in names else "",
-                   "unit_name": l.unit_name, "qty": _f(l.unit_qty), "unit_price": _f(l.unit_price), "line_total": _f(l.line_total)} for l in sale.lines],
+                   "unit_name": l.unit_name, "qty": _f(l.unit_qty), "unit_price": _f(l.unit_price), "discount": _f(l.discount_amount), "line_total": _f(l.line_total)} for l in sale.lines],
         "payments": [{"method": p.method, "label": _method_name(db, p.method), "amount": _f(p.amount), "received": _f(p.received)} for p in sale.payments],
     }
 
@@ -480,7 +493,7 @@ def create_sale(body: SaleIn, db: Session = Depends(get_db), user=Depends(get_cu
     # ---- تجهيز السطور بالوحدات والأسعار (من الخادم فقط) ----
     templates = _templates_by_name(db)
     up = {(r.item_id, r.unit_name): r.price for r in db.query(ItemUnitPrice).all()}
-    prepared, inv_lines, lines_total = [], [], 0.0
+    rows = []
     for ln in body.lines:
         item = db.query(Item).filter(Item.code == ln.item_code, Item.is_active.is_(True)).first()
         if not item:
@@ -490,12 +503,28 @@ def create_sale(body: SaleIn, db: Session = Depends(get_db), user=Depends(get_cu
             raise HTTPException(400, f"الوحدة «{ln.unit_name}» غير معرّفة للصنف {item.code}")
         if unit["price"] <= 0:
             raise HTTPException(400, f"لا يوجد سعر بيع للصنف {item.code} بوحدة «{unit['name']}»")
-        base_qty = round(ln.qty * unit["factor"], 4)
-        base_price = round(unit["price"] / unit["factor"], 4)
-        lt = round(ln.qty * unit["price"], 2)
-        lines_total += lt
-        prepared.append((item, unit, ln.qty, lt))
+        gross = round(ln.qty * unit["price"], 2)
+        d = round(gross * ln.discount_pct / 100, 2) if ln.discount_pct > 0 else min(round(ln.discount_amount, 2), gross)
+        rows.append({"item": item, "unit": unit, "qty": ln.qty, "gross": gross, "net": round(gross - d, 2)})
+    sum_net = round(sum(r["net"] for r in rows), 2)
+    inv_d = round(sum_net * body.discount_pct / 100, 2) if body.discount_pct > 0 else min(round(body.discount_amount, 2), sum_net)
+    used = 0.0
+    for i, r in enumerate(rows):          # يُوزَّع خصم الفاتورة تناسبياً، والأخير يستوعب فرق التقريب
+        share = round(inv_d - used, 2) if i == len(rows) - 1 else (round(inv_d * r["net"] / sum_net, 2) if sum_net > 0 else 0.0)
+        used = round(used + share, 2)
+        r["final"] = round(r["net"] - share, 2)
+        r["disc"] = round(r["gross"] - r["final"], 2)
+        if r["final"] <= 0:
+            raise HTTPException(400, f"الخصم على «{r['item'].name}» يساوي كامل قيمته — غير مسموح (استخدم سعراً أو تسوية أخرى)")
+    prepared, inv_lines, lines_total = [], [], 0.0
+    for r in rows:
+        item, unit = r["item"], r["unit"]
+        base_qty = round(r["qty"] * unit["factor"], 4)
+        base_price = round(r["final"] / base_qty, 4)
+        lines_total += r["final"]
+        prepared.append((item, unit, r["qty"], r["final"], r["disc"], r["gross"]))
         inv_lines.append(SalesInvoiceLineIn(item_code=item.code, qty=base_qty, unit_price=base_price))
+    total_disc = round(sum(r["disc"] for r in rows), 2)
 
     tax_code = s["tax_type"] or None
     method = s["tax_method"] or "inclusive"
@@ -506,8 +535,8 @@ def create_sale(body: SaleIn, db: Session = Depends(get_db), user=Depends(get_cu
     ratio, last_map = _net_ratio(db, s), _last_purchase_map(db)
     pol = lambda k: (s.get(k) if s.get(k) in POLICIES else "block")
     low_cost, low_last = [], []
-    for item, unit, qty, lt in prepared:
-        fl = _price_flags(unit, _f(item.avg_cost), last_map.get(item.id), ratio)
+    for item, unit, qty, lt, _d, _g in prepared:
+        fl = _price_flags({"price": lt / qty, "factor": unit["factor"]}, _f(item.avg_cost), last_map.get(item.id), ratio)
         if fl["below_cost"]:
             low_cost.append(item.name)
         if fl["below_last"]:
@@ -521,6 +550,18 @@ def create_sale(body: SaleIn, db: Session = Depends(get_db), user=Depends(get_cu
             raise HTTPException(400, msg + " — غير مسموح في إعدادات نقاط البيع")
         if pol(key) == "pin":
             pin_reasons.append((tag, msg))
+
+    # ---- الخصم: حدّ حرّ ثم سياسة (ممنوع / برمز المدير / مسموح) ----
+    if total_disc > 0:
+        gross_all = sum(r["gross"] for r in rows)
+        eff = max([total_disc / gross_all * 100 if gross_all else 0] + [r["disc"] / r["gross"] * 100 for r in rows if r["gross"]])
+        free = float(s.get("discount_free_pct") or 0)
+        dpol = s.get("discount_policy") if s.get("discount_policy") in POLICIES else "pin"
+        if eff > free + 1e-9 and dpol != "allow":
+            msg = f"خصم {eff:.2f}% يتجاوز الحد المسموح بلا اعتماد ({free:g}%)"
+            if dpol == "block":
+                raise HTTPException(400, msg + " — الخصم غير مسموح في إعدادات نقاط البيع")
+            pin_reasons.append(("DISCOUNT", msg))
 
     # ---- التحقق من المدفوعات قبل أي ترحيل ----
     from app.routers.receipts import account_for_method, create_receipt
@@ -600,11 +641,11 @@ def create_sale(body: SaleIn, db: Session = Depends(get_db), user=Depends(get_cu
                 applied[code] = amt
         sale = PosSale(sale_no=sale_no, session_id=sess.id, inv_number=inv.inv_number, customer_code=cust.code, sale_date=today,
                        subtotal=subtotal, tax_amount=tax_amount, total=_f(inv.total), received=received, change_amount=change,
-                       credit_amount=credit, due_date=(today + timedelta(days=terms)) if credit > 0 else None,
+                       discount_amount=total_disc, credit_amount=credit, due_date=(today + timedelta(days=terms)) if credit > 0 else None,
                        approved_by=approved_by, created_by=_who(user))
-        for item, unit, qty, lt in prepared:
+        for item, unit, qty, lt, disc, _g in prepared:
             sale.lines.append(PosSaleLine(item_id=item.id, unit_name=unit["name"], unit_factor=unit["factor"], unit_qty=qty,
-                                          unit_price=unit["price"], line_total=lt))
+                                          unit_price=unit["price"], discount_amount=disc, line_total=lt))
         first_entry = None
         for code, amt in applied.items():
             if amt <= 0:
@@ -711,6 +752,7 @@ def reports(date_from: Optional[str] = None, date_to: Optional[str] = None, db: 
     return {"from": frm.isoformat(), "to": to.isoformat(),
             "totals": {"count": len(sales), "total": r2(sum(_f(x.total) for x in sales)), "tax": r2(sum(_f(x.tax_amount) for x in sales)),
                        "credit": r2(sum(_f(x.credit_amount) for x in sales)), "settlements": r2(sum(_f(r.amount) for r in settle)),
+                       "discounts": r2(sum(_f(x.discount_amount) for x in sales)),
                        "returns_count": len(rets), "returns_total": r2(sum(_f(x.total) for x in rets))},
             "by_day": sorted([{**v, "total": r2(v["total"]), "credit": r2(v["credit"])} for v in day.values()], key=lambda z: z["date"]),
             "by_cashier": sorted([{**v, "total": r2(v["total"])} for v in cashier.values()], key=lambda z: -z["total"]),
@@ -754,7 +796,7 @@ def _sale_lookup_out(db, x: PosSale) -> dict:
             "created_by": x.created_by, "has_returns": bool(returned),
             "payments": [{"method": p.method, "label": pm.get(p.method, p.method), "amount": _f(p.amount)} for p in x.payments],
             "lines": [{"id": l.id, "name": names.get(l.item_id, ""), "unit_name": l.unit_name, "unit_qty": _f(l.unit_qty),
-                       "unit_price": _f(l.unit_price), "line_total": _f(l.line_total),
+                       "unit_price": _f(l.unit_price), "discount": _f(l.discount_amount), "line_total": _f(l.line_total),
                        "returned_qty": round(returned.get(l.id, 0.0), 4),
                        "returnable_qty": round(_f(l.unit_qty) - returned.get(l.id, 0.0), 4)} for l in x.lines]}
 
@@ -885,7 +927,8 @@ def create_return(body: ReturnIn, db: Session = Depends(get_db), user=Depends(ge
     for sl, q in chosen:
         f = _f(sl.unit_factor) or 1.0
         item = db.query(Item).filter(Item.id == sl.item_id).first()
-        sr_lines.append(SRLineIn(item_code=item.code, qty=round(q * f, 4), unit_price=round(_f(sl.unit_price) / f, 4)))
+        net_unit = _f(sl.line_total) / _f(sl.unit_qty)      # بعد الخصم (يساوي السعر لمبيعات بلا خصم)
+        sr_lines.append(SRLineIn(item_code=item.code, qty=round(q * f, 4), unit_price=round(net_unit / f, 4)))
     today = date_type.today()
     rt = create_sales_return(SalesReturnIn(rt_date=today, inv_number=sale.inv_number, lines=sr_lines), db=db, actor=None)   # يحفظ
     try:
@@ -901,7 +944,7 @@ def create_return(body: ReturnIn, db: Session = Depends(get_db), user=Depends(ge
             refund_amt, rec_no = round(refundable, 2), rc.receipt_number
             ret.refund_method, ret.refund_receipt, ret.refund_amount = pm.code, rec_no, refund_amt
         for sl, q in chosen:
-            ret.lines.append(PosReturnLine(sale_line_id=sl.id, unit_qty=q, line_total=round(q * _f(sl.unit_price), 2)))
+            ret.lines.append(PosReturnLine(sale_line_id=sl.id, unit_qty=q, line_total=round(q * _f(sl.line_total) / _f(sl.unit_qty), 2)))
         db.add(ret)
         db.commit()
         db.refresh(ret)

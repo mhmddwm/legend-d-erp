@@ -16,7 +16,7 @@
   
   var POLS = [['block', 'ممنوع'], ['pin', 'مسموح باعتماد المدير (رمز)'], ['allow', 'مسموح']];
   var tabSeq = 0;
-  function newTab() { tabSeq++; return { n: tabSeq, cart: [], cust: null }; }
+  function newTab() { tabSeq++; return { n: tabSeq, cart: [], cust: null, idt: 'p', idv: 0 }; }
   var S = { catalog: [], byKey: {}, loaded: false, session: null, cfg: null, tabs: [newTab()], cur: 0, results: [], hi: 0, q: '', busy: false, lastSale: null };
   function curTab() { return S.tabs[S.cur] || S.tabs[0]; }
   Object.defineProperty(S, 'cart', { get: function () { return curTab().cart; }, set: function (v) { curTab().cart = v; } });
@@ -104,6 +104,7 @@
       '.pos-form{max-width:560px}.pos-form .pos-f label{width:170px}.pos-form select,.pos-form input{flex:1;padding:9px 10px;border:1px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:14px;text-align:right}',
       '.pos-alarm{background:#fef2f2;border:2px solid #dc2626;color:#991b1b;border-radius:12px;padding:8px 12px;margin-top:8px;font-size:13px;animation:posblink 1s 3}.pos-alarm.warn{background:#fffbeb;border-color:#f59e0b;color:#92400e}',
       '@keyframes posblink{50%{background:#fecaca}}.pos-cart tr.bad td{background:#fff1f2}',
+      '.pos-d{display:flex;gap:4px;align-items:center}.pos-d input{width:62px;text-align:center;font-family:inherit;border:1px solid #cbd5e1;border-radius:8px;padding:4px}.pos-d select{font-family:inherit;border:1px solid #cbd5e1;border-radius:8px;padding:3px}',
       '.pos-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:stretch}',
       '.pos-tab{background:#fff;border:2px solid #e2e8f0;border-radius:12px;padding:6px 12px;cursor:pointer;display:flex;flex-direction:column;min-width:130px;position:relative}',
       '.pos-tab.on{border-color:#1d4ed8;background:#eff6ff}.pos-tab .tn{font-weight:800;color:#12304f;font-size:13px}.pos-tab .tc{color:#334155;font-size:12px}.pos-tab .tt{color:#64748b;font-size:11px}',
@@ -178,6 +179,11 @@
       if (u.below_last && w.last.indexOf(it.name) < 0) w.last.push(it.name);
     });
     Object.keys(need).forEach(function (c) { var it = S.catalog.find(function (x) { return x.code === c; }); if (it && need[c] > it.qty + 1e-9) w.nostock.push(it.name + ' (المتاح ' + qfmt(Math.max(it.qty, 0)) + ')'); });
+    var cc = calc(); w.disc = null;
+    if (cc.disc > 0) {
+      var free = parseFloat((S.cfg && S.cfg.settings && S.cfg.settings.discount_free_pct) || 0) || 0, dp = (S.cfg && S.cfg.settings && S.cfg.settings.discount_policy) || 'pin';
+      if (cc.eff > free + 1e-9 && dp !== 'allow') { w.disc = { eff: cc.eff, free: free, policy: dp }; if (dp === 'block') w.block.push('الخصم ' + cc.eff.toFixed(1) + '% يتجاوز الحد المسموح (' + free + '%)'); }
+    }
     var neg = S.cfg && S.cfg.allow_negative;
     if (w.nostock.length && !neg) w.block.push('رصيد غير كافٍ والبيع بالسالب غير مسموح');
     if (w.cost.length && pol('below_cost_policy') === 'block') w.block.push('البيع أقل من التكلفة غير مسموح');
@@ -187,22 +193,41 @@
   function warnBox() {
     var w = warnings(), h = '';
     if (w.nostock.length) h += '<div class="pos-alarm">⛔ <b>تنبيه: بلا رصيد كافٍ</b> — ' + w.nostock.map(esc).join('، ') + (S.cfg && S.cfg.allow_negative ? '<br><small>مسموح بالبيع بالسالب في إعدادات المخزون</small>' : '') + '</div>';
+    if (w.disc && w.disc.policy === 'pin') h += '<div class="pos-alarm warn">🏷 <b>خصم ' + w.disc.eff.toFixed(1) + '% يتجاوز الحد الحر (' + w.disc.free + '%)</b><br><small>يلزم اعتماد المدير عند الدفع</small></div>';
     if (w.cost.length) h += '<div class="pos-alarm">⚠ <b>سعر أقل من التكلفة</b> — ' + w.cost.map(esc).join('، ') + (pol('below_cost_policy') === 'pin' ? '<br><small>يلزم اعتماد المدير عند الدفع</small>' : '') + '</div>';
     if (w.last.length) h += '<div class="pos-alarm warn">⚠ <b>سعر أقل من آخر سعر شراء</b> — ' + w.last.map(esc).join('، ') + (pol('below_last_policy') === 'pin' ? '<br><small>يلزم اعتماد المدير عند الدفع</small>' : '') + '</div>';
     if (w.block.length) h += '<div class="pos-err">🚫 ' + w.block.map(esc).join(' — ') + '. عدّل السلة لإتمام البيع.</div>';
     return h;
   }
   function lineItem(l) { return S.catalog.find(function (c) { return c.code === l.code; }); }
+  function r2(n) { return Math.round(n * 100) / 100; }
+  /* حساب الخصم مطابقاً للخادم: خصم السطر ثم خصم الفاتورة موزَّعاً تناسبياً */
+  function calc() {
+    var rows = [];
+    S.cart.forEach(function (l, i) {
+      var it = lineItem(l); if (!it) return; var g = r2(l.qty * it.units[l.u].price), d = 0, dv = parseFloat(l.dv) || 0;
+      if (dv > 0) d = l.dt === 'a' ? Math.min(r2(dv), g) : r2(g * Math.min(dv, 100) / 100);
+      rows.push({ i: i, gross: g, net: r2(g - d) });
+    });
+    var sumNet = r2(rows.reduce(function (a, r) { return a + r.net; }, 0)), iv = parseFloat(curTab().idv) || 0, inv = 0;
+    if (iv > 0) inv = curTab().idt === 'a' ? Math.min(r2(iv), sumNet) : r2(sumNet * Math.min(iv, 100) / 100);
+    var used = 0;
+    rows.forEach(function (r, k) {
+      var share = k === rows.length - 1 ? r2(inv - used) : (sumNet > 0 ? r2(inv * r.net / sumNet) : 0);
+      used = r2(used + share); r.final = r2(r.net - share); r.disc = r2(r.gross - r.final); r.pct = r.gross ? r.disc / r.gross * 100 : 0;
+    });
+    var gross = r2(rows.reduce(function (a, r) { return a + r.gross; }, 0)), fin = r2(rows.reduce(function (a, r) { return a + r.final; }, 0));
+    var disc = r2(gross - fin), eff = Math.max(gross ? disc / gross * 100 : 0, rows.reduce(function (m, r) { return Math.max(m, r.pct); }, 0));
+    return { rows: rows, gross: gross, sum: fin, disc: disc, eff: eff };
+  }
   function totals() {
-    var sum = 0;
-    S.cart.forEach(function (l) { var it = lineItem(l); if (it) sum += l.qty * it.units[l.u].price; });
-    sum = Math.round(sum * 100) / 100;
+    var c = calc(), sum = c.sum;
     var t = taxInfo(), sub = sum, tax = 0, total = sum;
     if (t.rate) {
       if (t.method === 'inclusive') { sub = Math.round(sum / (1 + t.rate / 100) * 100) / 100; tax = Math.round((sum - sub) * 100) / 100; total = sum; }
       else { tax = Math.round(sum * t.rate) / 100; total = Math.round((sum + tax) * 100) / 100; }
     }
-    return { lines: sum, sub: sub, tax: tax, total: total, rate: t.rate };
+    return { lines: sum, sub: sub, tax: tax, total: total, rate: t.rate, disc: c.disc, gross: c.gross, eff: c.eff };
   }
 
   /* ------------------------------------------------------------ شاشة الكاشير */
@@ -238,7 +263,7 @@
     var s = S.session;
     p.innerHTML = '<div class="pos-wrap">' +
       '<div class="pos-top"><b>🧾 ' + esc(s.code) + '</b><span class="tag">' + esc(s.warehouse_name) + '</span><span class="tag">الكاشير: ' + esc(s.opened_by) + '</span>' +
-      '<span class="tag">مبيعات الجلسة: ' + fmt(s.sales_total) + ' (' + s.sales_count + ')</span>' + (s.credit_total ? '<span class="tag">منها آجل: ' + fmt(s.credit_total) + '</span>' : '') + (s.settle_total ? '<span class="tag">تسديدات: ' + fmt(s.settle_total) + '</span>' : '') + (s.returns_count ? '<span class="tag">مرتجعات: ' + fmt(s.returns_total) + ' (' + s.returns_count + ')</span>' : '') + '<span class="sp"></span>' +
+      '<span class="tag">مبيعات الجلسة: ' + fmt(s.sales_total) + ' (' + s.sales_count + ')</span>' + (s.credit_total ? '<span class="tag">منها آجل: ' + fmt(s.credit_total) + '</span>' : '') + (s.discount_total ? '<span class="tag">خصومات: ' + fmt(s.discount_total) + '</span>' : '') + (s.settle_total ? '<span class="tag">تسديدات: ' + fmt(s.settle_total) + '</span>' : '') + (s.returns_count ? '<span class="tag">مرتجعات: ' + fmt(s.returns_total) + ' (' + s.returns_count + ')</span>' : '') + '<span class="sp"></span>' +
       '<button onclick="Pos.settle()">💰 تسديد فواتير آجلة</button><button onclick="Pos.returns()">↩ مرتجع / إلغاء بيع</button><button onclick="Pos.closeDialog()">⏹ إغلاق الجلسة</button></div>' +
       '<div id="posTabs" class="pos-tabs"></div>' +
       '<div class="pos-grid"><div class="pos-card"><input id="posQ" class="pos-search" autocomplete="off" placeholder="🔍 امسح الباركود أو اكتب كود الكاشير / الكود / اسم المنتج…  (F2)">' +
@@ -282,17 +307,18 @@
   function renderCart() {
     var c = $('posCart'); if (!c) return;
     renderTabs(); saveTabs();
-    var t = totals();
+    var t = totals(), CR = calc();
     var rows = S.cart.map(function (l, i) {
       var it = lineItem(l); if (!it) return '';
-      var u = it.units[l.u], need = l.qty * u.factor;
+      var u = it.units[l.u], need = l.qty * u.factor, cr = CR.rows.find(function (r) { return r.i === i; });
       return '<tr' + (need > it.qty + 1e-9 ? ' class="bad"' : '') + '><td><b>' + esc(it.name) + '</b>' + (need > it.qty + 1e-9 ? '<div class="stk">⛔ بلا رصيد كافٍ — المتاح ' + qfmt(Math.max(it.qty, 0)) + ' ' + esc(it.units[0].name) + '</div>' : '') + (u.below_cost ? '<div class="stk">⚠ أقل من التكلفة</div>' : (u.below_last ? '<div class="stk">⚠ أقل من آخر شراء</div>' : '')) + '</td>' +
         '<td><select onchange="Pos.unit(' + i + ',this.value)">' + it.units.map(function (x, k) { return '<option value="' + k + '"' + (k === l.u ? ' selected' : '') + (x.price > 0 ? '' : ' disabled') + '>' + esc(x.name) + ' — ' + fmt(x.price) + '</option>'; }).join('') + '</select></td>' +
         '<td><input class="q" type="number" min="0.001" step="any" value="' + l.qty + '" onchange="Pos.qty(' + i + ',this.value)"></td>' +
-        '<td style="font-weight:700">' + fmt(l.qty * u.price) + '</td><td><button class="x" title="حذف" onclick="Pos.del(' + i + ')">✕</button></td></tr>';
+        '<td><div class="pos-d"><input type="number" min="0" step="any" value="' + (l.dv || '') + '" placeholder="خصم" onchange="Pos.lineDisc(' + i + ',this.value,null)"><select onchange="Pos.lineDisc(' + i + ',null,this.value)"><option value="p"' + (l.dt !== 'a' ? ' selected' : '') + '>٪</option><option value="a"' + (l.dt === 'a' ? ' selected' : '') + '>مبلغ</option></select></div></td>' +
+        '<td style="font-weight:700">' + (cr && cr.disc > 0 ? '<s style="color:#94a3b8;font-weight:400">' + fmt(cr.gross) + '</s><br>' + fmt(cr.final) : fmt(l.qty * u.price)) + '</td><td><button class="x" title="حذف" onclick="Pos.del(' + i + ')">✕</button></td></tr>';
     }).join('');
-    c.innerHTML = custBar() + (S.cart.length ? '<table class="pos-cart"><thead><tr><th>المنتج</th><th>الوحدة</th><th>الكمية</th><th>الإجمالي</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' : '<div class="pos-empty">السلة فارغة</div>') +
-      '<div class="pos-tot">' + (t.rate ? '<div class="r"><span>قبل الضريبة</span><span>' + fmt(t.sub) + '</span></div><div class="r"><span>ضريبة ' + t.rate + '%</span><span>' + fmt(t.tax) + '</span></div>' : '') +
+    c.innerHTML = custBar() + (S.cart.length ? '<table class="pos-cart"><thead><tr><th>المنتج</th><th>الوحدة</th><th>الكمية</th><th>خصم</th><th>الإجمالي</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' + (S.cart.length ? '<div class="pos-d" style="margin-top:8px"><span style="font-size:13px;color:#334155">خصم الفاتورة:</span><input type="number" min="0" step="any" value="' + (curTab().idv || '') + '" placeholder="0" onchange="Pos.invDisc(this.value,null)"><select onchange="Pos.invDisc(null,this.value)"><option value="p"' + (curTab().idt !== 'a' ? ' selected' : '') + '>٪</option><option value="a"' + (curTab().idt === 'a' ? ' selected' : '') + '>مبلغ</option></select></div>' : '') : '<div class="pos-empty">السلة فارغة</div>') +
+      '<div class="pos-tot">' + (t.disc > 0 ? '<div class="r"><span>قبل الخصم</span><span>' + fmt(t.gross) + '</span></div><div class="r" style="color:#b91c1c"><span>الخصم (' + t.eff.toFixed(1).replace('.0', '') + '%)</span><span>-' + fmt(t.disc) + '</span></div>' : '') + (t.rate ? '<div class="r"><span>قبل الضريبة</span><span>' + fmt(t.sub) + '</span></div><div class="r"><span>ضريبة ' + t.rate + '%</span><span>' + fmt(t.tax) + '</span></div>' : '') +
       '<div class="r g"><span>الإجمالي</span><span>' + fmt(t.total) + '</span></div></div>' +
       warnBox() +
       '<button class="pos-pay" ' + (S.cart.length && !warnings().block.length ? '' : 'disabled') + ' onclick="Pos.payDialog()">💳 الدفع (F9)</button>' +
@@ -354,17 +380,18 @@
     if (S.busy) return; var pin = $('pPin') ? $('pPin').value : null; S.busy = true; $('pGo').disabled = true; $('pErr').innerHTML = '';
     var v = payVals(), payments = [];
     Object.keys(v).forEach(function (k) { var r = document.querySelector('.pRef[data-m="' + k + '"]'); payments.push({ method: k, amount: v[k], reference: r ? r.value : null }); });
-    var lines = S.cart.map(function (l) { var it = lineItem(l); return { item_code: it.code, unit_name: it.units[l.u].name, qty: l.qty }; });
+    var lines = S.cart.map(function (l) { var it = lineItem(l); return { item_code: it.code, unit_name: it.units[l.u].name, qty: l.qty, discount_pct: l.dt !== 'a' ? (parseFloat(l.dv) || 0) : 0, discount_amount: l.dt === 'a' ? (parseFloat(l.dv) || 0) : 0 }; });
+    var tb = curTab();
     try {
-      var sale = await window.api('POST', '/api/pos/sales', { session_id: S.session.id, lines: lines, payments: payments, customer_code: S.cust ? S.cust.code : null, override_pin: pin || null });
-      if (S.tabs.length > 1) { S.tabs.splice(S.cur, 1); S.cur = Math.max(0, S.cur - 1); } else { S.cart = []; S.cust = null; }
+      var sale = await window.api('POST', '/api/pos/sales', { session_id: S.session.id, lines: lines, payments: payments, customer_code: S.cust ? S.cust.code : null, discount_pct: tb.idt !== 'a' ? (parseFloat(tb.idv) || 0) : 0, discount_amount: tb.idt === 'a' ? (parseFloat(tb.idv) || 0) : 0, override_pin: pin || null });
+      if (S.tabs.length > 1) { S.tabs.splice(S.cur, 1); S.cur = Math.max(0, S.cur - 1); } else { S.cart = []; S.cust = null; curTab().idv = 0; }
       S.lastSale = sale; S.busy = false;
       S.session = await window.api('GET', '/api/pos/sessions/current');
       loadCatalog(true).catch(function () { });
       showReceipt(sale, true); var p = panel('pos_start'); if (p) renderCashier(p);
     } catch (e) {
       S.busy = false; $('pGo').disabled = false; var m = String(e.message || e);
-      if (m.indexOf('CREDIT_LIMIT') >= 0 || m.indexOf('BELOW_') >= 0 || m.indexOf('رمز اعتماد') >= 0) {
+      if (m.indexOf('CREDIT_LIMIT') >= 0 || m.indexOf('BELOW_') >= 0 || m.indexOf('DISCOUNT') >= 0 || m.indexOf('رمز اعتماد') >= 0) {
         var had = $('pPin') ? $('pPin').value : '';
         $('pErr').innerHTML = '<div class="pos-err">' + esc(m.replace(/\[[A-Z_]+\]/g, '').trim()) + '</div><div class="pos-f"><label>رمز اعتماد المدير</label><input id="pPin" type="password" autocomplete="off" value="' + esc(had) + '"></div>' +
           '<div class="pos-hint">اطلب من المدير إدخال رمزه ثم اضغط إتمام البيع مجدداً.</div>';
@@ -376,9 +403,9 @@
   function receiptHtml(sale) {
     var d = new Date(sale.created_at || Date.now());
     return '<div class="rcpt"><h4>LEGEND D</h4><div style="text-align:center">إيصال بيع ' + esc(sale.sale_no) + '</div><div style="text-align:center">' + d.toLocaleString('ar-EG') + '</div><div class="l"></div>' +
-      '<table>' + sale.lines.map(function (l) { return '<tr><td colspan="3"><b>' + esc(l.name) + '</b></td></tr><tr><td>' + qfmt(l.qty) + ' ' + esc(l.unit_name) + ' × ' + fmt(l.unit_price) + '</td><td></td><td style="text-align:left">' + fmt(l.line_total) + '</td></tr>'; }).join('') + '</table><div class="l"></div>' +
+      '<table>' + sale.lines.map(function (l) { return '<tr><td colspan="3"><b>' + esc(l.name) + '</b></td></tr><tr><td>' + qfmt(l.qty) + ' ' + esc(l.unit_name) + ' × ' + fmt(l.unit_price) + '</td><td></td><td style="text-align:left">' + fmt(l.line_total + (l.discount || 0)) + '</td></tr>' + (l.discount ? '<tr><td>خصم</td><td></td><td style="text-align:left">-' + fmt(l.discount) + '</td></tr>' : ''); }).join('') + '</table><div class="l"></div>' +
       '<table>' + (sale.tax_amount ? '<tr><td>قبل الضريبة</td><td style="text-align:left">' + fmt(sale.subtotal) + '</td></tr><tr><td>الضريبة</td><td style="text-align:left">' + fmt(sale.tax_amount) + '</td></tr>' : '') +
-      '<tr><td><b>الإجمالي</b></td><td style="text-align:left"><b>' + fmt(sale.total) + '</b></td></tr>' +
+      (sale.discount_amount ? '<tr><td>إجمالي الخصم</td><td style="text-align:left">-' + fmt(sale.discount_amount) + '</td></tr>' : '') + '<tr><td><b>الإجمالي</b></td><td style="text-align:left"><b>' + fmt(sale.total) + '</b></td></tr>' +
       sale.payments.map(function (p) { return '<tr><td>' + esc(p.label) + '</td><td style="text-align:left">' + fmt(p.received) + '</td></tr>'; }).join('') +
       (sale.change ? '<tr><td>الباقي</td><td style="text-align:left">' + fmt(sale.change) + '</td></tr>' : '') + '</table><div class="l"></div>' +
       (sale.credit_amount > 0 ? '<table><tr><td>العميل</td><td style="text-align:left">' + esc(sale.customer_name) + '</td></tr><tr><td><b>آجل على الحساب</b></td><td style="text-align:left"><b>' + fmt(sale.credit_amount) + '</b></td></tr>' +
@@ -510,7 +537,7 @@
     $('rtBody').innerHTML = '<div class="pos-sum"><div class="r"><span>العملية</span><b>' + esc(x.sale_no) + ' — ' + esc(x.inv_number) + '</b></div><div class="r"><span>العميل</span><b>' + esc(x.customer_name) + '</b></div><div class="r"><span>الإجمالي</span><b>' + fmt(x.total) + '</b></div>' +
       x.payments.map(function (p) { return '<div class="r"><span>' + esc(p.label) + '</span><span>' + fmt(p.amount) + '</span></div>'; }).join('') + (x.credit_amount ? '<div class="r"><span>آجل</span><span class="pos-bad">' + fmt(x.credit_amount) + '</span></div>' : '') + '</div>' +
       '<table class="pos-tbl"><thead><tr><th>الصنف</th><th>الوحدة</th><th>المباع</th><th>مرتجع سابق</th><th>يُرجَع الآن</th></tr></thead><tbody>' + x.lines.map(function (l, k) {
-        return '<tr><td>' + esc(l.name) + '</td><td>' + esc(l.unit_name) + ' × ' + fmt(l.unit_price) + '</td><td>' + qfmt(l.unit_qty) + '</td><td>' + qfmt(l.returned_qty) + '</td><td>' + (l.returnable_qty > 0 ? '<input class="rtA" data-k="' + k + '" type="number" min="0" max="' + l.returnable_qty + '" step="any" style="width:80px"> <button class="pos-btn" style="padding:2px 8px" onclick="Pos.rtAll(' + k + ')">الكل</button>' : '—') + '</td></tr>';
+        return '<tr><td>' + esc(l.name) + '</td><td>' + esc(l.unit_name) + ' × ' + fmt(l.unit_price) + (l.discount ? '<div style="font-size:11px;color:#b91c1c">خصم ' + fmt(l.discount) + '</div>' : '') + '</td><td>' + qfmt(l.unit_qty) + '</td><td>' + qfmt(l.returned_qty) + '</td><td>' + (l.returnable_qty > 0 ? '<input class="rtA" data-k="' + k + '" type="number" min="0" max="' + l.returnable_qty + '" step="any" style="width:80px"> <button class="pos-btn" style="padding:2px 8px" onclick="Pos.rtAll(' + k + ')">الكل</button>' : '—') + '</td></tr>';
       }).join('') + '</tbody></table>' +
       '<div class="pos-f"><label>صرف المبلغ</label><select id="rtMethod" style="flex:1;padding:8px;border:1px solid #cbd5e1;border-radius:10px" onchange="Pos.rtMethod()">' + (isCash ? '' : '<option value="">— تخفيض رصيد العميل (بلا صرف) —</option>') +
       ms.map(function (m) { return '<option value="' + esc(m.code) + '" data-ref="' + (m.requires_reference ? 1 : 0) + '">' + esc(m.name) + '</option>'; }).join('') + '</select></div>' +
@@ -633,6 +660,8 @@
         '<div style="margin-top:8px"><a href="#" onclick="activateTab(\'payment_methods\');return false">إدارة طرق الدفع والحسابات ←</a></div></div>' +
         '<div class="pos-f"><label>ضريبة المبيعات</label><select id="psTax"><option value="">— بدون ضريبة —</option>' + cfg.tax_types.map(function (t) { return '<option value="' + esc(t.code) + '"' + (t.code === s.tax_type ? ' selected' : '') + '>' + esc(t.name) + ' (' + t.rate + '%)</option>'; }).join('') + '</select></div>' +
         '<div class="pos-f"><label>أسعار البيع</label><select id="psTm"><option value="inclusive"' + (s.tax_method !== 'exclusive' ? ' selected' : '') + '>شاملة الضريبة (المعتاد في التجزئة)</option><option value="exclusive"' + (s.tax_method === 'exclusive' ? ' selected' : '') + '>غير شاملة — الضريبة تُضاف</option></select></div>' +
+        '<div class="pos-f"><label>أعلى خصم بلا اعتماد %</label><input id="psDf" type="number" min="0" max="100" step="any" value="' + esc(s.discount_free_pct || 0) + '"></div>' +
+        '<div class="pos-f"><label>خصم يتجاوز هذا الحد</label><select id="psDp">' + POLS.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === s.discount_policy ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
         '<div class="pos-f"><label>إلغاء بيع من الكاشير</label><select id="psVoid">' + POLS.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === s.void_policy ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
         '<div class="pos-f"><label>مرتجع من الكاشير</label><select id="psRet">' + POLS.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === s.return_policy ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
         '<div class="pos-f"><label>البيع أقل من التكلفة</label><select id="psBc">' + POLS.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === s.below_cost_policy ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
@@ -647,7 +676,7 @@
   async function saveSettings() {
     var v = function (id) { return $(id).value; };
     try {
-      var body = { tax_type: v('psTax'), tax_method: v('psTm'), warehouse_id: v('psWh'), below_cost_policy: v('psBc'), below_last_policy: v('psBl'), void_policy: v('psVoid'), return_policy: v('psRet') }, pin = v('psPin').trim();
+      var body = { tax_type: v('psTax'), tax_method: v('psTm'), warehouse_id: v('psWh'), below_cost_policy: v('psBc'), below_last_policy: v('psBl'), void_policy: v('psVoid'), return_policy: v('psRet'), discount_policy: v('psDp'), discount_free_pct: String(v('psDf') || 0) }, pin = v('psPin').trim();
       if (pin === '-') body.override_pin = ''; else if (pin) body.override_pin = pin;
       await window.api('PUT', '/api/pos/settings', body);
       await openSettings(); $('psMsg').innerHTML = '<div class="pos-sum pos-ok">✔ تم الحفظ</div>';
@@ -700,10 +729,12 @@
   }
   window.Pos = {
     openSession: openSession, add: function (ix, u) { addToCart(S.catalog[ix], u, 1); var q = $('posQ'); if (q) { q.value = ''; q.focus(); } S.q = ''; S.results = []; renderResults(); },
+    lineDisc: function (i, v, t) { var l = S.cart[i]; if (!l) return; if (v !== null) l.dv = Math.max(0, parseFloat(v) || 0); if (t) l.dt = t; renderCart(); },
+    invDisc: function (v, t) { var tb = curTab(); if (v !== null) tb.idv = Math.max(0, parseFloat(v) || 0); if (t) tb.idt = t; renderCart(); },
     unit: function (i, k) { S.cart[i].u = parseInt(k, 10); renderCart(); },
     qty: function (i, v) { v = parseFloat(v); if (!(v > 0)) { S.cart.splice(i, 1); } else S.cart[i].qty = v; renderCart(); },
     del: function (i) { S.cart.splice(i, 1); renderCart(); },
-    clear: function () { if (S.cart.length && confirm('مسح كل السلة؟')) { S.cart = []; renderCart(); } },
+    clear: function () { if (S.cart.length && confirm('مسح كل السلة؟')) { S.cart = []; curTab().idv = 0; renderCart(); } },
     payDialog: payDialog, fill: fill, confirmPay: confirmPay, closeModal: closeModal, print: printReceipt,
     returns: returns, rtPick: rtPick, rtMethod: rtMethod, rtAll: rtAll, rtDo: rtDo, rtVoid: rtVoid, printRet: printReturn,
     settle: settle, stMethod: stMethod, stFull: stFull, doSettle: doSettle,

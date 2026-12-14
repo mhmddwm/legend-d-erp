@@ -41,6 +41,7 @@ class PosSale(Base):
     total = Column(Numeric(18, 2), nullable=False, default=0)
     received = Column(Numeric(18, 2), nullable=False, default=0)      # ما استلمه الكاشير فعلياً
     change_amount = Column(Numeric(18, 2), nullable=False, default=0)
+    discount_amount = Column(Numeric(18, 2), nullable=False, default=0)   # إجمالي الخصم (سطور + فاتورة)
     credit_amount = Column(Numeric(18, 2), nullable=False, default=0)   # الجزء الآجل على العميل
     due_date = Column(Date)
     approved_by = Column(String(80))
@@ -66,7 +67,8 @@ class PosSaleLine(Base):
     unit_factor = Column(Numeric(18, 4), nullable=False, default=1)   # كم وحدة أساسية في هذه الوحدة
     unit_qty = Column(Numeric(18, 4), nullable=False)
     unit_price = Column(Numeric(18, 4), nullable=False)
-    line_total = Column(Numeric(18, 2), nullable=False)
+    discount_amount = Column(Numeric(18, 2), nullable=False, default=0)   # خصم السطر + نصيبه من خصم الفاتورة
+    line_total = Column(Numeric(18, 2), nullable=False)                   # الصافي بعد الخصم
 
 
 class PosPayment(Base):
