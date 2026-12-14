@@ -2185,31 +2185,43 @@ html[dir="ltr"] .brand-center{direction:ltr;}
   </div>
 
   <div class="formcard" id="itemFormBox" style="display:none">
-    <h3 id="itemFormTitle">إضافة منتج</h3>
+    <h3 id="itemFormTitle" class="item-form-title">إضافة منتج</h3>
     <input type="hidden" id="itemEditCode">
-    <div class="frow">
-<div class="field"><label>إسم المنتج عربي</label><input id="itemName"></div>
-<div class="field"><label>إسم المنتج انجليزي</label><input id="itemNameEn"></div>
-<div class="field"><label>الرقم التسلسلي SKU</label><input id="itemCode"></div>
-<div class="field"><label>وصف المنتج</label><textarea id="itemDesc"></textarea></div>
-<div class="field"><label>صورة المنتج</label><input id="itemImage" type="file"></div>
-<div class="field"><label>التصنيف *</label><select id="itemCategory"></select></div>
-<div class="field"><label>قالب الوحدات *</label><select id="itemUnit"></select></div>
-<div class="field"><label>الماركة</label><select id="itemBrand"><option value="">اختر الماركة</option></select></div>
-<div class="field"><label>المورد</label><select id="itemSupplier"><option value="">— بدون مورد افتراضي —</option></select></div>
-<div class="field"><label>كود المنتج عند المورد</label><input id="itemSupplierProductCode" placeholder="كود المنتج لدى المورد"></div>
+    <div class="frow item-frow">
+<div class="item-sec">① التعريف بالمنتج</div>
+<div class="item-img-pick" id="itemImgPick">
+  <div class="item-img-prev" id="itemImgPrev"><span>📷</span></div>
+  <div class="item-img-act">
+    <b>صورة المنتج</b>
+    <small>JPG أو PNG — تُصغَّر تلقائياً. اسحب صورة هنا أو اختر ملفاً.</small>
+    <div><button type="button" class="btn secondary" onclick="document.getElementById('itemImage').click()">اختيار صورة</button>
+    <button type="button" class="btn secondary" id="itemImgRm" style="display:none" onclick="ItemPage.pickRemove()">إزالة</button></div>
+    <input id="itemImage" type="file" accept="image/*" style="display:none">
+  </div></div>
+<div class="field"><label>اسم المنتج (عربي) *</label><input id="itemName"></div>
+<div class="field"><label>اسم المنتج (إنجليزي)</label><input id="itemNameEn"></div>
+<div class="field"><label>كود الصنف (SKU) *</label><input id="itemCode"></div>
 <div class="field"><label>الباركود</label><input id="itemBarcode"></div>
 <div class="field"><label>كود الكاشير <small style="color:#64748b">(اختياري)</small></label><input id="itemCashierCode" maxlength="30" autocomplete="off" placeholder="للأصناف بلا باركود — حروف وأرقام" title="يكتبه الكاشير في نقاط البيع لبيع الصنف بدون باركود. اتركه فارغاً إن لم تحتجه."></div>
-<div class="field"><label>سعر الشراء</label><input id="itemCost" type="number"></div>
-<div class="field"><label>سعر البيع</label><input id="itemPrice" type="number"></div>
-<div class="field"><label>قوائم الأسعار (قريباً)</label><input id="itemPriceLists" disabled placeholder="سيُفعَّل في مرحلة لاحقة"></div>
-<div class="field"><label>الكمية الافتتاحية</label><input id="itemOpenQty" type="number"></div>
-<div class="field"><label>المستودع (مكان التخزين)</label><select id="itemWarehouse" onchange="onItemWarehouseChange()"><option value="">— بدون تحديد —</option></select></div>
-<div class="field"><label>الموقع الفرعي (رف/منطقة)</label><select id="itemLocation"><option value="">— بدون تحديد —</option></select></div>
+<div class="field item-wide"><label>وصف المنتج</label><textarea id="itemDesc"></textarea></div>
+<div class="item-sec">② التصنيف والتوريد</div>
+<div class="field"><label>التصنيف *</label><select id="itemCategory"></select></div>
+<div class="field"><label>الماركة</label><select id="itemBrand"><option value="">اختر الماركة</option></select></div>
+<div class="field"><label>قالب الوحدات *</label><select id="itemUnit"></select></div>
+<div class="field"><label>المورد الافتراضي</label><select id="itemSupplier"><option value="">— بدون مورد افتراضي —</option></select></div>
+<div class="field"><label>كود المنتج عند المورد</label><input id="itemSupplierProductCode" placeholder="كود المنتج لدى المورد"></div>
+<div class="item-sec">③ الأسعار والتكلفة</div>
+<div class="field"><label>سعر الشراء (التكلفة)</label><input id="itemCost" type="number"></div>
+<div class="field"><label>سعر البيع (للوحدة الصغرى)</label><input id="itemPrice" type="number"></div>
 <div class="field"><label>متوسط التكلفة الحالي</label><input id="itemAvgPrice" type="number" disabled placeholder="يُحسب تلقائياً (متوسط مرجّح)"></div>
 <div class="field"><label>آخر سعر شراء</label><input id="itemLastPurchase" type="number" disabled placeholder="يُحسب تلقائياً من فواتير الشراء"></div>
-<div class="field"><label>الحد الأدنى للطلب</label><input id="itemReorder" type="number"></div>
-<div class="field"><label>الحالة</label><select id="itemStatus"><option value="active">تنشيط</option><option value="paused">ايقاف</option><option value="inactive">غير نشط</option></select></div>
+<div class="field" style="display:none"><label>قوائم الأسعار (قريباً)</label><input id="itemPriceLists" disabled placeholder="سيُفعَّل في مرحلة لاحقة"></div>
+<div class="item-sec">④ المخزون والحالة</div>
+<div class="field"><label>الكمية الافتتاحية</label><input id="itemOpenQty" type="number"></div>
+<div class="field"><label>المستودع الافتراضي</label><select id="itemWarehouse" onchange="onItemWarehouseChange()"><option value="">— بدون تحديد —</option></select></div>
+<div class="field"><label>الرف / المنطقة</label><select id="itemLocation"><option value="">— بدون تحديد —</option></select></div>
+<div class="field"><label>حد إعادة الطلب</label><input id="itemReorder" type="number"></div>
+<div class="field"><label>حالة المنتج</label><select id="itemStatus"><option value="active">نشط</option><option value="paused">موقوف مؤقتاً</option><option value="inactive">غير نشط</option></select></div>
 </div>
 <button type="button" class="btn" id="itemSubmitBtn" onclick="submitItem()">حفظ</button>
 <button type="button" class="btn secondary" id="itemCancelBtn" onclick="cancelItemEdit()" style="display:none">إلغاء</button>
@@ -8244,5 +8256,6 @@ input,select,textarea,button,table{font-family:inherit!important;}
 <script src="unit_templates_ext.js?v=20261216"></script>
 <script src="categories_ext.js?v=20261215"></script>
 <script src="stockmoves_ext.js?v=20261214"></script>
+<script src="product_page.js?v=20261230"></script>
 </body>
 </html>

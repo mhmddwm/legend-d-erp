@@ -1161,6 +1161,123 @@ def item_stock_card(code: str, db: Session = Depends(get_db)):
     }
 
 
+_SALE_MOVES = ("بيع", "تسليم بضاعة")
+
+
+class ItemImageIn(BaseModel):
+    data_url: Optional[str] = None      # None/"" = حذف الصورة
+
+
+@router.put("/{code}/image")
+def set_item_image(code: str, payload: ItemImageIn, db: Session = Depends(get_db)):
+    item = db.query(Item).filter(Item.code == code).first()
+    if not item:
+        raise HTTPException(404, "الصنف غير موجود")
+    d = (payload.data_url or "").strip()
+    if d:
+        if not re.match(r"^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$", d):
+            raise HTTPException(400, "صيغة الصورة غير مدعومة (JPG أو PNG أو WEBP فقط)")
+        if len(d) > 700_000:
+            raise HTTPException(400, "حجم الصورة كبير — صغّرها قبل الرفع")
+    item.image_data = d or None
+    db.commit()
+    return {"ok": True, "has_image": bool(d)}
+
+
+@router.get("/{code}/overview")
+def item_overview(code: str, db: Session = Depends(get_db)):
+    """لوحة معلومات المنتج: المتاح، المباع، مبيعات آخر 30 يوماً، أيام التغطية، الهامش، المستودعات،
+    ومؤشرات جاهزة للقراءة السريعة. سجل الحركات الكامل برصيد جارٍ في /{code}/card."""
+    from datetime import timedelta
+    from app.models.models import SalesInvoice, SalesInvoiceLine
+    item = db.query(Item).filter(Item.code == code).first()
+    if not item:
+        raise HTTPException(404, "الصنف غير موجود")
+    today = date_type.today()
+    since = today - timedelta(days=29)
+    moves = db.query(StockMove).filter(StockMove.item_id == item.id).order_by(StockMove.move_date.asc(), StockMove.id.asc()).all()
+    sold_total = sold30 = returns_total = 0.0
+    daily = {(since + timedelta(days=i)).isoformat(): 0.0 for i in range(30)}
+    last_sale = last_purchase = None
+    last_purchase_cost = None
+    received_total = 0.0
+    for m in moves:
+        q = float(m.qty or 0)
+        t = m.move_type or ""
+        if t in _SALE_MOVES and q < 0:
+            sold_total += -q
+            last_sale = m.move_date
+            if m.move_date >= since:
+                sold30 += -q
+                daily[m.move_date.isoformat()] = daily.get(m.move_date.isoformat(), 0.0) + (-q)
+        elif t == "مرتجع مبيعات" and q > 0:
+            returns_total += q
+            if m.move_date >= since:
+                sold30 -= q
+                daily[m.move_date.isoformat()] = daily.get(m.move_date.isoformat(), 0.0) - q
+        elif t.startswith("استلام مشتريات") and q > 0:
+            received_total += q
+            last_purchase, last_purchase_cost = m.move_date, float(m.unit_cost or 0)
+    sold_net = max(sold_total - returns_total, 0.0)
+    sold30 = max(sold30, 0.0)
+    rev30 = db.query(func.coalesce(func.sum(SalesInvoiceLine.qty * SalesInvoiceLine.unit_price), 0)).join(
+        SalesInvoice, SalesInvoice.inv_number == SalesInvoiceLine.inv_number).filter(
+        SalesInvoiceLine.item_id == item.id, SalesInvoice.status != "cancelled", SalesInvoice.inv_date >= since).scalar()
+    rev30 = round(float(rev30 or 0), 2)
+    qty = float(item.qty or 0)
+    avg = float(item.avg_cost or 0)
+    price = float(item.price or 0)
+    reorder = float(item.reorder_level or 0)
+    per_day = sold30 / 30.0
+    cover = round(qty / per_day, 1) if per_day > 0 and qty > 0 else None
+    margin = round((price - avg) / price * 100, 1) if price > 0 and avg > 0 else None
+    # مؤشرات (kind: good|warn|bad|info)
+    ind = []
+    if qty < 0:
+        ind.append({"kind": "bad", "label": "رصيد سالب", "hint": "راجع حركات الصنف — قد يكون بيعٌ تم قبل التوريد."})
+    elif qty == 0:
+        ind.append({"kind": "bad", "label": "نفد من المخزون", "hint": "الكمية المتاحة صفر."})
+    elif reorder > 0 and qty <= reorder:
+        ind.append({"kind": "warn", "label": "تحت حد إعادة الطلب", "hint": f"المتاح {qty:g} وحد الطلب {reorder:g}."})
+    else:
+        ind.append({"kind": "good", "label": "مخزون كافٍ", "hint": ""})
+    if cover is not None:
+        ind.append({"kind": "bad" if cover < 7 else "warn" if cover < 15 else "good", "label": f"يكفي {cover:g} يوماً",
+                    "hint": "بمعدل بيع آخر 30 يوماً."})
+    if sold30 == 0 and qty > 0:
+        idle = (today - last_sale).days if last_sale else None
+        ind.append({"kind": "warn", "label": "راكد — لا مبيعات 30 يوماً" if idle is None or idle > 30 else "بلا مبيعات 30 يوماً",
+                    "hint": f"آخر بيع قبل {idle} يوماً." if idle is not None else "لم يُبَع من قبل."})
+    if margin is not None:
+        ind.append({"kind": "bad" if margin < 0 else "warn" if margin < 10 else "good", "label": f"هامش الربح {margin:g}%",
+                    "hint": "من سعر البيع ومتوسط التكلفة."})
+    elif price > 0 and avg == 0:
+        ind.append({"kind": "warn", "label": "بلا تكلفة", "hint": "متوسط التكلفة صفر — لا يمكن حساب الهامش."})
+    wh = {w.id: f"{w.code} — {w.name}" for w in db.query(Warehouse).all()}
+    stocks = [{"warehouse": wh.get(ws.warehouse_id, str(ws.warehouse_id)), "qty": float(ws.quantity or 0)}
+              for ws in db.query(WarehouseStock).filter(WarehouseStock.item_id == item.id).all() if float(ws.quantity or 0) != 0]
+    wh_total = round(sum(s["qty"] for s in stocks), 4)
+    cat = db.query(Category).filter(Category.code == item.category_code).first() if item.category_code else None
+    brand = db.query(Brand).filter(Brand.code == item.brand_code).first() if item.brand_code else None
+    sup = db.query(Supplier).filter(Supplier.code == item.supplier_code).first() if item.supplier_code else None
+    return {
+        "code": item.code, "name": item.name, "name_en": item.name_en, "unit": item.unit, "unit_template": item.unit_template,
+        "status": item.status, "barcode": item.barcode, "cashier_code": item.cashier_code, "description": item.description,
+        "category": cat.name_ar if cat else None, "brand": brand.name_ar if brand else None,
+        "supplier": f"{sup.code} — {sup.name}" if sup else None, "supplier_item_code": item.supplier_item_code,
+        "image": item.image_data,
+        "qty": qty, "stock_value": round(qty * avg, 2), "avg_cost": avg, "price": price, "default_cost": float(item.default_cost or 0),
+        "unit_sale_prices": item.unit_sale_prices, "reorder_level": reorder, "margin_pct": margin,
+        "last_purchase_cost": last_purchase_cost, "last_purchase_date": str(last_purchase) if last_purchase else None,
+        "last_sale_date": str(last_sale) if last_sale else None,
+        "sold_total": round(sold_net, 4), "received_total": round(received_total, 4),
+        "sold_30": round(sold30, 4), "revenue_30": rev30, "per_day_30": round(per_day, 3), "cover_days": cover,
+        "daily_30": [{"date": d, "qty": round(v, 4)} for d, v in daily.items()],
+        "warehouses": stocks, "warehouses_total": wh_total, "warehouses_match": abs(wh_total - qty) <= 0.0001,
+        "indicators": ind,
+    }
+
+
 # ============================================================
 # STOCK MOVES
 # ============================================================
