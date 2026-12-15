@@ -135,39 +135,33 @@ async function api(method, path, body){
 async function loadAll(){
 
 const bar = document.getElementById('apiStatusBar');
+{ const eb=document.getElementById('apiErrorBanner'); if(eb) eb.remove(); }
 
 console.log("بدء تحميل البيانات...");
 
 
 async function safeLoad(name,url){
-
-try{
-
-const data = await api('GET',url);
-
-
-
-return data;
-
-}
-catch(e){
-
-console.warn("تعذر تحميل "+name, e.message);
-if(name==="الأصناف"||name==="قوالب الوحدات"){
+  let lastErr=null;
+  for(let attempt=0; attempt<3; attempt++){
+    try{
+      const data = await api('GET',url);
+      return data;
+    }catch(e){
+      lastErr=e;
+      if(/not found/i.test(String(e&&e.message))) return [];   // المسار غير موجود: لا فائدة من إعادة المحاولة ولا داعي للتنبيه
+      if(attempt<2) await new Promise(r=>setTimeout(r, 700*(attempt+1)));   // إعادة المحاولة (إقلاع Render البارد / ازدحام الاتصالات)
+    }
+  }
+  console.warn("تعذر تحميل "+name, lastErr && lastErr.message);
   try{
     let b=document.getElementById("apiErrorBanner");
     if(!b){b=document.createElement("div");b.id="apiErrorBanner";
       b.style.cssText="position:fixed;top:0;left:0;right:0;z-index:99999;background:#b91c1c;color:#fff;padding:8px 14px;font-size:14px;text-align:center;direction:rtl";
       document.body.appendChild(b);}
     b.dataset.fails=((b.dataset.fails||"")+"|"+name);
-    b.textContent="تعذر تحميل: "+[...new Set(b.dataset.fails.split("|").filter(Boolean))].join("، ")+" — "+e.message+" (غالباً هجرات قاعدة البيانات غير مطبَّقة: شغّل migrate.py status ثم apply)";
+    b.innerHTML="تعذر تحميل: "+[...new Set(b.dataset.fails.split("|").filter(Boolean))].join("، ")+" — "+String(lastErr&&lastErr.message||'').replace(/</g,'&lt;')+" <button onclick=\"loadAll()\" style=\"margin-inline-start:10px;border:0;border-radius:6px;padding:3px 12px;font:inherit;cursor:pointer\">إعادة المحاولة</button>";
   }catch(_){}
-}
-
-return [];
-
-}
-
+  return [];
 }
 
 
@@ -205,7 +199,12 @@ const __loads = [
   ["stockTransfersList", "تحويلات المستودعات", "/api/stock-transfers"],
   ["warehouseStockBalances", "رصيد المستودعات", "/api/warehouse-stock"]
 ];
-const __res = await Promise.all(__loads.map(function(x){ return safeLoad(x[1], x[2]); }));
+// بحد أقصى 5 طلبات متزامنة: الخطط المجانية (Render/Supabase) ترفض أو تُسقط الطلبات الزائدة فتظهر قوائم فارغة
+const __res = new Array(__loads.length);
+let __next = 0;
+await Promise.all(Array.from({length: Math.min(5, __loads.length)}, async function(){
+  while(__next < __loads.length){ const i = __next++; __res[i] = await safeLoad(__loads[i][1], __loads[i][2]); }
+}));
 const __set = {
   accounts: function(v){ accounts = v; }, branches: function(v){ branches = v; }, entries: function(v){ entries = v; },
   appUsers: function(v){ appUsers = v; }, costCenters: function(v){ costCenters = v; }, taxTypes: function(v){ taxTypes = v; },

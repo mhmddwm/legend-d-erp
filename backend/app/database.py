@@ -48,9 +48,14 @@ if IS_SQLITE:
     from sqlalchemy.pool import StaticPool
     engine = create_engine(DATABASE_URL, connect_args=connect_args, poolclass=StaticPool)
 else:
+    # حد معقول للاتصالات: Supabase المجاني يرفض الاتصالات الزائدة. الطلبات الزائدة تنتظر دورها بدل أن تفشل.
     engine = create_engine(
         DATABASE_URL,
         pool_pre_ping=True,
+        pool_size=int(os.getenv("DB_POOL_SIZE", "5")),
+        max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "3")),
+        pool_timeout=60,
+        pool_recycle=240,
         connect_args=connect_args
     )
 
