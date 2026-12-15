@@ -188,10 +188,12 @@ def opening_applied(db, customer_code: str) -> float:
                     .filter(CustomerReceipt.customer_code == customer_code, CustomerReceipt.status != "cancelled").scalar()), 2)
 
 
-def opening_outstanding(db, c) -> float:
+def opening_outstanding(db, c, applied=None) -> float:
     """المتبقي من الرصيد الافتتاحي المستحق على العميل (الرصيد الدائن لا يُسدَّد بسند قبض)."""
     ob = round(_f(c.opening_balance), 2)
-    return max(round(ob - opening_applied(db, c.code), 2), 0.0) if ob > 0 else 0.0
+    if ob <= 0:
+        return 0.0
+    return max(round(ob - (opening_applied(db, c.code) if applied is None else applied), 2), 0.0)
 
 
 def _opening_due(c):

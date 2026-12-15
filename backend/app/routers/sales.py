@@ -106,6 +106,38 @@ def calc_receivable(db: Session, customer_code: str) -> float:
     return float(opening or 0) + float(invoiced or 0) + float(services or 0) - float(returned or 0) - customer_receipts_total(db, customer_code)
 
 
+def bulk_receivables(db: Session):
+    """أرصدة كل العملاء + المقبوض من رصيدهم الافتتاحي في عدد ثابت من الاستعلامات
+    (بدل 6+ استعلامات لكل عميل). المنطق مطابق تماماً لـ calc_receivable."""
+    from collections import defaultdict
+    from app.models.service_catalog import ServiceInvoice
+    from app.models.receipts import CustomerReceipt, CustomerReceiptAllocation
+    from app.models.pos import PosSale
+    inv = dict(db.query(SalesInvoice.customer_code, func.coalesce(func.sum(SalesInvoice.total), 0))
+               .filter(SalesInvoice.status != "cancelled").group_by(SalesInvoice.customer_code).all())
+    ret = dict(db.query(SalesReturn.customer_code, func.coalesce(func.sum(SalesReturn.total), 0))
+               .filter(SalesReturn.status != "cancelled").group_by(SalesReturn.customer_code).all())
+    srv = dict(db.query(ServiceInvoice.party_code, func.coalesce(func.sum(ServiceInvoice.total), 0))
+               .filter(ServiceInvoice.direction == "sales", ServiceInvoice.status == "posted", ServiceInvoice.payment_method == "credit")
+               .group_by(ServiceInvoice.party_code).all())
+    rec = dict(db.query(CustomerReceipt.customer_code, func.coalesce(func.sum(CustomerReceipt.amount), 0))
+               .filter(CustomerReceipt.status != "cancelled").group_by(CustomerReceipt.customer_code).all())
+    opn = dict(db.query(CustomerReceipt.customer_code, func.coalesce(func.sum(CustomerReceipt.opening_amount), 0))
+               .filter(CustomerReceipt.status != "cancelled").group_by(CustomerReceipt.customer_code).all())
+    alloc_inv = {r[0] for r in db.query(CustomerReceiptAllocation.inv_number).distinct().all()}
+    legacy = defaultdict(float)
+    for code, inv_no, total in db.query(PosSale.customer_code, PosSale.inv_number, PosSale.total).filter(
+            PosSale.status == "completed", PosSale.receipt_entry_id.isnot(None), PosSale.customer_code.isnot(None)).all():
+        if inv_no not in alloc_inv:
+            legacy[code] += float(total or 0)
+    bal = {}
+    for c in db.query(Customer.code, Customer.opening_balance).all():
+        k = c[0]
+        paid = round(float(rec.get(k) or 0) + legacy.get(k, 0.0), 2)
+        bal[k] = float(c[1] or 0) + float(inv.get(k) or 0) + float(srv.get(k) or 0) - float(ret.get(k) or 0) - paid
+    return bal, {k: round(float(v or 0), 2) for k, v in opn.items()}
+
+
 # =========================================================
 # CUSTOMERS
 # =========================================================
@@ -118,13 +150,13 @@ def _parse_opening_date(v):
         raise HTTPException(400, "تاريخ الرصيد الافتتاحي غير صالح (YYYY-MM-DD)")
 
 
-def _customer_out(db, c, balance=None) -> "CustomerOut":
+def _customer_out(db, c, balance=None, applied=None) -> "CustomerOut":
     from app.routers.receipts import opening_outstanding
     return CustomerOut(
         code=c.code, name=c.name, phone=c.phone, email=c.email, notes=c.notes,
         account_code=c.account_code, payment_terms_days=c.payment_terms_days, credit_limit=float(c.credit_limit or 0),
         opening_balance=float(c.opening_balance or 0), opening_date=c.opening_date.isoformat() if c.opening_date else None,
-        opening_outstanding=opening_outstanding(db, c),
+        opening_outstanding=opening_outstanding(db, c, applied),
         is_active=c.is_active, receivable_balance=calc_receivable(db, c.code) if balance is None else balance,
     )
 
@@ -168,7 +200,8 @@ def _sync_customer_opening(db, c):
 
 @customer_router.get("", response_model=list[CustomerOut])
 def list_customers(db: Session = Depends(get_db)):
-    return [_customer_out(db, c) for c in db.query(Customer).order_by(Customer.code.asc()).all()]
+    bal, applied = bulk_receivables(db)
+    return [_customer_out(db, c, bal.get(c.code, 0.0), applied.get(c.code, 0.0)) for c in db.query(Customer).order_by(Customer.code.asc()).all()]
 
 
 @customer_router.post("", response_model=CustomerOut, status_code=201)

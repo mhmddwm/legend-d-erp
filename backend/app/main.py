@@ -7,6 +7,8 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import HTMLResponse
 
 
 from app.core.security import enforce_route_permission
@@ -60,6 +62,8 @@ _cors_origins = [
     o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",")
     if o.strip() and o.strip() != "*"
 ]
+app.add_middleware(GZipMiddleware, minimum_size=1024)   # ضغط الردود (JSON/JS/CSS) — يقلّل حجم النقل 70-85%
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
@@ -364,9 +368,50 @@ app.include_router(
 
 if FRONTEND_DIR.exists():
 
+    import hashlib
+    import re as _re
+
+    _asset_hash: dict = {}
+
+    def _file_hash(rel: str) -> str:
+        """بصمة محتوى الملف (تُخزَّن حسب وقت التعديل) — تتغير تلقائياً عند أي تعديل فيتحدّث المتصفح فوراً."""
+        p = FRONTEND_DIR / rel
+        try:
+            mt = p.stat().st_mtime_ns
+        except OSError:
+            return "0"
+        hit = _asset_hash.get(rel)
+        if hit and hit[0] == mt:
+            return hit[1]
+        h = hashlib.md5(p.read_bytes()).hexdigest()[:10]
+        _asset_hash[rel] = (mt, h)
+        return h
+
+    _ASSET_RE = _re.compile(r'(<script\s+src="|<link[^>]*href=")([^"/:?#][^"?#]*\.(?:js|css))(\?v=[^"]*)?(")')
+
+    def _index_html() -> str:
+        html = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
+        return _ASSET_RE.sub(lambda m: f'{m.group(1)}{m.group(2)}?v={_file_hash(m.group(2))}{m.group(4)}', html)
+
+    @app.get("/", include_in_schema=False)
+    @app.get("/index.html", include_in_schema=False)
+    def _serve_index():
+        # الصفحة نفسها لا تُخزَّن (لتلتقط أرقام الإصدارات الجديدة)، وملفاتها المُبصَّمة تُخزَّن طويلاً
+        return HTMLResponse(_index_html(), headers={"Cache-Control": "no-cache"})
+
+    class _Static(StaticFiles):
+        async def get_response(self, path, scope):
+            resp = await super().get_response(path, scope)
+            if resp.status_code == 200:
+                if b"v=" in (scope.get("query_string") or b"") and path.endswith((".js", ".css")):
+                    resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                else:
+                    resp.headers["Cache-Control"] = "no-cache"      # يُعاد التحقق (ETag) فيرجع 304 بلا تنزيل
+            return resp
+
     app.mount(
         "/",
-        StaticFiles(
+        _Static(
             directory=str(FRONTEND_DIR),
             html=True
         ),

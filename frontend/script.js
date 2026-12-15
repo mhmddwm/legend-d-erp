@@ -145,7 +145,7 @@ try{
 
 const data = await api('GET',url);
 
-console.log(name,data);
+
 
 return data;
 
@@ -175,170 +175,53 @@ return [];
 try{
 
 
-accounts = await safeLoad(
-"الحسابات",
-"/api/accounts"
-);
-branches = await safeLoad(
-  "الفروع",
- "/api/branches"
-);
-
-entries = await safeLoad(
-"القيود",
-"/api/journal"
-);
-
-
-appUsers = await safeLoad(
-"المستخدمون",
-"/api/users"
-);
-
-
-costCenters = await safeLoad(
-"مراكز التكلفة",
-"/api/cost-centers"
-);
-
-
-taxTypes = await safeLoad(
-"أنواع الضرائب",
-"/api/tax-types"
-);
-
-
-items = await safeLoad(
-"الأصناف",
-"/api/items"
-);
-// ملاحظة: أُزيل هنا دمج نسخة "items_cache" المحلية القديمة (وضع تجريبي
-// سابق قبل ربط الباك إند الحقيقي) — كان بيرجّع المنتجات المحذوفة فعلياً
-// من السيرفر لأنه كان يدمج الكاش المحلي فوق نتيجة السيرفر بلا شرط، حتى
-// لو تم حذف الصنف بنجاح. الباك إند الآن هو المصدر الوحيد للحقيقة.
-
-
-stockMoves = await safeLoad(
-"المخزون",
-"/api/stock-moves"
-);
-
-
-suppliers = await safeLoad(
-"الموردين",
-"/api/suppliers"
-);
+// تحميل كل القوائم بالتوازي (بدل التتابع) — يقلّل زمن الفتح كثيراً خصوصاً مع قاعدة بيانات بعيدة
+const __loads = [
+  ["accounts", "الحسابات", "/api/accounts"],
+  ["branches", "الفروع", "/api/branches"],
+  ["entries", "القيود", "/api/journal"],
+  ["appUsers", "المستخدمون", "/api/users"],
+  ["costCenters", "مراكز التكلفة", "/api/cost-centers"],
+  ["taxTypes", "أنواع الضرائب", "/api/tax-types"],
+  ["items", "الأصناف", "/api/items"],
+  ["stockMoves", "المخزون", "/api/stock-moves"],
+  ["suppliers", "الموردين", "/api/suppliers"],
+  ["purchaseOrders", "طلبات الشراء", "/api/purchase-orders"],
+  ["grns", "الاستلامات", "/api/grn"],
+  ["invoices", "الفواتير", "/api/purchase-invoices"],
+  ["returns_", "المرتجعات", "/api/purchase-returns"],
+  ["supplierPayments", "مدفوعات الموردين", "/api/supplier-payments"],
+  ["customers", "العملاء", "/api/customers"],
+  ["salesInvoices", "فواتير المبيعات", "/api/sales-invoices"],
+  ["salesOrders", "أوامر البيع", "/api/sales-orders"],
+  ["deliveryNotes", "أذون التسليم", "/api/delivery-notes"],
+  ["salesQuotes", "عروض أسعار البيع", "/api/sales-quotes"],
+  ["salesReturns", "مرتجعات المبيعات", "/api/sales-returns"],
+  ["warehouses", "المستودعات", "/api/warehouses"],
+  ["warehouseLocations", "مواقع المستودعات", "/api/warehouse-locations"],
+  ["categories", "تصنيفات الأصناف", "/api/categories"],
+  ["brands", "الماركات", "/api/brands"],
+  ["stockIssueRequests", "طلبات صرف المخزون", "/api/stock-issue-requests"],
+  ["stockTransfersList", "تحويلات المستودعات", "/api/stock-transfers"],
+  ["warehouseStockBalances", "رصيد المستودعات", "/api/warehouse-stock"]
+];
+const __res = await Promise.all(__loads.map(function(x){ return safeLoad(x[1], x[2]); }));
+const __set = {
+  accounts: function(v){ accounts = v; }, branches: function(v){ branches = v; }, entries: function(v){ entries = v; },
+  appUsers: function(v){ appUsers = v; }, costCenters: function(v){ costCenters = v; }, taxTypes: function(v){ taxTypes = v; },
+  items: function(v){ items = v; }, stockMoves: function(v){ stockMoves = v; }, suppliers: function(v){ suppliers = v; },
+  purchaseOrders: function(v){ purchaseOrders = v; }, grns: function(v){ grns = v; }, invoices: function(v){ invoices = v; },
+  returns_: function(v){ returns_ = v; }, supplierPayments: function(v){ supplierPayments = v; }, customers: function(v){ customers = v; },
+  salesInvoices: function(v){ salesInvoices = v; }, salesOrders: function(v){ salesOrders = v; }, deliveryNotes: function(v){ deliveryNotes = v; },
+  salesQuotes: function(v){ salesQuotes = v; }, salesReturns: function(v){ salesReturns = v; }, warehouses: function(v){ warehouses = v; },
+  warehouseLocations: function(v){ warehouseLocations = v; }, categories: function(v){ categories = v; }, brands: function(v){ brands = v; },
+  stockIssueRequests: function(v){ stockIssueRequests = v; }, stockTransfersList: function(v){ stockTransfersList = v; },
+  warehouseStockBalances: function(v){ warehouseStockBalances = v; }
+};
+__loads.forEach(function(x, i){ __set[x[0]](__res[i]); });
 // الخادم هو المصدر الوحيد لبيانات الموردين. النسخة المحلية القديمة (suppliers_cache)
 // تُرحَّل للخادم مرة واحدة ثم تُمسح — انظر migrateSuppliersCache.
 try{ await migrateSuppliersCache(); }catch(e){ console.warn('migrateSuppliersCache', e); }
-
-
-purchaseOrders = await safeLoad(
-"طلبات الشراء",
-"/api/purchase-orders"
-);
-
-
-grns = await safeLoad(
-"الاستلامات",
-"/api/grn"
-);
-
-
-invoices = await safeLoad(
-"الفواتير",
-"/api/purchase-invoices"
-);
-
-
-returns_ = await safeLoad(
-"المرتجعات",
-"/api/purchase-returns"
-);
-
-
-supplierPayments = await safeLoad(
-"مدفوعات الموردين",
-"/api/supplier-payments"
-);
-
-
-customers = await safeLoad(
-"العملاء",
-"/api/customers"
-);
-
-
-salesInvoices = await safeLoad(
-"فواتير المبيعات",
-"/api/sales-invoices"
-);
-
-
-salesOrders = await safeLoad(
-"أوامر البيع",
-"/api/sales-orders"
-);
-
-
-deliveryNotes = await safeLoad(
-"أذون التسليم",
-"/api/delivery-notes"
-);
-
-
-salesQuotes = await safeLoad(
-"عروض أسعار البيع",
-"/api/sales-quotes"
-);
-
-
-salesReturns = await safeLoad(
-"مرتجعات المبيعات",
-"/api/sales-returns"
-);
-
-
-warehouses = await safeLoad(
-"المستودعات",
-"/api/warehouses"
-);
-
-
-warehouseLocations = await safeLoad(
-"مواقع المستودعات",
-"/api/warehouse-locations"
-);
-
-
-categories = await safeLoad(
-"تصنيفات الأصناف",
-"/api/categories"
-);
-
-
-brands = await safeLoad(
-"الماركات",
-"/api/brands"
-);
-
-
-stockIssueRequests = await safeLoad(
-"طلبات صرف المخزون",
-"/api/stock-issue-requests"
-);
-
-
-stockTransfersList = await safeLoad(
-"تحويلات المستودعات",
-"/api/stock-transfers"
-);
-
-
-warehouseStockBalances = await safeLoad(
-"رصيد المستودعات",
-"/api/warehouse-stock"
-);
 
 
 
