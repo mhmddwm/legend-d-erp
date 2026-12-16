@@ -511,40 +511,88 @@
     } catch (e) { msg('تعذر تحليل الملف: ' + (e.message || e), false); }
   };
 
+  /* ---------- v61: شاشة انتظار + بطاقة نتيجة واضحة بعد الحفظ ---------- */
+  var busy = { el: null, t: 0, timer: null };
+  function showBusy(text) {
+    hideBusy();
+    var d = document.createElement('div'); d.id = 'itemImportBusy';
+    d.style.cssText = 'position:fixed;inset:0;background:rgba(15,39,66,.55);z-index:99999;display:flex;align-items:center;justify-content:center';
+    d.innerHTML = '<div style="background:#fff;border-radius:16px;padding:26px 34px;min-width:320px;max-width:90vw;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.35)">' +
+      '<div style="width:46px;height:46px;border:5px solid #dbeafe;border-top-color:#0b5db8;border-radius:50%;margin:0 auto 14px;animation:iibspin 1s linear infinite"></div>' +
+      '<style>@keyframes iibspin{to{transform:rotate(360deg)}}</style>' +
+      '<div style="font-weight:800;font-size:17px;color:#0f2742" id="iibText"></div>' +
+      '<div style="margin-top:8px;color:#64748b;font-size:13px">لا تُغلق الصفحة ولا تعمل تحديثاً — <b id="iibSec">0</b> ثانية</div>' +
+      '<div id="iibSlow" style="margin-top:10px;color:#b45309;font-size:12px;display:none">الخادم (النسخة المجانية) قد يستغرق دقيقة عند أول طلب، انتظر من فضلك.</div></div>';
+    document.body.appendChild(d); busy.el = d; busy.t = 0; byId('iibText').textContent = text;
+    busy.timer = setInterval(function () { busy.t++; var s = byId('iibSec'); if (s) s.textContent = busy.t; if (busy.t === 12) { var w = byId('iibSlow'); if (w) w.style.display = 'block'; } }, 1000);
+    window.addEventListener('beforeunload', guard);
+  }
+  function guard(e) { e.preventDefault(); e.returnValue = ''; }
+  function hideBusy() { if (busy.timer) clearInterval(busy.timer); busy.timer = null; if (busy.el && busy.el.parentNode) busy.el.parentNode.removeChild(busy.el); busy.el = null; window.removeEventListener('beforeunload', guard); }
+
+  function doneCard(o) {   // o: {kind:'ok'|'warn'|'err', title, lines:[], refresh:bool}
+    var old = byId('itemImportDone'); if (old) old.remove();
+    var col = o.kind === 'ok' ? ['#f0fdf4', '#86efac', '#166534', '✓'] : o.kind === 'warn' ? ['#fffbeb', '#fcd34d', '#92400e', '!'] : ['#fff1f2', '#fda4af', '#9f1239', '✕'];
+    var d = document.createElement('div'); d.id = 'itemImportDone';
+    d.style.cssText = 'margin:14px 0;padding:18px 20px;border-radius:14px;border:2px solid ' + col[1] + ';background:' + col[0] + ';color:' + col[2];
+    d.innerHTML = '<div style="display:flex;align-items:center;gap:12px"><span style="width:38px;height:38px;border-radius:50%;background:' + col[2] + ';color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:22px;font-weight:900">' + col[3] + '</span>' +
+      '<div style="font-size:18px;font-weight:900">' + esc(o.title) + '</div></div>' +
+      (o.lines || []).map(function (l) { return '<div style="margin-top:8px;font-size:14px">' + esc(l) + '</div>'; }).join('') +
+      (o.refresh ? '<div id="iidRefresh" style="margin-top:8px;font-size:13px;opacity:.85">⏳ جارٍ تحديث قائمة المنتجات في الخلفية…</div>' : '') +
+      '<div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">' +
+      '<button type="button" class="btn" id="iidBack">← الرجوع إلى المنتجات</button>' +
+      '<button type="button" class="btn secondary" id="iidAgain">⭱ استيراد ملف آخر</button></div>';
+    var anchor = byId('itemImportMsg'); anchor.parentNode.insertBefore(d, anchor);
+    byId('iidBack').onclick = function () { root.closeItemImport(); var t = byId('itemsBody'); if (t && t.scrollIntoView) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    byId('iidAgain').onclick = function () { d.remove(); var m = byId('itemImportMsg'); if (m) m.style.display = 'none'; state.failed = []; clearUi(); var f = byId('itemImportFile'); if (f) { f.value = ''; f.click(); } };
+    d.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  function refreshDone(okRefresh) { var r = byId('iidRefresh'); if (r) r.textContent = okRefresh ? '✓ تم تحديث قائمة المنتجات' : '⚠ تعذّر تحديث القائمة تلقائياً — اضغط Ctrl+F5 لرؤية المنتجات'; }
+
   root.commitItemImport = async function () {
     var a = state.analysis;
     if (!a.valid.length) { msg('لا توجد صفوف صحيحة للاستيراد. حل الأخطاء ثم أعد التحليل.', false); return; }
     var btn = byId('itemImportCommitBtn'); if (btn) btn.disabled = true;
-    var ok = 0, failed = [], opening = null;
-    msg('جاري حفظ ' + a.valid.length + ' منتج وترحيل الرصيد الافتتاحي في قيد واحد مجمّع...', true);
+    var old = byId('itemImportDone'); if (old) old.remove();
+    var ok = 0, failed = [], opening = null, res;
+    var m0 = byId('itemImportMsg'); if (m0) m0.style.display = 'none';
+    showBusy('جاري حفظ ' + a.valid.length + ' منتج وترحيل الرصيد الافتتاحي…');
     try {
       /* طلب واحد للملف كله: الخادم ينشئ الأصناف ثم قيدًا افتتاحيًا واحدًا بإجمالي الأرصدة (وليس قيدًا لكل صنف) */
-      var res = await root.api('POST', '/api/items/import-batch', {
+      res = await root.api('POST', '/api/items/import-batch', {
         source_name: (state.file && state.file.name) || 'ملف Excel',
         items: a.valid.map(function (it) { return it.payload; })
       });
-      ok = (res.created || []).length; opening = res.opening || null;
-      failed = (res.failed || []).map(function (f) {
-        var it = a.valid[f.index] || { rowNo: '-', payload: {} };
-        return { rowNo: it.rowNo, name: it.payload.name, reason: f.reason || 'خطأ غير معروف من الخادم' };
-      });
     } catch (e) {
-      msg('تعذر الاستيراد ولم يُحفظ شيء: ' + ((e && e.message) || 'خطأ غير معروف من الخادم'), false);
-      if (btn) btn.disabled = false; return;
+      /* انقطاع/خطأ: قد يكون الخادم حفظ فعلاً قبل انقطاع الرد — نتحقق من قائمة المنتجات قبل أن نقول "لم يُحفظ شيء" */
+      var reason = (e && e.message) || 'خطأ غير معروف من الخادم', found = 0;
+      try { await root.loadAll(); var list = root.items || (typeof items !== 'undefined' ? items : []) || [];
+        var codes = {}, names = {}; list.forEach(function (x) { codes[String(x.code)] = 1; names[String(x.name).trim()] = 1; });
+        a.valid.forEach(function (it) { var pc = it.payload && it.payload.code; if ((pc && codes[String(pc)]) || (!pc && names[String(it.payload.name).trim()])) found++; });
+      } catch (_) { found = -1; }
+      hideBusy(); if (btn) btn.disabled = false;
+      if (found > 0) doneCard({ kind: 'warn', title: 'وصل الحفظ جزئياً أو تم رغم انقطاع الرد', lines: ['وُجد ' + found + ' من ' + a.valid.length + ' منتج محفوظاً في النظام فعلاً.', 'السبب: ' + reason, 'لا تُعد الاستيراد بنفس الملف قبل مراجعة قائمة المنتجات حتى لا تتكرر الأصناف.'] });
+      else if (found === 0) doneCard({ kind: 'err', title: 'تعذّر الاستيراد ولم يُحفظ شيء', lines: ['راجعت قائمة المنتجات ولم أجد أيًّا من هذه الأصناف.', 'السبب: ' + reason, 'يمكنك الضغط على «استيراد المنتجات» لإعادة المحاولة.'] });
+      else doneCard({ kind: 'err', title: 'انقطع الاتصال ولا يمكن التأكد من الحفظ', lines: ['السبب: ' + reason, 'افتح قائمة المنتجات وتأكد قبل إعادة الاستيراد حتى لا تتكرر الأصناف.'] });
+      return;
     }
-    try { await root.loadAll(); } catch (e) { try { if (typeof root.renderItems === 'function') root.renderItems(); } catch (_) { /* ignore */ } }
-    var jr = opening ? ' — رُحِّل قيد افتتاحي واحد مجمّع بإجمالي ' + Number(opening.total).toLocaleString('en-US', { minimumFractionDigits: 2 }) + ' لعدد ' + opening.items + ' منتج (' + opening.grns.join('، ') + ').' : '.';
-    if (failed.length) {
-      state.failed = failed; render();
-      msg('تم حفظ ' + ok + ' منتج بنجاح' + jr + ' وفشل ' + failed.length + ' صف (انظر التفاصيل أسفله).', ok > 0);
-      if (btn) btn.disabled = false;
-    } else {
-      msg('تم استيراد وحفظ ' + ok + ' منتج بنجاح فعلياً' + jr, true); clearUi();
-    }
+    hideBusy();
+    ok = (res.created || []).length; opening = res.opening || null;
+    failed = (res.failed || []).map(function (f) {
+      var it = a.valid[f.index] || { rowNo: '-', payload: {} };
+      return { rowNo: it.rowNo, name: it.payload.name, reason: f.reason || 'خطأ غير معروف من الخادم' };
+    });
+    var lines = [];
+    if (opening) lines.push('رُحِّل قيد افتتاحي واحد مجمّع بإجمالي ' + Number(opening.total).toLocaleString('en-US', { minimumFractionDigits: 2 }) + ' لعدد ' + opening.items + ' منتج' + ((opening.grns || []).length ? ' (' + opening.grns.join('، ') + ')' : '') + '.');
+    if (failed.length) { state.failed = failed; render(); lines.push('فشل ' + failed.length + ' صف — التفاصيل في الجدول أسفل هذه البطاقة.'); if (btn) btn.disabled = false; }
+    doneCard({ kind: failed.length ? (ok ? 'warn' : 'err') : 'ok', title: failed.length ? 'تم حفظ ' + ok + ' منتج، وتعذّر ' + failed.length : 'تم حفظ ' + ok + ' منتج بنجاح', lines: lines, refresh: true });
+    if (!failed.length) clearUi();
+    var done = byId('itemImportDone'); if (done) done.style.display = 'block';
+    root.loadAll().then(function () { refreshDone(true); }, function () { try { if (typeof root.renderItems === 'function') root.renderItems(); } catch (_) {} refreshDone(false); });
   };
 
   var origClose = root.closeItemImport;
-  root.closeItemImport = function () { if (typeof origClose === 'function') origClose(); state.file = null; clearUi(); };
+  root.closeItemImport = function () { if (typeof origClose === 'function') origClose(); state.file = null; var dc = byId('itemImportDone'); if (dc) dc.remove(); clearUi(); };
 
   root.downloadItemImportTemplate = async function () {
     msg('جاري تجهيز النموذج من التصنيفات والقوالب المسجَّلة في النظام...', true);
