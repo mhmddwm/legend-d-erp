@@ -174,6 +174,7 @@ try{
 // تحميل كل القوائم بالتوازي (بدل التتابع) — يقلّل زمن الفتح كثيراً خصوصاً مع قاعدة بيانات بعيدة
 const __loads = [
   ["accounts", "الحسابات", "/api/accounts"],
+  ["purchaseSettings", "سياسات المشتريات", "/api/app-settings/purchase"],
   ["branches", "الفروع", "/api/branches"],
   ["entries", "القيود", "/api/journal"],
   ["appUsers", "المستخدمون", "/api/users"],
@@ -202,6 +203,7 @@ const __loads = [
   ["warehouseStockBalances", "رصيد المستودعات", "/api/warehouse-stock"]
 ];
 const __set = {
+  purchaseSettings: function(v){ if(v && v.settings){ window.__psetServer = v.settings; window.__psetMeta = {saved: !!v.saved, updated_by: v.updated_by, updated_at: v.updated_at, defaults: v.defaults}; } },
   accounts: function(v){ accounts = v; }, branches: function(v){ branches = v; }, entries: function(v){ entries = v; },
   appUsers: function(v){ appUsers = v; }, costCenters: function(v){ costCenters = v; }, taxTypes: function(v){ taxTypes = v; },
   items: function(v){ items = v; }, stockMoves: function(v){ stockMoves = v; }, suppliers: function(v){ suppliers = v; },
@@ -216,7 +218,7 @@ const __set = {
 // بحد أقصى 5 طلبات متزامنة: الخطط المجانية (Render/Supabase) ترفض أو تُسقط الطلبات الزائدة فتظهر قوائم فارغة
 // وتُحمَّل البيانات الأساسية أولاً (أصناف، موردون، مستودعات…) وتُعتمد كل قائمة فور وصولها حتى تعمل الشاشات المفتوحة بدون انتظار الباقي
 const __res = new Array(__loads.length);
-const __prio = ['items','suppliers','warehouses','categories','brands','taxTypes','costCenters','branches','accounts','customers'];
+const __prio = ['purchaseSettings','items','suppliers','warehouses','categories','brands','taxTypes','costCenters','branches','accounts','customers'];
 const __rank = function(i){ const r = __prio.indexOf(__loads[i][0]); return r >= 0 ? r : 99; };
 const __queue = __loads.map(function(_, i){ return i; }).sort(function(a, b){ return (__rank(a) - __rank(b)) || (a - b); });
 let __next = 0;
@@ -4401,12 +4403,25 @@ const PSET_DEFAULTS = {
   notifyInvoiceDueDays: 3,
   notifyApprovalPending: true,
   notifyChannel: 'system',
+  // v64 — سياسات تُطبَّق على الخادم (تُحفظ في قاعدة البيانات)
+  allowZeroCostLines: true,
+  requireSupplierInvoiceNo: false,
+  duplicateSupplierInvoice: 'warn',
+  maxBackdateDays: 0,
+  allowFutureDates: true,
+  poApprovalMode: 'always',
+  poAutoApproveBelow: 0,
+  overReceiptMaxPct: 10,
+  overReceiptUnlimited: false,
+  invoiceMatchTolerancePct: 0.5,
+  priceVarianceWarnPct: 10,
+  priceVarianceConfirm: false,
 };
 
 function loadPurchaseSettings(){
   try{
     const saved = JSON.parse(localStorage.getItem(PSET_STORAGE_KEY) || '{}');
-    return { ...PSET_DEFAULTS, ...(saved && typeof saved === 'object' ? saved : {}) };
+    return { ...PSET_DEFAULTS, ...(saved && typeof saved === 'object' ? saved : {}), ...(window.__psetServer || {}) };   // إعدادات الخادم لها الأولوية
   }catch(e){
     return { ...PSET_DEFAULTS };
   }

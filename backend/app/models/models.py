@@ -1053,6 +1053,16 @@ class AccountSetting(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
+class AppSetting(Base):
+    """إعدادات عامة بصيغة JSON (مثلاً سياسات المشتريات): مشتركة بين كل المستخدمين والأجهزة."""
+    __tablename__ = "app_settings"
+
+    key = Column(String(60), primary_key=True)
+    value = Column(Text, nullable=False)
+    updated_by = Column(String(120), nullable=True)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 # ================= PURCHASE DOCUMENTS (PR / RFQ) =================
 class PurchaseDocument(Base):
     __tablename__ = "purchase_documents"

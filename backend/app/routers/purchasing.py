@@ -11,6 +11,7 @@ from app.core.grn_rules import (
     evaluate_invoice_match, evaluate_receipt, invoice_match_tolerance_pct, over_receipt_cap_pct, po_status,
 )
 from app.core.permissions import has_permission
+from app.core import purchase_settings as pset
 from app.core.security import get_current_user, require_permission, user_permissions
 from app.database import get_db
 from app.models.models import (
@@ -100,6 +101,21 @@ def _log_activity(db: Session, entity_type: str, entity_id: str, action: str, ac
         actor=actor or "مستخدم النظام",
         details=details,
     ))
+
+
+def _check_supplier_invoice_policy(db: Session, ps: dict, supplier_code: str, supplier_inv_number) -> None:
+    """رقم فاتورة المورد: إلزامي؟ وهل يُمنع تكراره لنفس المورد؟ (حسب سياسة المشتريات)."""
+    sinv = (supplier_inv_number or "").strip()
+    if ps["requireSupplierInvoiceNo"] and not sinv:
+        raise HTTPException(400, "رقم فاتورة المورد إلزامي حسب سياسة المشتريات")
+    if ps["duplicateSupplierInvoice"] == "block" and sinv:
+        dup = db.query(PurchaseInvoice).filter(
+            PurchaseInvoice.supplier_code == supplier_code,
+            PurchaseInvoice.supplier_inv_number == sinv,
+            PurchaseInvoice.status != "cancelled",
+        ).first()
+        if dup:
+            raise HTTPException(400, f"رقم فاتورة المورد {sinv} مسجّل سابقاً لنفس المورد (الفاتورة {dup.inv_number}) — سياسة المشتريات تمنع التكرار")
 
 
 def _validate_non_negative(value, field_name: str) -> float:
@@ -499,7 +515,7 @@ def _refresh_po_status(db: Session, po: PurchaseOrder):
 def _enforce_po_receipt_rules(db, po_number, prepared_lines, current_user, reason, exclude_grn=None):
     ordered, received = _po_receipt_state(db, po_number, exclude_grn)
     incoming = [{"item_id": it.id, "code": it.code, "qty": q} for it, q, _c in prepared_lines]
-    res = evaluate_receipt(ordered, received, incoming, over_receipt_cap_pct(), _can_approve(current_user))
+    res = evaluate_receipt(ordered, received, incoming, pset.over_receipt_cap(pset.get_settings(db)), _can_approve(current_user))
     if res["cap_errors"]:
         raise HTTPException(status_code=400, detail="؛ ".join(res["cap_errors"]))
     if res["permission_errors"]:
@@ -596,6 +612,8 @@ def create_purchase_order(
     db: Session = Depends(get_db),
 ):
     _validate_lines(payload.lines, "طلب الشراء")
+    _ps = pset.get_settings(db)
+    pset.check_doc_date(_ps, payload.po_date, "أمر الشراء")
 
     supplier = (
         db.query(Supplier)
@@ -660,6 +678,12 @@ def create_purchase_order(
             total += qty * unit_price
 
         purchase_order.total = total
+        # سياسة الاعتماد: دائماً يدوي (الافتراضي)، أو تلقائي تحت مبلغ معيّن، أو تلقائي دائماً
+        mode = _ps["poApprovalMode"]
+        if mode == "never" or (mode == "threshold" and total <= float(_ps["poAutoApproveBelow"])):
+            purchase_order.status = "approved"
+            purchase_order.approved_by = "اعتماد تلقائي (سياسة المشتريات)"
+            purchase_order.approved_at = datetime.utcnow()
         db.commit()
         db.refresh(purchase_order)
         _attach_received(db, [purchase_order])
@@ -689,13 +713,13 @@ def list_grn(db: Session = Depends(get_db)):
 
 
 @grn_router.get("/policy")
-def grn_policy(current_user=Depends(get_current_user)):
+def grn_policy(current_user=Depends(get_current_user), db: Session = Depends(get_db)):
     """سياسة الاستلام للواجهة: الحد الأقصى للزيادة، وهل المستخدم يملك صلاحية اعتماد الاستثناءات."""
     return {
-        "over_receipt_max_pct": over_receipt_cap_pct(),
+        "over_receipt_max_pct": pset.over_receipt_cap(pset.get_settings(db)),
         "can_approve_exceptions": _can_approve(current_user),
         "purge_enabled": _purge_enabled(),
-        "invoice_match_tolerance_pct": invoice_match_tolerance_pct(),
+        "invoice_match_tolerance_pct": pset.get_settings(db)["invoiceMatchTolerancePct"],
     }
 
 
@@ -845,7 +869,9 @@ def _create_grn_core(
     مشتريات مباشرة، حيث لا توجد فجوة زمنية حقيقية بين الاستلام والفوترة
     (يحدثان بنفس اللحظة)، فيُكتفى بقيد الفاتورة المباشر بخطوة واحدة."""
     # تكرار الصنف في أكثر من سطر مسموح (مثلاً كمية مجانية بتكلفة صفر) إلا إذا كان الإذن مرتبطاً بأمر شراء
-    _validate_lines(payload.lines, "إذن الاستلام", allow_duplicates=not payload.po_number)
+    _ps = pset.get_settings(db)
+    pset.check_doc_date(_ps, payload.grn_date, "إذن الاستلام")
+    _validate_lines(payload.lines, "إذن الاستلام", allow_duplicates=(not payload.po_number) and _ps["allowDuplicateLines"])
 
     supplier = (
         db.query(Supplier)
@@ -1076,7 +1102,7 @@ def update_grn(
     if not safe:
         raise HTTPException(status_code=400, detail=reason)
 
-    _validate_lines(payload.lines, "إذن الاستلام", allow_duplicates=not grn.po_number)
+    _validate_lines(payload.lines, "إذن الاستلام", allow_duplicates=(not grn.po_number) and pset.get_settings(db)["allowDuplicateLines"])
 
     supplier = (
         db.query(Supplier)
@@ -1653,6 +1679,10 @@ def create_purchase_invoice(
     if grn.invoice_status == "opening":
         raise HTTPException(status_code=400, detail="إذن رصيد افتتاحي لا يُفوتر")
 
+    _ps = pset.get_settings(db)
+    pset.check_doc_date(_ps, payload.inv_date, "الفاتورة")
+    _check_supplier_invoice_policy(db, _ps, grn.supplier_code, payload.supplier_inv_number)
+
     if grn.invoice_status == "invoiced":
         raise HTTPException(
             status_code=400,
@@ -1732,7 +1762,7 @@ def create_purchase_invoice(
         # المطابقة الثلاثية: إجمالي فاتورة المورد الورقية مقابل إجمالي النظام
         match_note = ""
         if payload.supplier_total is not None:
-            m = evaluate_invoice_match(total, payload.supplier_total, invoice_match_tolerance_pct())
+            m = evaluate_invoice_match(total, payload.supplier_total, pset.get_settings(db)["invoiceMatchTolerancePct"])
             invoice.supplier_total = round(float(payload.supplier_total), 2)
             invoice.match_diff = m["diff"]
             invoice.match_status = m["status"]
@@ -1787,6 +1817,15 @@ def create_direct_purchase_invoice(
     تماماً كما لو تم إدخالها يدوياً، ثم يُرحّل الفاتورة على هذا الإذن
     فوراً في نفس العملية.
     """
+    _ps = pset.get_settings(db)
+    if not _ps["directInvoiceEnabled"]:
+        raise HTTPException(400, "الفاتورة المباشرة معطّلة في سياسة المشتريات")
+    pset.check_doc_date(_ps, payload.inv_date, "الفاتورة")
+    _check_supplier_invoice_policy(db, _ps, payload.supplier_code, payload.supplier_inv_number)
+    if not _ps["allowZeroCostLines"]:
+        _z = [l.item_code for l in payload.lines if _to_float(getattr(l, "unit_cost", 0)) <= 0]
+        if _z:
+            raise HTTPException(400, f"تكلفة الوحدة صفر في الأصناف ({'، '.join(_z[:5])}) — سياسة المشتريات لا تسمح بتكلفة صفرية")
     grn_payload = GoodsReceiptIn(
         grn_date=payload.inv_date,
         supplier_code=payload.supplier_code,

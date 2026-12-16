@@ -4,6 +4,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
   var num = function (v) { var n = parseFloat(typeof v === 'string' && window.latinDigits ? window.latinDigits(v) : v); return isFinite(n) ? n : 0; };
+  var warnPct = function () { try { return Number(loadPurchaseSettings().priceVarianceWarnPct) || 0; } catch (e) { return 0; } };
   var allowDup = function () { try { return loadPurchaseSettings().allowDuplicateLines !== false; } catch (e) { return true; } };
   var money = function (v) { return (num(v)).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
   var qfmt = function (v) { return num(v).toLocaleString('en', { maximumFractionDigits: 3 }); };
@@ -225,7 +226,8 @@
     if (!last || !it) return '<span class="dv-chip info">أول شراء</span>';
     var lc = last.cost * factorOf(it, l.unit), d = lc ? (num(l.cost) - lc) / lc * 100 : 0;
     if (Math.abs(d) < 0.5) return '<span class="dv-chip info">مثل آخر شراء</span>';
-    return '<span class="dv-chip ' + (d > 0 ? 'up' : 'dn') + '" title="آخر شراء ' + money(lc) + '">' + (d > 0 ? '▲' : '▼') + ' ' + Math.abs(d).toFixed(1) + '% · آخر ' + money(lc) + '</span>';
+    var W = warnPct(), big = W > 0 && Math.abs(d) >= W;                  // حدّ التنبيه من إعدادات المشتريات › رقابة الأسعار
+    return '<span class="dv-chip ' + (big ? (d > 0 ? 'up' : 'dn') : 'info') + '" title="آخر شراء ' + money(lc) + '">' + (big ? '⚠ ' : '') + (d > 0 ? '▲' : '▼') + ' ' + Math.abs(d).toFixed(1) + '% · آخر ' + money(lc) + '</span>';
   }
   function renderLines() {
     var body = $('dinvLinesBody'); if (!body) return;
@@ -423,6 +425,17 @@
       var seen = {}, dup = null; dinvLines.forEach(function (l) { if (l.itemCode && num(l.qty) > 0) { if (seen[l.itemCode]) dup = dup || l.itemCode; seen[l.itemCode] = 1; } });
       if (dup) { if (err) err.textContent = 'الصنف ' + dup + ' مكرر في أكثر من سطر — ادمج السطرين أو فعّل «السماح بتكرار الصنف» من إعدادات المشتريات.'; return; }
     }
+    try {
+      var W = warnPct(), ps = loadPurchaseSettings();
+      if (W > 0 && ps.priceVarianceConfirm) {
+        var big = dinvLines.filter(function (l) {
+          var it = itemOf(l.itemCode), last = it ? lastCosts()[it.id] : null;
+          if (!it || !last || l.free || num(l.cost) <= 0) return false;
+          var lc = last.cost * factorOf(it, l.unit); return lc && Math.abs((num(l.cost) - lc) / lc * 100) >= W;
+        });
+        if (big.length && !confirm('تغيّر سعر ' + big.length + ' صنف بنسبة ' + W + '% أو أكثر عن آخر شراء:\n' + big.slice(0, 6).map(function (l) { var it = itemOf(l.itemCode); return '• ' + (it ? it.name : l.itemCode); }).join('\n') + '\n\nهل تريد المتابعة؟')) return;
+      }
+    } catch (e) { }
     var warn = dinvLines.filter(function (l) { return l.itemCode && !l.free && num(l.qty) > 0 && num(l.cost) <= 0; }).length;
     if (warn && !confirm('يوجد ' + warn + ' صنف بتكلفة صفر — سيؤثر ذلك على متوسط التكلفة. هل تريد المتابعة؟')) return;
     if (btn) { btn.disabled = true; btn.textContent = 'جارٍ الترحيل…'; }

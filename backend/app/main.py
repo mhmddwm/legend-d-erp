@@ -172,6 +172,8 @@ app.include_router(
 
 # Stocktake (الجرد)
 app.include_router(stocktakes.router, dependencies=PROTECTED)
+from app.routers import app_settings as _app_settings  # noqa: E402
+app.include_router(_app_settings.router, dependencies=PROTECTED)
 from app.routers import health as _health  # noqa: E402
 app.include_router(_health.router, dependencies=PROTECTED)
 from app.routers import pos as _pos  # noqa: E402
