@@ -324,6 +324,8 @@
     var r = prevToggle.apply(this, arguments), f = $('dinvFormBox');
     if (f && f.style.display !== 'none') {
       wire();
+      if (window.SmartSelect && $('dinvSupplier')) SmartSelect.enhance($('dinvSupplier'), { placeholder: 'ابحث بالاسم أو الكود أو الهاتف…', extra: function (code) {
+        var s = ((typeof suppliers !== 'undefined' && suppliers) || []).find(function (x) { return x.code === code; }); return s ? [s.phone, s.email].filter(Boolean).join(' · ') : ''; } });
       var dt = $('dinvDate'); if (dt && !dt.value) dt.value = new Date().toISOString().slice(0, 10);
       renderLines(); offerDraft(); dupCheck();
       ensureLists();
