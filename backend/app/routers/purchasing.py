@@ -145,7 +145,7 @@ def _next_document_number(db: Session, model, column_name: str, prefix: str, pad
     return f"{prefix}-{str(next_seq).zfill(pad)}"
 
 
-def _validate_lines(lines, document_name: str) -> None:
+def _validate_lines(lines, document_name: str, allow_duplicates: bool = False) -> None:
     if not lines:
         raise HTTPException(
             status_code=400,
@@ -153,7 +153,7 @@ def _validate_lines(lines, document_name: str) -> None:
         )
 
     item_codes = [line.item_code for line in lines]
-    if len(item_codes) != len(set(item_codes)):
+    if not allow_duplicates and len(item_codes) != len(set(item_codes)):
         raise HTTPException(
             status_code=400,
             detail=f"لا يمكن تكرار الصنف داخل {document_name}",
@@ -844,7 +844,8 @@ def _create_grn_core(
     يُمرَّر post_journal=False فقط عند الإنشاء التلقائي خلف فاتورة
     مشتريات مباشرة، حيث لا توجد فجوة زمنية حقيقية بين الاستلام والفوترة
     (يحدثان بنفس اللحظة)، فيُكتفى بقيد الفاتورة المباشر بخطوة واحدة."""
-    _validate_lines(payload.lines, "إذن الاستلام")
+    # تكرار الصنف في أكثر من سطر مسموح (مثلاً كمية مجانية بتكلفة صفر) إلا إذا كان الإذن مرتبطاً بأمر شراء
+    _validate_lines(payload.lines, "إذن الاستلام", allow_duplicates=not payload.po_number)
 
     supplier = (
         db.query(Supplier)
@@ -1075,7 +1076,7 @@ def update_grn(
     if not safe:
         raise HTTPException(status_code=400, detail=reason)
 
-    _validate_lines(payload.lines, "إذن الاستلام")
+    _validate_lines(payload.lines, "إذن الاستلام", allow_duplicates=not grn.po_number)
 
     supplier = (
         db.query(Supplier)
@@ -2117,14 +2118,20 @@ def create_purchase_return(
                 detail=f"الصنف {line.item_code} غير موجود أو غير نشط",
             )
 
-        invoice_line = (
+        # قد يتكرر الصنف في أكثر من سطر بالفاتورة (مثلاً كمية مجانية): نجمع الكميات ونأخذ متوسط التكلفة المرجّح
+        inv_rows = (
             db.query(PurchaseInvoiceLine)
             .filter(
                 PurchaseInvoiceLine.inv_number == invoice.inv_number,
                 PurchaseInvoiceLine.item_id == item.id,
             )
-            .first()
+            .all()
         )
+        invoice_line = None
+        if inv_rows:
+            _tq = sum(_to_float(r.qty) for r in inv_rows)
+            _tv = sum(_to_float(r.qty) * _to_float(r.unit_cost) for r in inv_rows)
+            invoice_line = type("InvAgg", (), {"qty": _tq, "unit_cost": (_tv / _tq) if _tq else 0.0})()
         if not invoice_line:
             raise HTTPException(
                 status_code=400,

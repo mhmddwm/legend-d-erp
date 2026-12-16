@@ -2717,8 +2717,9 @@ html[dir="ltr"] .brand-center{direction:ltr;}
           <kbd>F2</kbd>
           <div id="dvResults" class="dv-results" style="display:none"></div>
         </div>
+        <div class="dv-keys"><span><kbd>Enter</kbd> إضافة الصنف والانتقال للكمية</span><span><kbd>Tab</kbd> الحقل التالي</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> إضافته في سطر منفصل</span><span><kbd>↑</kbd><kbd>↓</kbd> التنقل بين الأسطر</span><span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> ترحيل الفاتورة</span></div>
         <div class="dv-tw"><table class="dv-t">
-          <thead><tr><th style="width:36px">#</th><th>الصنف</th><th style="width:150px">الوحدة</th><th style="width:110px">الكمية</th><th style="width:150px">تكلفة الوحدة</th><th style="width:120px">الإجمالي</th><th style="width:44px"></th></tr></thead>
+          <thead><tr><th style="width:4%">#</th><th style="width:36%">الصنف</th><th style="width:13%">الوحدة</th><th style="width:11%">الكمية</th><th style="width:15%">تكلفة الوحدة</th><th style="width:12%">الإجمالي</th><th style="width:9%"></th></tr></thead>
           <tbody id="dinvLinesBody"></tbody>
         </table></div>
         <div id="dvEmpty" class="dv-empty">لم تُضف أصناف بعد — ابدأ بالبحث أو بمسح الباركود</div>
@@ -2943,6 +2944,10 @@ html[dir="ltr"] .brand-center{direction:ltr;}
               <div class="pset-row">
                 <div class="pset-row-text"><label>تفعيل الفاتورة المباشرة</label><small>السماح بإنشاء فاتورة مشتريات دون المرور بدورة الشراء الكاملة (طلب ← عرض سعر ← أمر شراء ← استلام).</small></div>
                 <div class="pset-row-control"><label class="pset-switch"><input type="checkbox" id="psetDirectInvoiceEnabled"><span class="pset-switch-track"></span></label></div>
+              </div>
+              <div class="pset-row">
+                <div class="pset-row-text"><label>السماح بتكرار الصنف في نفس الفاتورة</label><small>يتيح إضافة الصنف في أكثر من سطر بالفاتورة المباشرة (مثلاً كمية مجانية بتكلفة صفر، أو وحدتين مختلفتين). عند الإيقاف يُدمج التكرار تلقائياً في سطر واحد. لا ينطبق على إذن استلام مرتبط بأمر شراء.</small></div>
+                <div class="pset-row-control"><label class="pset-switch"><input type="checkbox" id="psetAllowDuplicateLines"><span class="pset-switch-track"></span></label></div>
               </div>
               <div class="pset-row">
                 <div class="pset-row-text"><label>إلزام عرض أسعار قبل ترسية أمر الشراء</label><small>منع إنشاء أمر شراء دون عرض سعر واحد على الأقل مرتبط به.</small></div>
@@ -8290,6 +8295,7 @@ input,select,textarea,button,table{font-family:inherit!important;}
 <script src="categories_ext.js?v=20261215"></script>
 <script src="stockmoves_ext.js?v=20261214"></script>
 <script src="product_page.js?v=20261230"></script>
+<script src="numeric_fix.js?v=20261234"></script>
 <script src="smart_select.js?v=20261232"></script>
 <script src="items_export.js?v=20261233"></script>
 <script src="direct_invoice.js?v=20261231"></script>

@@ -16,10 +16,10 @@
     if (!sel || sel.__ss) return sel && sel.__ss; opts = opts || {};
     var wrap = document.createElement('div'); wrap.className = 'ss';
     var inp = document.createElement('input'); inp.type = 'text'; inp.autocomplete = 'off'; inp.spellcheck = false; inp.placeholder = opts.placeholder || 'اكتب للبحث…';
-    var x = document.createElement('button'); x.type = 'button'; x.className = 'ss-x'; x.textContent = '✕'; x.title = 'مسح الاختيار';
+    var x = document.createElement('button'); x.type = 'button'; x.tabIndex = -1; x.className = 'ss-x'; x.textContent = '✕'; x.title = 'مسح الاختيار';
     var list = document.createElement('div'); list.className = 'ss-list';
     sel.parentNode.insertBefore(wrap, sel); wrap.appendChild(inp); wrap.appendChild(x); wrap.appendChild(list); wrap.appendChild(sel); sel.style.display = 'none';
-    var shown = [], active = -1, typing = false;
+    var shown = [], active = -1, typing = false, dirty = false;
 
     function all() { return Array.prototype.map.call(sel.options, function (o) { return { v: o.value, t: o.textContent.trim(), x: opts.extra ? opts.extra(o.value) : '' }; }); }
     function label() { var o = sel.options[sel.selectedIndex]; return o && o.value ? o.textContent.trim() : ''; }
@@ -50,15 +50,20 @@
         : '<div class="ss-n">لا نتائج مطابقة «' + esc(q) + '»</div>';
       list.style.display = 'block';
     }
-    function choose(o) { typing = false; sel.value = o ? o.v : ''; sel.dispatchEvent(new Event('change', { bubbles: true })); close(); syncView(); }
+    function nextField() {
+      var all = Array.prototype.slice.call(document.querySelectorAll('input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea:not([disabled]),button:not([disabled])')).filter(function (e) { return e.offsetParent !== null && e.tabIndex >= 0 && e !== sel && e.style.display !== 'none'; });
+      var i = all.indexOf(inp); return i >= 0 ? all[i + 1] : null;
+    }
+    function choose(o, advance) { typing = false; dirty = false; sel.value = o ? o.v : ''; sel.dispatchEvent(new Event('change', { bubbles: true })); close(); syncView(); if (advance) { var nf = nextField(); if (nf) { nf.focus(); if (nf.select && nf.tagName === 'INPUT') try { nf.select(); } catch (e) { } } } }
     function close() { list.style.display = 'none'; typing = false; syncView(); }
     function move(d) { var r = list.querySelectorAll('.ss-o'); if (!r.length) return; active = (active + d + r.length) % r.length; r.forEach(function (e, i) { e.classList.toggle('on', i === active); }); r[active].scrollIntoView({ block: 'nearest' }); }
 
     inp.addEventListener('focus', function () { typing = true; inp.select(); render(''); });
-    inp.addEventListener('input', function () { typing = true; render(inp.value); });
+    inp.addEventListener('input', function () { typing = true; dirty = true; render(inp.value); });
     inp.addEventListener('keydown', function (e) {
       if (e.key === 'ArrowDown') { e.preventDefault(); move(1); } else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
-      else if (e.key === 'Enter') { e.preventDefault(); if (active >= 0 && shown[active]) choose(shown[active]); }
+      else if (e.key === 'Enter') { e.preventDefault(); if (active >= 0 && shown[active]) choose(shown[active], true); }
+      else if (e.key === 'Tab' && !e.shiftKey && dirty && active >= 0 && shown[active]) { choose(shown[active], false); }
       else if (e.key === 'Escape') { close(); inp.blur(); }
     });
     inp.addEventListener('blur', function () { setTimeout(close, 150); });

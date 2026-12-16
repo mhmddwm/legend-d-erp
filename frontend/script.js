@@ -4348,6 +4348,7 @@ const PSET_DEFAULTS = {
   defaultPaymentTerms: 30,
   defaultCurrency: 'SAR',
   directInvoiceEnabled: true,
+  allowDuplicateLines: true,
   requireRfqBeforePo: false,
   // الموافقات وسير العمل
   approvalsEnabled: true,
@@ -4461,6 +4462,7 @@ function populatePurchaseSettingsForm(){
   setVal('psetDefaultPaymentTerms', s.defaultPaymentTerms);
   setVal('psetDefaultCurrency', s.defaultCurrency);
   setChecked('psetDirectInvoiceEnabled', s.directInvoiceEnabled);
+  setChecked('psetAllowDuplicateLines', s.allowDuplicateLines !== false);
   setChecked('psetRequireRfqBeforePo', s.requireRfqBeforePo);
 
   setChecked('psetApprovalsEnabled', s.approvalsEnabled);
@@ -4526,6 +4528,7 @@ function savePurchaseSettings(){
     defaultPaymentTerms: getNum('psetDefaultPaymentTerms', PSET_DEFAULTS.defaultPaymentTerms),
     defaultCurrency: getVal('psetDefaultCurrency', PSET_DEFAULTS.defaultCurrency),
     directInvoiceEnabled: getChecked('psetDirectInvoiceEnabled', PSET_DEFAULTS.directInvoiceEnabled),
+    allowDuplicateLines: getChecked('psetAllowDuplicateLines', PSET_DEFAULTS.allowDuplicateLines),
     requireRfqBeforePo: getChecked('psetRequireRfqBeforePo', PSET_DEFAULTS.requireRfqBeforePo),
 
     approvalsEnabled: getChecked('psetApprovalsEnabled', PSET_DEFAULTS.approvalsEnabled),
