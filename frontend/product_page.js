@@ -283,5 +283,29 @@
   window.openItemStockCard = openItemStockCard = function (code) { open(code, 'mv'); };
   var prevTab = window.activateTab;
   if (typeof prevTab === 'function') window.activateTab = activateTab = function () { if (S) close(true); return prevTab.apply(this, arguments); };
+  // v59 — كود الصنف يُولَّد تلقائياً (SKU-NNNN) عند إضافة منتج جديد، ويبقى قابلاً للتعديل
+  function fillNextCode(force) {
+    var c = $('itemCode'), e = $('itemEditCode');
+    if (!c || (e && e.value)) return Promise.resolve();
+    if (c.value && !force) return Promise.resolve();
+    return api('GET', '/api/items/next-code').then(function (r) {
+      if (r && r.code && (!c.value || force) && !(e && e.value)) { c.value = r.code; c.dataset.auto = r.code; }
+    }).catch(function () {});
+  }
+  function codeHint() {
+    var c = $('itemCode'); if (!c || $('itemCodeHint')) return;
+    var h = document.createElement('small'); h.id = 'itemCodeHint'; h.style.cssText = 'display:block;color:#64748b;font-size:12px;margin-top:3px';
+    h.textContent = 'يُولَّد تلقائياً ويمكنك تعديله'; c.parentNode.appendChild(h);
+  }
+  ['openNewItem', 'copyItem'].forEach(function (n) {
+    var f = window[n]; if (typeof f !== 'function') return;
+    var w = function () { var r = f.apply(this, arguments); codeHint(); var cp = n === 'copyItem'; setTimeout(function () { var c = $('itemCode'); if (cp && c) c.value = ''; fillNextCode(); }, 0); return r; };
+    window[n] = w;
+  });
+  var prevSubmit2 = window.submitItem;
+  if (typeof prevSubmit2 === 'function') {
+    var ws = async function () { var c = $('itemCode'), e = $('itemEditCode'); if (c && !(e && e.value) && !c.value.trim()) await fillNextCode(); return prevSubmit2.apply(this, arguments); };
+    window.submitItem = ws;
+  }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wireForm); else wireForm();
 })();

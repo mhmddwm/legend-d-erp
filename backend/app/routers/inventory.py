@@ -833,8 +833,27 @@ def list_items(db: Session = Depends(get_db)):
     return db.query(Item).filter(Item.is_active == True).all()  # noqa: E712
 
 
+def _next_item_code(db: Session) -> str:
+    """التالي في تسلسل SKU-NNNN (أكبر رقم موجود + 1، بحد أدنى SKU-1001)."""
+    import re as _re
+    mx, width = 1000, 4
+    for (c,) in db.query(Item.code).filter(Item.code.like("SKU-%")).all():
+        m = _re.fullmatch(r"SKU-(\d+)", c or "")
+        if m:
+            mx = max(mx, int(m.group(1))); width = max(width, len(m.group(1)))
+    return "SKU-" + str(mx + 1).zfill(width)
+
+
+@router.get("/next-code")
+def next_item_code(db: Session = Depends(get_db)):
+    return {"code": _next_item_code(db)}
+
+
 @router.post("", response_model=ItemOut, status_code=201)
 def create_item(payload: ItemIn, db: Session = Depends(get_db)):
+    if not (payload.code or "").strip():
+        payload.code = _next_item_code(db)
+    payload.code = payload.code.strip()
     if db.query(Item).filter(Item.code == payload.code).first():
         raise HTTPException(400, "كود الصنف مستخدم من قبل")
 

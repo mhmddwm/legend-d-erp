@@ -4,7 +4,7 @@ from datetime import date
 
 
 class ItemIn(BaseModel):
-    code: str
+    code: str = ""   # فارغ = يولّده النظام تلقائياً (SKU-NNNN)
     name: str
     name_en: Optional[str] = None
     description: Optional[str] = None
