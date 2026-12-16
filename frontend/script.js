@@ -142,14 +142,16 @@ console.log("بدء تحميل البيانات...");
 
 async function safeLoad(name,url){
   let lastErr=null;
-  for(let attempt=0; attempt<3; attempt++){
+  const __delays=[1000,2000,3000,5000,8000,10000,10000];   // ≈ 39 ثانية: يغطي إقلاع Render المجاني بعد السكون
+  for(let attempt=0; attempt<=__delays.length; attempt++){
     try{
       const data = await api('GET',url);
       return data;
     }catch(e){
       lastErr=e;
       if(/not found/i.test(String(e&&e.message))) return [];   // المسار غير موجود: لا فائدة من إعادة المحاولة ولا داعي للتنبيه
-      if(attempt<2) await new Promise(r=>setTimeout(r, 700*(attempt+1)));   // إعادة المحاولة (إقلاع Render البارد / ازدحام الاتصالات)
+      if(/401|403|غير مصرح|صلاحي/.test(String(e&&e.message))) break;   // لا فائدة من إعادة المحاولة عند رفض الصلاحية
+      if(attempt<__delays.length) await new Promise(r=>setTimeout(r, __delays[attempt]));   // إعادة المحاولة (إقلاع Render البارد / ازدحام الاتصالات)
     }
   }
   console.warn("تعذر تحميل "+name, lastErr && lastErr.message);
@@ -161,7 +163,7 @@ async function safeLoad(name,url){
     b.dataset.fails=((b.dataset.fails||"")+"|"+name);
     b.innerHTML="تعذر تحميل: "+[...new Set(b.dataset.fails.split("|").filter(Boolean))].join("، ")+" — "+String(lastErr&&lastErr.message||'').replace(/</g,'&lt;')+" <button onclick=\"loadAll()\" style=\"margin-inline-start:10px;border:0;border-radius:6px;padding:3px 12px;font:inherit;cursor:pointer\">إعادة المحاولة</button>";
   }catch(_){}
-  return [];
+  const __f = []; __f.__failed = true; return __f;   // فشل التحميل: لا نستبدل بها القائمة المحمّلة سابقاً بقائمة فارغة
 }
 
 
@@ -199,12 +201,6 @@ const __loads = [
   ["stockTransfersList", "تحويلات المستودعات", "/api/stock-transfers"],
   ["warehouseStockBalances", "رصيد المستودعات", "/api/warehouse-stock"]
 ];
-// بحد أقصى 5 طلبات متزامنة: الخطط المجانية (Render/Supabase) ترفض أو تُسقط الطلبات الزائدة فتظهر قوائم فارغة
-const __res = new Array(__loads.length);
-let __next = 0;
-await Promise.all(Array.from({length: Math.min(5, __loads.length)}, async function(){
-  while(__next < __loads.length){ const i = __next++; __res[i] = await safeLoad(__loads[i][1], __loads[i][2]); }
-}));
 const __set = {
   accounts: function(v){ accounts = v; }, branches: function(v){ branches = v; }, entries: function(v){ entries = v; },
   appUsers: function(v){ appUsers = v; }, costCenters: function(v){ costCenters = v; }, taxTypes: function(v){ taxTypes = v; },
@@ -217,7 +213,25 @@ const __set = {
   stockIssueRequests: function(v){ stockIssueRequests = v; }, stockTransfersList: function(v){ stockTransfersList = v; },
   warehouseStockBalances: function(v){ warehouseStockBalances = v; }
 };
-__loads.forEach(function(x, i){ __set[x[0]](__res[i]); });
+// بحد أقصى 5 طلبات متزامنة: الخطط المجانية (Render/Supabase) ترفض أو تُسقط الطلبات الزائدة فتظهر قوائم فارغة
+// وتُحمَّل البيانات الأساسية أولاً (أصناف، موردون، مستودعات…) وتُعتمد كل قائمة فور وصولها حتى تعمل الشاشات المفتوحة بدون انتظار الباقي
+const __res = new Array(__loads.length);
+const __prio = ['items','suppliers','warehouses','categories','brands','taxTypes','costCenters','branches','accounts','customers'];
+const __rank = function(i){ const r = __prio.indexOf(__loads[i][0]); return r >= 0 ? r : 99; };
+const __queue = __loads.map(function(_, i){ return i; }).sort(function(a, b){ return (__rank(a) - __rank(b)) || (a - b); });
+let __next = 0;
+window.__erpLoading = true;
+await Promise.all(Array.from({length: Math.min(5, __loads.length)}, async function(){
+  while(__next < __queue.length){
+    const i = __queue[__next++];
+    __res[i] = await safeLoad(__loads[i][1], __loads[i][2]);
+    try{ if(!(__res[i] && __res[i].__failed)) __set[__loads[i][0]](__res[i]); }catch(_){}
+    try{ document.dispatchEvent(new CustomEvent('erp:list', {detail: __loads[i][0]})); }catch(_){}
+  }
+}));
+window.__erpLoading = false;
+__loads.forEach(function(x, i){ if(!(__res[i] && __res[i].__failed)) __set[x[0]](__res[i]); });
+try{ document.dispatchEvent(new CustomEvent('erp:loaded')); }catch(_){}
 // الخادم هو المصدر الوحيد لبيانات الموردين. النسخة المحلية القديمة (suppliers_cache)
 // تُرحَّل للخادم مرة واحدة ثم تُمسح — انظر migrateSuppliersCache.
 try{ await migrateSuppliersCache(); }catch(e){ console.warn('migrateSuppliersCache', e); }
@@ -261,6 +275,7 @@ bar.innerHTML =
 
 catch(error){
 
+window.__erpLoading = false;
 console.error(
 "خطأ تحميل النظام",
 error

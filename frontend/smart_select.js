@@ -33,7 +33,10 @@
     function render(q) {
       var toks = norm(q).split(' ').filter(Boolean), items = all().filter(function (o) { return o.v !== ''; }), res;
       if (!toks.length) res = items.slice(0, 80).map(function (o) { return { o: o, s: 0 }; });
-      else {
+      else if (opts.searchFn) {                                            // بحث مخصص (مثلاً بحث الأصناف الذكي: باركود/اسم/كود كاشير)
+        var byVal = {}; items.forEach(function (o) { byVal[o.v] = o; });
+        res = (opts.searchFn(q) || []).map(function (c, i) { return byVal[c] ? { o: byVal[c], s: 1000 - i } : null; }).filter(Boolean);
+      } else {
         res = []; items.forEach(function (o) {
           var h = norm(o.t + ' ' + o.x), words = h.split(' '), sc = 0, ok = true;
           toks.forEach(function (t) { if (!ok) return; if (words.some(function (w) { return w.indexOf(t) === 0; })) sc += 60; else if (h.indexOf(t) >= 0) sc += 30; else ok = false; });
@@ -72,6 +75,8 @@
 
     // مزامنة عند تغيير القيمة برمجياً (sel.value = ...) أو تغيّر الخيارات
     var d = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+    var di = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex');
+    Object.defineProperty(sel, 'selectedIndex', { get: function () { return di.get.call(sel); }, set: function (v) { di.set.call(sel, v); syncView(); }, configurable: true });
     Object.defineProperty(sel, 'value', { get: function () { return d.get.call(sel); }, set: function (v) { d.set.call(sel, v); syncView(); }, configurable: true });
     new MutationObserver(function () { syncView(); }).observe(sel, { childList: true, subtree: true, attributes: true });
     sel.addEventListener('change', syncView);

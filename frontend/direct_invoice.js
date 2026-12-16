@@ -336,18 +336,66 @@
   }
 
   /* ================= ربط بالدوال الحالية ================= */
-  async function ensureLists() {                       // لو فشل تحميل الموردين/المستودعات عند الدخول: أعد جلبهم الآن
-    var need = (typeof suppliers === 'undefined' || !suppliers.length) || (typeof warehouses === 'undefined' || !warehouses.length);
+  async function ensureLists(force) {                  // لو فشل تحميل الموردين/المستودعات/الأصناف عند الدخول: أعد جلبها الآن
+    var need = missing().length > 0;
     if (!need) return;
     try {
+      var keep = ($('dinvSupplier') || {}).value;
       if (!suppliers.length) suppliers = await api('GET', '/api/suppliers');
       if (!warehouses.length) warehouses = await api('GET', '/api/warehouses');
-      var keep = ($('dinvSupplier') || {}).value;
+      if (!items.length) items = await api('GET', '/api/items');
       if (typeof refreshSelects === 'function') refreshSelects();
       if (typeof refreshDinvWarehouseOptions === 'function') refreshDinvWarehouseOptions();
       if (keep && $('dinvSupplier')) $('dinvSupplier').value = keep;
-    } catch (e) { var er = $('dinvErr'); if (er) er.textContent = 'تعذّر تحميل الموردين/المستودعات: ' + e.message + ' — حدّث الصفحة (Ctrl+F5).'; }
+      renderLines();
+    } catch (e) { var er = $('dinvErr'); if (er && !force) er.textContent = 'تعذّر تحميل البيانات: ' + e.message + ' — سنعيد المحاولة تلقائياً.'; }
+    loadStatus();
   }
+  /* ---- تحديث حيّ عند وصول البيانات + شريط حالة التحميل ---- */
+  var tries = 0, poll = null;
+  function formOpen() { var f = $('dinvFormBox'); return !!f && f.style.display !== 'none'; }
+  function missing() {
+    var m = [];
+    if (typeof suppliers === 'undefined' || !suppliers.length) m.push('الموردين');
+    if (typeof warehouses === 'undefined' || !warehouses.length) m.push('المستودعات');
+    if (typeof items === 'undefined' || !items.length) m.push('الأصناف');
+    return m;
+  }
+  function loadStatus() {
+    var f = $('dinvFormBox'); if (!f) return;
+    var el = $('dvLoadMsg');
+    if (!el) { el = document.createElement('div'); el.id = 'dvLoadMsg'; el.style.cssText = 'display:none;margin:0 0 12px;padding:10px 14px;border-radius:12px;font-weight:700'; var h = f.querySelector('.dv-head'); if (h && h.parentNode) h.parentNode.insertBefore(el, h.nextSibling); else f.insertBefore(el, f.firstChild); }
+    var m = missing();
+    if (!m.length) { el.style.display = 'none'; return; }
+    el.style.display = '';
+    if (window.__erpLoading || tries < 6) { el.style.cssText += ';background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af'; el.innerHTML = '⏳ جارٍ تحميل ' + m.join(' و') + '… قد يستغرق ذلك دقيقة عند أول فتح للنظام (الخادم المجاني). يمكنك الانتظار وسيكتمل تلقائياً.'; }
+    else { el.style.cssText += ';background:#fef2f2;border:1px solid #fecaca;color:#991b1b'; el.innerHTML = '⚠ تعذّر تحميل ' + m.join(' و') + ' <button type="button" class="dv-link" style="color:#991b1b;text-decoration:underline" onclick="tries=0;loadAll()">إعادة المحاولة</button>'; el.querySelector('button').onclick = function () { tries = 0; loadAll(); }; }
+  }
+  function livePatch(name) {
+    if (!formOpen()) return;
+    try {
+      if (name === 'suppliers' || name === 'warehouses' || name === 'loaded') {
+        var sv = ($('dinvSupplier') || {}).value, wv = ($('dinvWarehouse') || {}).value;
+        if (typeof refreshSelects === 'function') refreshSelects();
+        if (typeof refreshDinvWarehouseOptions === 'function') refreshDinvWarehouseOptions();
+        if (sv && $('dinvSupplier')) $('dinvSupplier').value = sv;
+        if (wv && $('dinvWarehouse')) $('dinvWarehouse').value = wv;
+      }
+      if (name === 'items' || name === 'loaded') renderLines();
+    } catch (e) { }
+    loadStatus();
+  }
+  document.addEventListener('erp:list', function (e) { livePatch(e.detail); });
+  document.addEventListener('erp:loaded', function () { livePatch('loaded'); });
+  function startPoll() {
+    if (poll) return; tries = 0;
+    poll = setInterval(function () {
+      if (!formOpen()) { clearInterval(poll); poll = null; return; }
+      loadStatus();
+      if (!window.__erpLoading && missing().length && tries < 6) { tries++; ensureLists(true); }
+    }, 4000);
+  }
+
   var prevToggle = window.toggleDirectInvoiceForm;
   window.toggleDirectInvoiceForm = toggleDirectInvoiceForm = function (force) {
     var r = prevToggle.apply(this, arguments), f = $('dinvFormBox');
@@ -357,7 +405,8 @@
         var s = ((typeof suppliers !== 'undefined' && suppliers) || []).find(function (x) { return x.code === code; }); return s ? [s.phone, s.email].filter(Boolean).join(' · ') : ''; } });
       var dt = $('dinvDate'); if (dt && !dt.value) dt.value = new Date().toISOString().slice(0, 10);
       renderLines(); offerDraft(); dupCheck();
-      ensureLists();
+      loadStatus(); startPoll();
+      if (!window.__erpLoading) ensureLists();
       setTimeout(function () { var s = $('dvSearch'); if (s) s.focus(); }, 150);
     }
     return r;
