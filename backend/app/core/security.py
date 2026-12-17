@@ -148,6 +148,8 @@ ROUTE_MODULES = [
     ("/api/tax-types", "accounts"),
     ("/api/account-settings", "accounts"),
     ("/api/ai", "purchasing"),
+    ("/api/doc-links", "purchasing"),
+    ("/api/audit", "purchasing"),
     ("/api/purchase-docs", "purchasing"),
     ("/api/purchase-orders", "purchasing"),
     ("/api/grn", "purchasing"),

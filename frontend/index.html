@@ -2730,7 +2730,7 @@ html[dir="ltr"] .brand-center{direction:ltr;}
           <div><small>عدد الأصناف</small><b id="dvSumItems">0</b></div>
           <div><small>إجمالي الكميات</small><b id="dvSumQty">0</b></div>
           <div style="display:none"><small>قبل الخصم</small><b id="dinvGross">0.00</b></div><div style="display:none"><small>إجمالي الخصم</small><b id="dinvDiscount">0.00</b></div><div><small>الصافي قبل الضريبة</small><b id="dinvSubtotal">0.00</b></div>
-          <div><small id="dinvTaxLabel">الضريبة</small><b id="dinvTaxAmount">0.00</b></div>
+          <div><small id="dinvTaxLabel">الضريبة</small><b id="dinvTaxAmount">0.00</b></div><div style="display:none"><small>التسوية</small><b id="dinvAdj">0.00</b></div>
           <div class="grand"><small>إجمالي الفاتورة</small><b id="dinvTotal">0.00</b></div>
         </div>
         <div class="dv-act">
@@ -2771,9 +2771,9 @@ html[dir="ltr"] .brand-center{direction:ltr;}
       </div>
       <div id="pinvLinesWrap"></div>
       <div class="totals-box">
-        <div class="row"><span>الصافي قبل الضريبة</span><span id="pinvSubtotal">0.00</span></div>
+        <div class="row" id="pinvRowDisc" style="display:none"><span>الخصم (قبل الضريبة)</span><span id="pinvDiscount">0.00</span></div><div class="row"><span>الصافي قبل الضريبة</span><span id="pinvSubtotal">0.00</span></div>
         <div class="row"><span id="pinvTaxLabel">الضريبة</span><span id="pinvTaxAmount">0.00</span></div>
-        <div class="row grand"><span>إجمالي الفاتورة</span><span id="pinvTotal">0.00</span></div>
+        <div class="row" id="pinvRowAdj" style="display:none"><span>التسوية (بعد الضريبة)</span><span id="pinvAdj">0.00</span></div><div class="row grand"><span>إجمالي الفاتورة</span><span id="pinvTotal">0.00</span></div>
       </div>
       <div style="margin-top:14px"><button class="btn" onclick="submitPinv()">ترحيل الفاتورة</button></div>
       <div class="err" id="pinvErr"></div>
@@ -8033,6 +8033,8 @@ input,select,textarea,button,table{font-family:inherit!important;}
 <script src="items_export.js?v=20261233"></script>
 <script src="direct_invoice.js?v=20261231"></script>
 <script src="lines_enhance.js?v=20261235"></script>
+<script src="invoice_adjust.js?v=20261237"></script>
+<script src="doc_links.js?v=20261238"></script>
 <script src="purchase_settings_ui.js?v=20261236"></script>
 </body>
 </html>

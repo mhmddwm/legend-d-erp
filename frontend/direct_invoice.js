@@ -252,14 +252,34 @@
     recalcDinvTotals();
   }
   var origRecalc = window.recalcDinvTotals;
+  /* حساب الفاتورة كاملة (نفس منطق الخادم): خصم الأصناف ← توزيع خصم الفاتورة ← الضريبة ← التسوية */
+  function computeAll() {
+    var A = (window.InvoiceAdjust ? InvoiceAdjust.read('dinv') : { pct: 0, amt: 0, adj: 0 });
+    var incl = (($('dinvTaxCalcMethod') || {}).value === 'inclusive');
+    var rows = dinvLines.filter(function (l) { return l.itemCode; }).map(function (l) { return { l: l, c: calc(l) }; });
+    var base = +rows.reduce(function (a, r) { return a + r.c.n; }, 0).toFixed(2);
+    var D = A.pct ? +(base * A.pct / 100).toFixed(2) : +A.amt.toFixed(2); D = Math.min(D, base);
+    var left = D, live = rows.filter(function (r) { return r.c.n > 0; }), last = live[live.length - 1];
+    var T = { g: 0, ld: 0, id: 0, sub: 0, tax: 0, adj: A.adj || 0, over: A.amt > base + 0.005 && base > 0 }, used = {};
+    rows.forEach(function (r) {
+      var a = 0; if (D && base > 0 && r.c.n > 0) { a = (r === last) ? left : +(D * r.c.n / base).toFixed(2); a = Math.min(a, r.c.n, left); }
+      left = +(left - a).toFixed(2); r.alloc = a;
+      var n2 = +(r.c.n - a).toFixed(2), rate = r.c.r, t = r.c.t, sub = n2, tax = 0, gex = r.c.g, nex = r.c.n;
+      if (t && rate) { if (incl) { sub = +(n2 / (1 + rate / 100)).toFixed(2); tax = +(n2 - sub).toFixed(2); gex = +(r.c.g / (1 + rate / 100)).toFixed(2); nex = +(r.c.n / (1 + rate / 100)).toFixed(2); } else tax = +(n2 * rate / 100).toFixed(2); }
+      r.sub = sub; r.tax = tax; T.g += gex; T.ld += gex - nex; T.id += nex - sub; T.sub += sub; T.tax += tax; if (t && tax) used[r.c.code] = t;
+    });
+    T.used = used; T.rows = rows; T.total = +(T.sub + T.tax + T.adj).toFixed(2);
+    return T;
+  }
   function recalc() {
     if (typeof origRecalc === 'function') origRecalc();
     var valid = dinvLines.filter(function (l) { return l.itemCode; });
     var s = function (id, v) { var e = $(id); if (e) e.textContent = v; };
-    var T = { g: 0, d: 0, sub: 0, tax: 0 }, used = {};
-    valid.forEach(function (l) { var c = calc(l); T.g += c.g; T.d += c.d; T.sub += c.sub; T.tax += c.tax; if (c.t && c.tax) used[c.code] = c.t; });
+    var X = computeAll(), used = X.used, T = { g: X.g, d: X.ld + X.id, sub: X.sub, tax: X.tax };
     var ks = Object.keys(used);
-    s('dinvGross', money(T.g)); s('dinvDiscount', money(T.d)); s('dinvSubtotal', money(T.sub)); s('dinvTaxAmount', money(T.tax)); s('dinvTotal', money(T.sub + T.tax));
+    s('dinvGross', money(T.g)); s('dinvDiscount', money(T.d)); s('dinvSubtotal', money(T.sub)); s('dinvTaxAmount', money(T.tax)); s('dinvAdj', (X.adj > 0 ? '+' : '') + money(X.adj)); s('dinvTotal', money(X.total));
+    var ad = $('dinvAdj'); if (ad && ad.parentNode) ad.parentNode.style.display = X.adj ? '' : 'none';
+    var ie = $('dinvErr'); if (ie && X.over) ie.textContent = 'خصم الفاتورة أكبر من قيمة الأصناف'; else if (ie && /خصم الفاتورة أكبر/.test(ie.textContent)) ie.textContent = '';
     s('dinvTaxLabel', ks.length === 1 ? 'الضريبة (' + (used[ks[0]].name_ar || ks[0]) + ' ' + used[ks[0]].rate + '%)' : (ks.length > 1 ? 'الضريبة (' + ks.length + ' أنواع)' : 'الضريبة'));
     var dg = $('dinvDiscount'); if (dg && dg.parentNode) dg.parentNode.style.display = T.d > 0 ? '' : 'none';
     var gg = $('dinvGross'); if (gg && gg.parentNode) gg.parentNode.style.display = T.d > 0 ? '' : 'none';
@@ -268,6 +288,7 @@
     if (!isNaN(d)) { d.setDate(d.getDate() + terms); s('dvDue', terms > 0 ? 'يستحق السداد في ' + d.toISOString().slice(0, 10) : 'الدفع فوري'); }
   }
   window.recalcDinvTotals = recalcDinvTotals = recalc;
+  document.addEventListener('iadj:change', function (e) { if (e.detail === 'dinv') saveDraftSoon(); });
   document.addEventListener('change', function (e) { if (e.target && (e.target.id === 'dinvTaxType' || e.target.id === 'dinvTaxCalcMethod')) { try { renderLines(); saveDraftSoon(); } catch (x) { } } });
   window.renderDinvLines = renderDinvLines = renderLines;
   window.addDinvLine = addDinvLine = function () { var s = $('dvSearch'); if (s && s.offsetParent) s.focus(); };
@@ -341,7 +362,7 @@
   var KEY = 'dinv_draft_v1', timer = null;
   function collect() {
     var g = function (id) { return ($(id) || {}).value || ''; };
-    return { sup: g('dinvSupplier'), date: g('dinvDate'), supNum: g('dinvSupNum'), ref: g('dinvRef'), terms: g('dinvTerms'), cc: g('dinvCostCenter'), tax: g('dinvTaxType'), method: g('dinvTaxCalcMethod'), wh: g('dinvWarehouse'),
+    return { sup: g('dinvSupplier'), date: g('dinvDate'), supNum: g('dinvSupNum'), ref: g('dinvRef'), terms: g('dinvTerms'), cc: g('dinvCostCenter'), tax: g('dinvTaxType'), method: g('dinvTaxCalcMethod'), wh: g('dinvWarehouse'), adj: (window.InvoiceAdjust ? InvoiceAdjust.state('dinv') : null),
       lines: dinvLines.filter(function (l) { return l.itemCode; }).map(function (l) { return { itemCode: l.itemCode, qty: l.qty, cost: l.cost, unit: l.unit, free: !!l.free, disc: l.disc, dtype: l.dtype, tax: l.tax }; }), at: Date.now() };
   }
   function saveDraft() { try { var d = collect(); if (!d.lines.length) return; localStorage.setItem(KEY, JSON.stringify(d)); } catch (e) { } }
@@ -358,6 +379,7 @@
     var set = function (id, v) { var e = $(id); if (e && v != null) e.value = v; };
     set('dinvSupplier', d.sup); set('dinvDate', d.date); set('dinvSupNum', d.supNum); set('dinvRef', d.ref); set('dinvTerms', d.terms); set('dinvCostCenter', d.cc); set('dinvTaxType', d.tax); set('dinvTaxCalcMethod', d.method); set('dinvWarehouse', d.wh);
     dinvLines = d.lines.map(function (l) { lineCounter++; return { id: lineCounter, itemCode: l.itemCode, qty: l.qty, cost: l.cost, unit: l.unit, free: !!l.free, disc: l.disc, dtype: l.dtype, tax: l.tax }; });
+    if (window.InvoiceAdjust) InvoiceAdjust.restore('dinv', d.adj);
     renderLines(); dupCheck(); var b = $('dvDraftBar'); if (b) b.style.display = 'none';
   }
 

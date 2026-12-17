@@ -3411,7 +3411,8 @@ async function submitPinv(){
   err.textContent='';
   try{
     const _st=document.getElementById('pinvSupplierTotal')?.value; const supplier_total=(_st!==undefined&&_st!=='')?Number(_st):null; const match_reason=(document.getElementById('pinvMatchReason')?.value||'').trim()||null;
-    await api('POST','/api/purchase-invoices',{grn_number,inv_date,supplier_inv_number,payment_terms_days,cost_center_code,tax_type_code,tax_calc_method,supplier_total,match_reason});
+    await api('POST','/api/purchase-invoices',{grn_number,inv_date,supplier_inv_number,payment_terms_days,cost_center_code,tax_type_code,tax_calc_method,supplier_total,match_reason,...(window.InvoiceAdjust?InvoiceAdjust.payload('pinv'):{})});
+    if(window.InvoiceAdjust) InvoiceAdjust.reset('pinv');
     ['pinvSupplierTotal','pinvMatchReason'].forEach(id=>{const e=document.getElementById(id); if(e) e.value='';});
     document.getElementById('pinvGrn').value='';
     document.getElementById('pinvSupNum').value='';
@@ -3656,12 +3657,19 @@ function buildPinvDetailPageHtml(inv){
   const taxType=(taxTypes||[]).find(t=>t.code===inv.tax_type_code);
   const rows=(inv.lines||[]).map((l,idx)=>{
     const it=(items||[]).find(i=>i.id===l.item_id);
+    const hasMeta = l.gross_unit_cost!=null;
+    const gross = hasMeta ? Number(l.gross_unit_cost) : Number(l.unit_cost);
+    const dsc = hasMeta ? (Number(l.discount_pct)>0 ? fmt(l.discount_pct)+'%' : (Number(l.discount_amount)>0 ? fmt(l.discount_amount) : '—')) : '—';
+    const alloc = Number(l.alloc_discount)>0 ? `<div style="font-size:11px;color:#1d4a85">+ ${fmt(l.alloc_discount)} من خصم الفاتورة</div>` : '';
+    const tx = hasMeta ? (l.tax_type_code ? `${pinvEsc(l.tax_type_code)} (${fmt(l.tax_rate)}%) = ${fmt(l.tax_amount)}` : '<span style="color:#8a5a00">معفى</span>') : '—';
     return `<tr>
       <td>${idx+1}</td>
       <td>${pinvEsc(it?it.code+' — '+it.name:l.item_id)}</td>
       <td class="num">${fmt(l.qty)}</td>
       <td class="num">${pinvEsc(it?it.unit:'-')}</td>
-      <td class="num">${fmt(l.unit_cost)}</td>
+      <td class="num">${fmt(gross)}</td>
+      <td class="num">${dsc}${alloc}</td>
+      <td class="num">${tx}</td>
       <td class="num">${fmt(l.qty*l.unit_cost)}</td>
     </tr>`;
   }).join('');
@@ -3670,10 +3678,14 @@ function buildPinvDetailPageHtml(inv){
     ? '<span class="pinv-badge cancelled">ملغاة</span>'
     : '<span class="pinv-badge">مرحّلة</span>';
   const hasTax = inv.tax_amount && Number(inv.tax_amount) > 0;
-  const taxSummaryRows = hasTax
-    ? `<div class="row"><span>الصافي قبل الضريبة</span><span>${fmt(inv.subtotal)}</span></div>
-       <div class="row"><span>الضريبة${taxType?` (${pinvEsc(taxType.name_ar||taxType.code)} ${fmt(taxType.rate)}%)`:''}</span><span>${fmt(inv.tax_amount)}</span></div>`
-    : '';
+  const hasDisc = Number(inv.discount_total)>0, hasAdj = inv.adjustment_amount!=null && Number(inv.adjustment_amount)!==0;
+  const invDisc = Number(inv.invoice_discount_amount)||0;
+  const taxSummaryRows =
+      (hasDisc ? `<div class="row"><span>الإجمالي قبل الخصم</span><span>${fmt(inv.gross_total)}</span></div>
+       <div class="row"><span>الخصم قبل الضريبة${invDisc>0?` (منه على الفاتورة ${fmt(invDisc)}${Number(inv.invoice_discount_pct)>0?' = '+fmt(inv.invoice_discount_pct)+'%':''})`:''}</span><span>− ${fmt(inv.discount_total)}</span></div>` : '')
+    + ((hasTax||hasDisc||hasAdj) ? `<div class="row"><span>الصافي قبل الضريبة</span><span>${fmt(inv.subtotal)}</span></div>` : '')
+    + (hasTax ? `<div class="row"><span>الضريبة${taxType?` (${pinvEsc(taxType.name_ar||taxType.code)})`:''}</span><span>${fmt(inv.tax_amount)}</span></div>` : '')
+    + (hasAdj ? `<div class="row"><span>التسوية بعد الضريبة${inv.adjustment_note?' — '+pinvEsc(inv.adjustment_note):''}</span><span>${Number(inv.adjustment_amount)>0?'+':'−'} ${fmt(Math.abs(inv.adjustment_amount))}</span></div>` : '');
   const ccOptionsHtml = (costCenters||[]).map(c=>
     `<option value="${pinvEsc(c.code)}" ${c.code===inv.cost_center_code?'selected':''}>${pinvEsc(c.code)} — ${pinvEsc(c.name_ar)}</option>`
   ).join('');
@@ -3735,6 +3747,12 @@ function buildPinvDetailPageHtml(inv){
   .activity-details{color:#556;font-size:12.5px;margin-top:3px;}
   .activity-empty{color:#9aa5b5;font-size:13px;padding:6px 0;}
   .activity-loading{color:#9aa5b5;font-size:13px;padding:6px 0;}
+  a.dl{color:#1565c0;text-decoration:none;border-bottom:1px dotted #1565c0;font-weight:700;cursor:pointer}a.dl:hover{background:#e8f1ff}
+  .lk-row{display:flex;gap:10px;align-items:center;padding:7px 10px;border:1px solid #e6eaf0;border-radius:10px;margin-bottom:5px;font-size:13px;flex-wrap:wrap}
+  .lk-row .rel{color:#667;font-size:12px;min-width:150px}.lk-row .meta{margin-inline-start:auto;color:#667;font-size:12px}
+  .lk-grp{font-size:12px;color:#667;font-weight:800;margin:10px 0 4px}
+  .st-chip{display:inline-block;background:#e8f1ff;color:#1d4a85;border-radius:10px;padding:1px 9px;font-size:11px;font-weight:800}.st-chip.bad{background:#fde8e8;color:#b3261e}
+  .diff{border-collapse:collapse;margin-top:6px;font-size:12.5px}.diff th,.diff td{border:1px solid #e6eaf0;padding:4px 9px;text-align:right}.diff th{background:#f4f6fa}
 
   /* حقل ملاحظة/نافذة داخلية بسيطة */
   .inline-modal-backdrop{position:fixed;inset:0;background:rgba(15,25,40,.45);display:none;align-items:center;justify-content:center;z-index:50;}
@@ -3786,11 +3804,13 @@ function buildPinvDetailPageHtml(inv){
         <div><label>الاستلام المرتبط</label>${pinvEsc(inv.grn_number)}</div>
         <div><label>رقم فاتورة المورد</label>${pinvEsc(inv.supplier_inv_number||'-')}</div>
         <div><label>مركز التكلفة</label><span id="pdCostCenterLabel">${pinvEsc(cc?cc.code+' — '+cc.name_ar:'— بدون —')}</span></div>
+        <div><label>أنشأها</label>${pinvEsc(inv.created_by||'—')}</div>
+        <div><label>آخر تعديل بواسطة</label>${pinvEsc(inv.updated_by||'—')}</div>
       </div>
     </div>
 
     <div class="card">
-      <table><thead><tr><th>#</th><th>الصنف</th><th class="num">الكمية</th><th class="num">الوحدة</th><th class="num">التكلفة</th><th class="num">الإجمالي</th></tr></thead>
+      <table><thead><tr><th>#</th><th>الصنف</th><th class="num">الكمية</th><th class="num">الوحدة</th><th class="num">سعر الوحدة</th><th class="num">الخصم</th><th class="num">الضريبة</th><th class="num">الصافي</th></tr></thead>
       <tbody>${rows}</tbody></table>
       <div class="pinv-total-row"><div class="box">
         ${taxSummaryRows}
@@ -3804,7 +3824,17 @@ function buildPinvDetailPageHtml(inv){
     </div>
 
     <div class="card">
-      <div class="section-title">🕘 سجل النشاط</div>
+      <div class="section-title">🔗 المستندات المرتبطة</div>
+      <div id="pdLinks"><div class="activity-loading">جارٍ التحميل...</div></div>
+    </div>
+
+    <div class="card" id="pdJournalCard" style="display:none">
+      <div class="section-title">📒 القيود المحاسبية</div>
+      <div id="pdJournals"></div>
+    </div>
+
+    <div class="card">
+      <div class="section-title">🕘 سجل النشاط (من فعل ماذا ومتى)</div>
       <div id="pdActivityList"><div class="activity-loading">جارٍ تحميل سجل النشاط...</div></div>
     </div>
   </div>
@@ -3953,32 +3983,71 @@ function buildPinvDetailPageHtml(inv){
     payment_cancelled: {icon:'💳', text:'إلغاء سداد', cls:'cancel'},
   };
 
+  function esc(v){ return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+  function pad(n){ return String(n).padStart(2,'0'); }
   function fmtDateTime(iso){
-    try{
-      const d=new Date(iso);
-      return d.toLocaleString('ar-EG', {year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
-    }catch(e){ return iso; }
+    if(!iso) return '—';
+    var t=String(iso); if(!/[zZ]|[+-]\d\d:?\d\d$/.test(t)) t+='Z';
+    var d=new Date(t); if(isNaN(d)) return esc(iso);
+    return pad(d.getDate())+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()+'  '+pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds());
+  }
+  function money(v){ return Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}); }
+  function cell(v){ return typeof v==='number' ? money(v) : esc(v==null||v===''?'—':v); }
+  const TYPE_LABEL = {purchase_invoice:'فاتورة مشتريات', goods_receipt:'إذن استلام', purchase_order:'أمر شراء', purchase_return:'مرتجع', supplier_payment:'سداد', journal_entry:'قيد', supplier:'المورد'};
+  function lk(type, ref, text){
+    return '<a class="dl" href="index.html#/doc/'+type+'/'+encodeURIComponent(ref)+'" data-t="'+type+'" data-r="'+esc(ref)+'">'+(text==null?esc(ref):text)+'</a>';
+  }
+  document.addEventListener('click', function(e){
+    const a=e.target.closest && e.target.closest('a.dl'); if(!a) return;
+    if(window.opener && !window.opener.closed && window.opener.DocLinks){
+      e.preventDefault(); window.opener.DocLinks.open(a.dataset.t, a.dataset.r); window.opener.focus();
+    } else { a.target='_blank'; }
+  });
+
+  function loadLinks(){
+    const box=document.getElementById('pdLinks');
+    apiCall('GET','/api/doc-links/purchase_invoice/'+encodeURIComponent(INV_NUMBER)).then(c=>{
+      const groups={}, order=[]; (c.links||[]).forEach(l=>{ const g=l.group||'مرتبطة'; if(!groups[g]){groups[g]=[];order.push(g);} groups[g].push(l); });
+      box.innerHTML = order.map(g=>'<div class="lk-grp">'+esc(g)+'</div>'+groups[g].map(l=>
+        '<div class="lk-row"><span class="rel">'+esc(l.relation)+'</span>'+lk(l.type,l.ref,esc(l.label))+
+        '<span class="meta">'+[l.date, l.status?'<span class="st-chip'+(l.status_raw==='cancelled'?' bad':'')+'">'+esc(l.status)+'</span>':'', l.amount!=null?money(l.amount):''].filter(Boolean).join(' · ')+'</span></div>').join('')).join('') || '<div class="activity-empty">لا توجد مستندات مرتبطة.</div>';
+      const js=(c.links||[]).filter(l=>l.type==='journal_entry' && l.status_raw!=='cancelled' && /المشتريات|الاستلام/.test(l.relation));
+      if(!js.length) return;
+      Promise.all(js.map(l=>apiCall('GET','/api/doc-links/journal_entry/'+l.ref).then(j=>({l:l,j:j})))).then(list=>{
+        document.getElementById('pdJournalCard').style.display='';
+        document.getElementById('pdJournals').innerHTML = list.map(x=>{
+          let d=0,cr=0;
+          return '<div class="lk-grp">'+lk('journal_entry',x.l.ref,esc(x.l.label))+' — '+esc(x.j.summary[0].value)+'</div><table><thead><tr><th>الحساب</th><th>البيان</th><th class="num">مدين</th><th class="num">دائن</th></tr></thead><tbody>'+
+            x.j.lines.map(r=>{ d+=r.debit; cr+=r.credit; return '<tr><td>'+esc(r.account)+' — '+esc(r.account_name)+'</td><td>'+esc(r.description||'')+'</td><td class="num">'+(r.debit?money(r.debit):'')+'</td><td class="num">'+(r.credit?money(r.credit):'')+'</td></tr>'; }).join('')+
+            '<tr><th colspan="2">الإجمالي</th><th class="num">'+money(d)+'</th><th class="num">'+money(cr)+'</th></tr></tbody></table>';
+        }).join('<div style="height:12px"></div>');
+      }).catch(()=>{});
+    }).catch(()=>{ box.innerHTML='<div class="activity-empty">تعذّر تحميل المستندات المرتبطة.</div>'; });
   }
 
   function loadActivity(){
     const box=document.getElementById('pdActivityList');
-    apiCall('GET', '/api/purchase-invoices/'+encodeURIComponent(INV_NUMBER)+'/activity')
+    apiCall('GET', '/api/audit/purchase_invoice/'+encodeURIComponent(INV_NUMBER))
       .then(list=>{
         if(!list || !list.length){ box.innerHTML='<div class="activity-empty">لا يوجد سجل نشاط بعد.</div>'; return; }
-        box.innerHTML = list.slice().reverse().map(a=>{
-          const meta = ACTION_LABELS[a.action] || {icon:'•', text:a.action, cls:''};
-          return '<div class="activity-item">'
-            + '<div class="activity-dot '+meta.cls+'"></div>'
-            + '<div class="activity-body">'
-            +   '<div class="activity-action">'+meta.icon+' '+meta.text+'</div>'
-            +   '<div class="activity-meta">'+fmtDateTime(a.created_at)+' — بواسطة '+(a.actor||'مستخدم النظام')+'</div>'
-            +   (a.details ? '<div class="activity-details">'+a.details+'</div>' : '')
-            + '</div>'
-          + '</div>';
+        const AC={created:['✅','إنشاء',''],edited:['✏️','تعديل',''],cancelled:['🗑️','إلغاء','cancel'],return_created:['↩️','مرتجع مرتبط','return'],return_cancelled:['↩️','إلغاء مرتجع','return'],payment_received:['💳','سداد',''],payment_cancelled:['💳','إلغاء سداد','cancel']};
+        box.innerHTML = list.map(a=>{
+          const m=AC[a.action]||['•',a.action,''];
+          let diff='';
+          if(a.before||a.after){
+            const keys=Object.keys(Object.assign({},a.before||{},a.after||{}));
+            diff='<table class="diff"><thead><tr><th>الحقل</th><th>قبل</th><th>بعد</th></tr></thead><tbody>'+keys.map(k=>'<tr><td>'+esc(k)+'</td><td>'+(a.before&&k in a.before?cell(a.before[k]):'—')+'</td><td>'+(a.after&&k in a.after?'<b>'+cell(a.after[k])+'</b>':'—')+'</td></tr>').join('')+'</tbody></table>';
+          }
+          const links=(a.links||[]).map(l=>lk(l.type,l.ref,esc((TYPE_LABEL[l.type]||l.type)+' '+l.ref))).join(' · ');
+          return '<div class="activity-item"><div class="activity-dot '+m[2]+'"></div><div class="activity-body">'
+            +'<div class="activity-action">'+m[0]+' '+m[1]+' — <span style="font-weight:600">'+esc(a.summary||'')+'</span></div>'
+            +'<div class="activity-meta">👤 '+esc(a.actor||'مستخدم النظام')+' &nbsp;·&nbsp; 🕒 '+fmtDateTime(a.created_at)+'</div>'
+            +diff+(links?'<div class="activity-details">🔗 '+links+'</div>':'')+'</div></div>';
         }).join('');
       })
       .catch(()=>{ box.innerHTML='<div class="activity-empty">تعذّر تحميل سجل النشاط.</div>'; });
   }
+  loadLinks();
   loadActivity();
 })();
 </script>
@@ -4107,7 +4176,7 @@ function openPinvFullEditDialog(invNumber){
   if(inv.status==='cancelled'){ alert('لا يمكن تعديل فاتورة ملغاة'); return; }
   const grn=(grns||[]).find(g=>g.grn_number===inv.grn_number);
   if(!grn){ alert('تعذر العثور على إذن الاستلام المرتبط بهذه الفاتورة'); return; }
-  if((inv.lines||[]).some(l=>Number(l.discount_amount)>0 || (l.gross_unit_cost!=null && String(l.tax_type_code||'')!==String(inv.tax_type_code||'')) )){
+  if(Number(inv.invoice_discount_amount)>0 || Number(inv.adjustment_amount)!==0 || (inv.lines||[]).some(l=>Number(l.discount_amount)>0 || (l.gross_unit_cost!=null && String(l.tax_type_code||'')!==String(inv.tax_type_code||'')) )){
     alert('هذه الفاتورة فيها خصم أو ضريبة مختلفة على مستوى الأصناف، والتعديل الكامل لا يحفظها.\nللتعديل: انسخ الفاتورة (نسخ إلى فاتورة جديدة) ثم عدّل وأعد الترحيل، ثم ألغِ الفاتورة القديمة.');
     return;
   }
@@ -4324,6 +4393,7 @@ function copyPinvToNewInvoice(invNumber){
   const termsEl=document.getElementById('dinvTerms'); if(termsEl) termsEl.value=inv.payment_terms_days||0;
   const ccEl=document.getElementById('dinvCostCenter'); if(ccEl) ccEl.value=inv.cost_center_code||'';
   const ttEl=document.getElementById('dinvTaxType'); if(ttEl) ttEl.value=inv.tax_type_code||'';
+  if(window.InvoiceAdjust){ const pc=Number(inv.invoice_discount_pct)||0, am=Number(inv.invoice_discount_amount)||0; InvoiceAdjust.restore('dinv',{ v: pc>0?String(pc):(am>0?String(am):''), t: pc>0?'pct':'amt', a: Number(inv.adjustment_amount)?String(inv.adjustment_amount):'', n: inv.adjustment_note||'' }); if(typeof recalcDinvTotals==='function') recalcDinvTotals(); }
   renderDinvLines();
 }
 window.copyPinvToNewInvoice = copyPinvToNewInvoice;
@@ -4782,11 +4852,17 @@ function recalcPinvTotals(){
   const linesTotal = grn ? (Number(grn.total)||0) : 0;
   const taxTypeCode = document.getElementById('pinvTaxType')?.value || '';
   const calcMethod = document.getElementById('pinvTaxCalcMethod')?.value || 'exclusive';
-  const r = pinvTaxPreview(linesTotal, taxTypeCode, calcMethod);
-  const subEl=document.getElementById('pinvSubtotal'); if(subEl) subEl.textContent=fmt(r.subtotal);
-  const taxEl=document.getElementById('pinvTaxAmount'); if(taxEl) taxEl.textContent=fmt(r.tax);
+  const A = window.InvoiceAdjust ? InvoiceAdjust.read('pinv') : {pct:0,amt:0,adj:0};
+  let D = A.pct ? Math.round(linesTotal*A.pct)/100 : A.amt; D = Math.min(D, linesTotal);
+  const r = pinvTaxPreview(linesTotal - D, taxTypeCode, calcMethod);
+  const rate = (r.taxType && calcMethod==='inclusive') ? (Number(r.taxType.rate)||0) : 0;
+  const discEx = rate ? D/(1+rate/100) : D;
+  const set=(id,v)=>{ const e=document.getElementById(id); if(e) e.textContent=v; };
+  set('pinvSubtotal', fmt(r.subtotal)); set('pinvTaxAmount', fmt(r.tax));
+  set('pinvDiscount', fmt(discEx)); const rd=document.getElementById('pinvRowDisc'); if(rd) rd.style.display = D>0 ? '' : 'none';
+  set('pinvAdj', (A.adj>0?'+':'')+fmt(A.adj)); const ra=document.getElementById('pinvRowAdj'); if(ra) ra.style.display = A.adj ? '' : 'none';
   const taxLabel=document.getElementById('pinvTaxLabel'); if(taxLabel) taxLabel.textContent = r.taxType ? `الضريبة (${r.taxType.name_ar||r.taxType.code} ${fmt(r.taxType.rate)}%)` : 'الضريبة';
-  const totalEl=document.getElementById('pinvTotal'); if(totalEl) totalEl.textContent=fmt(r.total);
+  set('pinvTotal', fmt(r.total + (A.adj||0)));
 }
 window.recalcPinvTotals = recalcPinvTotals;
 
@@ -4800,6 +4876,7 @@ window.onDinvSupplierChange = onDinvSupplierChange;
 function resetDirectInvoiceForm(){
   dinvLines=[];
   addDinvLine();
+  if(window.InvoiceAdjust) InvoiceAdjust.reset('dinv');
   const sup=document.getElementById('dinvSupplier'); if(sup) sup.value='';
   const dt=document.getElementById('dinvDate'); if(dt) dt.value='';
   const sn=document.getElementById('dinvSupNum'); if(sn) sn.value='';
@@ -4845,7 +4922,7 @@ async function submitDirectPinv(){
   try{
     await api('POST','/api/purchase-invoices/direct',{
       supplier_code, inv_date, supplier_inv_number, reference, payment_terms_days, cost_center_code,
-      tax_type_code, tax_calc_method, warehouse_id,
+      tax_type_code, tax_calc_method, warehouse_id, ...(window.InvoiceAdjust?InvoiceAdjust.payload('dinv'):{}),
       lines: valid.map(l=>{
         const it=(items||[]).find(i=>i.code===l.itemCode);
         const factor = it ? (getItemUnitFactor(it, l.unit)||1) : 1;

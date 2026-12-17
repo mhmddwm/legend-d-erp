@@ -1,3 +1,4 @@
+import json
 import os
 from datetime import date, datetime
 from typing import Optional
@@ -102,6 +103,37 @@ def _log_activity(db: Session, entity_type: str, entity_id: str, action: str, ac
         actor=actor or "مستخدم النظام",
         details=details,
     ))
+
+
+def _who(user, fallback=None) -> str:
+    """هوية المنفِّذ: المستخدم المصادَق عليه أولاً (لا يُوثَق باسم قادم من المتصفح)، ثم البديل."""
+    if user is not None and (getattr(user, "username", None) or getattr(user, "full_name", None)):
+        n = getattr(user, "full_name", None) or getattr(user, "username", None)
+        u = getattr(user, "username", None)
+        return f"{n} ({u})" if u and u != n else n
+    return fallback or "مستخدم النظام"
+
+
+def _audit(db: Session, entity_type: str, entity_id: str, action: str, user, summary: str,
+           before=None, after=None, links=None, fallback_actor=None):
+    """سجل نشاط مفصّل: من (المستخدم المصادَق)، متى (توقيت الخادم)، ماذا (ملخص + القيم قبل/بعد + المستندات المرتبطة).
+    يُخزَّن JSON في عمود details ويُعرض في الواجهة كجدول تغييرات."""
+    body = {"summary": summary}
+    if before is not None:
+        body["before"] = before
+    if after is not None:
+        body["after"] = after
+    if links:
+        body["links"] = links
+    _log_activity(db, entity_type, entity_id, action, _who(user, fallback_actor), json.dumps(body, ensure_ascii=False, default=str))
+
+
+def _diff(before: dict, after: dict):
+    b, a = {}, {}
+    for k in after:
+        if str(before.get(k)) != str(after.get(k)):
+            b[k], a[k] = before.get(k), after.get(k)
+    return b, a
 
 
 def _check_supplier_invoice_policy(db: Session, ps: dict, supplier_code: str, supplier_inv_number) -> None:
@@ -563,6 +595,8 @@ def approve_purchase_order(
     po.status = "approved"
     po.approved_by = _user_label(current_user)
     po.approved_at = datetime.utcnow()
+    _audit(db, "purchase_order", po.po_number, "approved", current_user, "اعتماد أمر الشراء",
+           before={"الحالة": "draft"}, after={"الحالة": "approved"})
     db.commit()
     db.refresh(po)
     _attach_received(db, [po])
@@ -685,6 +719,12 @@ def create_purchase_order(
             purchase_order.status = "approved"
             purchase_order.approved_by = "اعتماد تلقائي (سياسة المشتريات)"
             purchase_order.approved_at = datetime.utcnow()
+        _audit(db, "purchase_order", purchase_order.po_number, "created", current_user,
+               f"إنشاء أمر شراء — المورد {purchase_order.supplier_code} — الإجمالي {total:,.2f}"
+               + (" — اعتُمد تلقائياً حسب السياسة" if purchase_order.status == "approved" else ""),
+               after={"المورد": purchase_order.supplier_code, "الإجمالي": round(total, 2), "الحالة": purchase_order.status,
+                      "عدد الأصناف": len(payload.lines)},
+               links=[{"type": "supplier", "ref": purchase_order.supplier_code}])
         db.commit()
         db.refresh(purchase_order)
         _attach_received(db, [purchase_order])
@@ -863,6 +903,7 @@ def _create_grn_core(
     db: Session,
     post_journal: bool = True,
     current_user=None,
+    commit: bool = True,
 ):
     """المنطق الفعلي لإنشاء إذن استلام. post_journal=True يرحّل قيد
     الاستلام التلقائي (مدين المخزون / دائن بضاعة مستلمة غير مفوترة).
@@ -1017,8 +1058,18 @@ def _create_grn_core(
         if post_journal:
             _post_grn_journal(db, grn, total)
 
-        db.commit()
-        db.refresh(grn)
+        _audit(db, "goods_receipt", grn.grn_number, "created", current_user,
+               f"إنشاء إذن استلام — المورد {grn.supplier_code} — القيمة {total:,.2f}"
+               + (f" — على أمر الشراء {grn.po_number}" if grn.po_number else "")
+               + ("" if post_journal else " — تلقائي خلف فاتورة مشتريات مباشرة"),
+               after={"المورد": grn.supplier_code, "القيمة": round(total, 2), "أمر الشراء": grn.po_number or "—",
+                      "عدد الأصناف": len(payload.lines)},
+               links=[{"type": "supplier", "ref": grn.supplier_code}] + ([{"type": "purchase_order", "ref": grn.po_number}] if grn.po_number else []))
+        if commit:
+            db.commit()
+            db.refresh(grn)
+        else:
+            db.flush()          # الاستلام التلقائي خلف فاتورة مباشرة: يُحفظ مع الفاتورة في معاملة واحدة (كله أو لا شيء)
         return grn
 
     except HTTPException:
@@ -1084,6 +1135,7 @@ def update_grn(
     grn = db.query(GoodsReceipt).filter(GoodsReceipt.grn_number == grn_number).first()
     if not grn:
         raise HTTPException(status_code=404, detail="إذن الاستلام غير موجود")
+    _old_total_for_audit, _old_supplier_for_audit = round(_to_float(grn.total), 2), grn.supplier_code
     if grn.invoice_status == "cancelled":
         raise HTTPException(status_code=400, detail="إذن الاستلام ملغى ولا يمكن تعديله")
     if grn.invoice_status == "opening":
@@ -1226,6 +1278,10 @@ def update_grn(
         if had_journal:
             _post_grn_journal(db, grn, total)
 
+        _audit(db, "goods_receipt", grn.grn_number, "edited", current_user,
+               f"تعديل إذن الاستلام — القيمة الجديدة {total:,.2f}",
+               before={"القيمة": _old_total_for_audit, "المورد": _old_supplier_for_audit},
+               after={"القيمة": round(total, 2), "المورد": grn.supplier_code, "عدد الأصناف": len(payload.lines)})
         db.commit()
         db.refresh(grn)
         return grn
@@ -1397,19 +1453,18 @@ def _post_purchase_invoice_journal(
     total: float,
     tax_type,
     tax_parts=None,
+    discount_parts=None,
+    adjustment: float = 0.0,
 ):
     """يرحّل القيد المحاسبي التلقائي لفاتورة المشتريات.
 
-    - إن كان إذن الاستلام المرتبط قد رُحّل له قيد استلام مستقل مسبقاً
-      (مدين المخزون / دائن بضاعة مستلمة غير مفوترة — الحالة الطبيعية في
-      دورة الشراء الكاملة)، فقيد الفاتورة هنا **يقفل** ذلك الحساب
-      الوسيط: مدين بضاعة مستلمة غير مفوترة (بقيمة الصافي) [+ مدين حساب
-      الضريبة، أو تسوية تكلفة إضافية على المخزون إن لم يوجد حساب ضريبة
-      مرتبط] / دائن حساب المورد.
-    - وإن لم يوجد قيد استلام مستقل (حالة الفاتورة المباشرة، حيث لا
-      توجد فجوة زمنية حقيقية بين الاستلام والفوترة لأنهما يحدثان بنفس
-      اللحظة)، يُرحَّل القيد بخطوة واحدة كما كان: مدين المخزون مباشرة
-      / دائن حساب المورد."""
+    البنية (القيد دائماً متوازن: مجموع المدين = مجموع الدائن):
+      مدين  المخزون (أو «بضاعة مستلمة غير مفوترة» إن وُجد قيد استلام سابق) = الصافي + الخصم  [أي الإجمالي قبل الخصم]
+      مدين  حساب ضريبة المدخلات (سطر لكل نوع ضريبة) على الصافي بعد الخصم
+      دائن  «خصم مكتسب على المشتريات» (حساب مقابل للمخزون) = الخصم قبل الضريبة (سطر لخصم الأصناف وسطر لخصم الفاتورة)
+      مدين/دائن «فروقات وتسويات المشتريات» = التسوية بعد الضريبة (موجبة = مدين، سالبة = دائن)
+      دائن  حساب المورد = إجمالي الفاتورة (بعد الخصم والضريبة والتسوية)
+    فيبقى صافي المخزون (المخزون − الخصم المكتسب) = تكلفة الأصناف بعد الخصم."""
     inventory_code = get_default_account(db, "inventory")
     inventory_account = db.query(Account).filter(Account.code == inventory_code).first()
     if not inventory_account:
@@ -1440,20 +1495,35 @@ def _post_purchase_invoice_journal(
             detail=f"الحساب المحاسبي المرتبط بالمورد ({payable_account_code}) غير موجود بدليل الحسابات.",
         )
 
-    tax_account = None
-    if tax_type and tax_type.account_code:
-        tax_account = db.query(Account).filter(Account.code == tax_type.account_code).first()
+    discount_parts = [(lbl, round(a, 2)) for lbl, a in (discount_parts or []) if a and round(a, 2)]
+    discount_ex = round(sum(a for _, a in discount_parts), 2)
+    adjustment = round(adjustment or 0, 2)
 
-    # ضريبة على مستوى السطر: عدّة أنواع ضريبة (أو أصناف معفاة) في فاتورة واحدة
-    _multi = None
-    if tax_parts:
-        _parts = [(t, a) for t, a in tax_parts if a]
-        if len(_parts) > 1:
-            _multi = _parts
-        elif _parts:
-            tax_type, tax_amount = _parts[0]
+    discount_account = adjustment_account = None
+    if discount_ex:
+        dcode = get_default_account(db, "purchase_discount")
+        discount_account = db.query(Account).filter(Account.code == dcode).first()
+        if not discount_account:
+            raise HTTPException(400, f"حساب «خصم مكتسب على المشتريات» ({dcode}) غير موجود بدليل الحسابات — طبّق الترحيل 059 أو اضبطه من إعدادات الحسابات.")
+    if adjustment:
+        acode = get_default_account(db, "purchase_adjustment")
+        adjustment_account = db.query(Account).filter(Account.code == acode).first()
+        if not adjustment_account:
+            raise HTTPException(400, f"حساب «فروقات وتسويات المشتريات» ({acode}) غير موجود بدليل الحسابات — طبّق الترحيل 059 أو اضبطه من إعدادات الحسابات.")
+
+    # ضريبة: قائمة (نوع، مبلغ) — سطر لكل نوع (على مستوى السطر) أو نوع واحد على مستوى الفاتورة
+    if tax_parts is None:
+        tax_parts = [(tax_type, tax_amount)] if (tax_type is not None and tax_amount) else []
+    tax_parts = [(t, round(a, 2)) for t, a in tax_parts if a]
+    tax_rows, folded, folded_type = [], 0.0, None
+    for t, a in tax_parts:
+        acc = db.query(Account).filter(Account.code == t.account_code).first() if t.account_code else None
+        if acc:
+            tax_rows.append((t, a, acc))
         else:
-            tax_amount = 0
+            folded += a
+            folded_type = t if folded_type is None else folded_type
+    folded = round(folded, 2)
 
     entry = JournalEntry(
         entry_date=invoice.inv_date,
@@ -1477,86 +1547,43 @@ def _post_purchase_invoice_journal(
     )
 
     line_no = 1
-    if _multi:
-        _folded = 0.0
-        _tax_rows = []
-        for _t, _a in _multi:
-            _acc = db.query(Account).filter(Account.code == _t.account_code).first() if _t.account_code else None
-            if _acc:
-                _tax_rows.append((_t, _a, _acc))
-            else:
-                _folded += _a
-        db.add(JournalEntryLine(
-            entry_id=entry.id, line_no=line_no, account_code=main_account_code,
-            debit=round(subtotal + (0 if use_grni else _folded), 2), credit=0, line_description=main_desc,
-        ))
-        line_no += 1
-        if use_grni and _folded:
-            db.add(JournalEntryLine(
-                entry_id=entry.id, line_no=line_no, account_code=inventory_account.code,
-                debit=round(_folded, 2), credit=0,
-                line_description=f"تسوية تكلفة (ضريبة غير مربوطة بحساب) — فاتورة {invoice.inv_number}",
-            ))
-            line_no += 1
-        for _t, _a, _acc in _tax_rows:
-            db.add(JournalEntryLine(
-                entry_id=entry.id, line_no=line_no, account_code=_acc.code, debit=_a, credit=0,
-                line_description=f"ضريبة مشتريات (مدخلات) {_t.code} — فاتورة {invoice.inv_number}",
-                tax_type_code=_t.code, tax_rate=_t.rate, tax_amount=_a,
-            ))
-            line_no += 1
-    elif tax_amount and tax_account:
-        # حساب ضريبة مستقل ومربوط بدليل الحسابات: إقفال GRNI/تسجيل المخزون بالصافي + مدين حساب الضريبة
-        db.add(JournalEntryLine(
-            entry_id=entry.id, line_no=line_no, account_code=main_account_code,
-            debit=subtotal, credit=0,
-            line_description=main_desc,
-        ))
-        line_no += 1
-        db.add(JournalEntryLine(
-            entry_id=entry.id, line_no=line_no, account_code=tax_account.code,
-            debit=tax_amount, credit=0,
-            line_description=f"ضريبة مشتريات (مدخلات) — فاتورة {invoice.inv_number}",
-            tax_type_code=tax_type.code, tax_rate=tax_type.rate, tax_amount=tax_amount,
-        ))
-        line_no += 1
-    elif tax_amount and use_grni:
-        # ضريبة بدون حساب مرتبط + قيد استلام سابق: تُقفل GRNI بالصافي فقط
-        # (لأن هذا هو المبلغ المُرحَّل أصلاً عند الاستلام)، وتُضاف الضريبة
-        # كتسوية تكلفة إضافية منفصلة على المخزون بدل خلطها بسطر الإقفال
-        db.add(JournalEntryLine(
-            entry_id=entry.id, line_no=line_no, account_code=main_account_code,
-            debit=subtotal, credit=0,
-            line_description=main_desc,
-        ))
-        line_no += 1
-        db.add(JournalEntryLine(
-            entry_id=entry.id, line_no=line_no, account_code=inventory_account.code,
-            debit=tax_amount, credit=0,
-            line_description=f"تسوية تكلفة (ضريبة غير مربوطة بحساب) — فاتورة {invoice.inv_number}",
-            tax_type_code=tax_type.code, tax_rate=tax_type.rate, tax_amount=tax_amount,
-        ))
-        line_no += 1
-    else:
-        # لا يوجد نوع ضريبة، أو (حالة الفاتورة المباشرة بدون GRNI) ضريبة
-        # بدون حساب مرتبط: تُطوى ضمن نفس سطر المخزون الرئيسي
-        line_kwargs = dict(
-            entry_id=entry.id, line_no=line_no, account_code=main_account_code,
-            debit=round(subtotal + (tax_amount or 0), 2), credit=0,
-            line_description=main_desc,
-        )
-        if tax_type and tax_amount:
-            line_kwargs.update(
-                tax_type_code=tax_type.code, tax_rate=tax_type.rate, tax_amount=tax_amount,
-            )
-        db.add(JournalEntryLine(**line_kwargs))
+
+    def add(account_code, debit, credit, desc, **kw):
+        nonlocal line_no
+        db.add(JournalEntryLine(entry_id=entry.id, line_no=line_no, account_code=account_code,
+                                debit=debit, credit=credit, line_description=desc, **kw))
         line_no += 1
 
-    db.add(JournalEntryLine(
-        entry_id=entry.id, line_no=line_no, account_code=payable_account.code,
-        debit=0, credit=total,
-        line_description=f"مستحق للمورد {invoice.supplier_code} — فاتورة {invoice.inv_number}",
-    ))
+    # ضريبة بلا حساب مرتبط: تُطوى في تكلفة المخزون (سطر مستقل عند وجود GRNI حتى لا تختلط بمبلغ الإقفال)
+    main_debit = round(subtotal + discount_ex + (0 if use_grni else folded), 2)
+    main_kw = {}
+    if not use_grni and folded and folded_type is not None and len(tax_parts) == 1:
+        main_kw = dict(tax_type_code=folded_type.code, tax_rate=folded_type.rate, tax_amount=folded)
+    add(main_account_code, main_debit, 0, main_desc, **main_kw)
+    if use_grni and folded:
+        kw = {}
+        if len(tax_parts) == 1 and folded_type is not None:
+            kw = dict(tax_type_code=folded_type.code, tax_rate=folded_type.rate, tax_amount=folded)
+        add(inventory_account.code, folded, 0,
+            f"تسوية تكلفة (ضريبة غير مربوطة بحساب) — فاتورة {invoice.inv_number}", **kw)
+    for t, a, acc in tax_rows:
+        add(acc.code, a, 0, f"ضريبة مشتريات (مدخلات) {t.code} — فاتورة {invoice.inv_number}",
+            tax_type_code=t.code, tax_rate=t.rate, tax_amount=a)
+    for lbl, a in discount_parts:
+        add(discount_account.code, 0, a, f"{lbl} — فاتورة {invoice.inv_number}")
+    if adjustment:
+        if adjustment > 0:
+            add(adjustment_account.code, adjustment, 0, f"تسوية بعد الضريبة (زيادة) — فاتورة {invoice.inv_number}" + (f": {invoice.adjustment_note}" if invoice.adjustment_note else ""))
+        else:
+            add(adjustment_account.code, 0, -adjustment, f"تسوية بعد الضريبة (نقص) — فاتورة {invoice.inv_number}" + (f": {invoice.adjustment_note}" if invoice.adjustment_note else ""))
+    add(payable_account.code, 0, total, f"مستحق للمورد {invoice.supplier_code} — فاتورة {invoice.inv_number}")
+
+    # حماية: القيد يجب أن يتوازن، وإلا لا يُحفظ
+    db.flush()
+    _l = db.query(JournalEntryLine).filter(JournalEntryLine.entry_id == entry.id).all()
+    _d, _c = round(sum(float(x.debit or 0) for x in _l), 2), round(sum(float(x.credit or 0) for x in _l), 2)
+    if abs(_d - _c) > 0.01:
+        raise HTTPException(500, f"القيد غير متوازن (مدين {_d} / دائن {_c}) — لم تُحفظ الفاتورة")
 
     invoice.journal_entry_id = entry.id
     return entry
@@ -1706,7 +1733,7 @@ def create_purchase_invoice(
     return _create_purchase_invoice_core(payload, db, actor, current_user)
 
 
-def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=None):
+def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=None, direct=False):
     """line_meta (اختياري، للفاتورة المباشرة): قائمة بنفس ترتيب أسطر الاستلام، لكل سطر:
     gross_unit_cost, discount_pct, discount_amount, tax_type, tax_rate, tax_amount, subtotal
     — فتُحسب الفاتورة من الأسطر (خصم وضريبة لكل سطر) بدل ضريبة واحدة على الفاتورة."""
@@ -1783,12 +1810,31 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
             cost_center_code=payload.cost_center_code,
             total=0,
             status="posted",
+            created_by=(_user_label(current_user) if current_user is not None and hasattr(current_user, "username") else actor),
         )
         db.add(invoice)
         db.flush()
 
         total = 0.0
         tax_parts = None
+        adjustment = round(_to_float(getattr(payload, "adjustment_amount", 0)), 2)
+        invoice.adjustment_amount = adjustment
+        invoice.adjustment_note = (getattr(payload, "adjustment_note", None) or None)
+        grn_value = round(sum(_to_float(l.qty) * _to_float(l.unit_cost) for l in grn_lines), 2)
+        grn_inv_disc, grn_allocs = 0.0, {}
+        if line_meta is None:
+            grn_inv_disc = _calc_invoice_discount(grn_value, getattr(payload, "invoice_discount_pct", 0), getattr(payload, "invoice_discount_amount", 0))
+            if grn_inv_disc and grn_value > 0:
+                _left = grn_inv_disc
+                _vals = [(idx, _to_float(l.qty) * _to_float(l.unit_cost)) for idx, l in enumerate(grn_lines)]
+                _last = max(i_ for i_, v_ in _vals if v_ > 0)
+                for idx, v_ in _vals:
+                    a_ = 0.0
+                    if v_ > 0:
+                        a_ = _left if idx == _last else round(grn_inv_disc * v_ / grn_value, 2)
+                        a_ = min(a_, round(v_, 2), _left)
+                    grn_allocs[idx] = a_
+                    _left = round(_left - a_, 2)
         for idx, line in enumerate(grn_lines):
             qty = _to_float(line.qty)
             unit_cost = _to_float(line.unit_cost)
@@ -1799,8 +1845,13 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
                     gross_unit_cost=lm["gross_unit_cost"], discount_pct=lm["discount_pct"],
                     discount_amount=lm["discount_amount"],
                     tax_type_code=(lm["tax_type"].code if lm["tax_type"] else None),
-                    tax_rate=lm["tax_rate"], tax_amount=lm["tax_amount"],
+                    tax_rate=lm["tax_rate"], tax_amount=lm["tax_amount"], alloc_discount=lm["alloc"],
                 )
+            elif grn_allocs.get(idx):
+                # خصم على فاتورة مبنية على إذن استلام: يُسجَّل نصيب السطر وتكلفته الصافية (يستخدمها المرتجع)
+                al = grn_allocs[idx]
+                extra = dict(gross_unit_cost=unit_cost, alloc_discount=al)
+                unit_cost = round((qty * unit_cost - al) / qty, 4) if qty else unit_cost
             db.add(
                 PurchaseInvoiceLine(
                     inv_number=invoice.inv_number,
@@ -1812,10 +1863,18 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
             )
             total += qty * unit_cost
 
+        disc_parts = []
         if line_meta is not None:
             subtotal = round(sum(m["subtotal"] for m in line_meta), 2)
             tax_amount = round(sum(m["tax_amount"] for m in line_meta), 2)
-            total = round(subtotal + tax_amount, 2)
+            total = round(subtotal + tax_amount + adjustment, 2)
+            if total < 0:
+                raise HTTPException(400, "التسوية تجعل إجمالي الفاتورة سالباً")
+            disc_parts = [("خصم على الأصناف", sum(m["line_disc_ex"] for m in line_meta)),
+                          ("خصم على الفاتورة", sum(m["inv_disc_ex"] for m in line_meta))]
+            invoice.gross_total = round(sum(m["gross_ex"] for m in line_meta), 2)
+            invoice.invoice_discount_pct = _to_float(getattr(payload, "invoice_discount_pct", 0))
+            invoice.invoice_discount_amount = round(sum(m["alloc"] for m in line_meta), 2)
             by_type = {}
             for m in line_meta:
                 if m["tax_type"] is not None and m["tax_amount"]:
@@ -1823,11 +1882,21 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
                     t[1] += m["tax_amount"]
             tax_parts = [(t, round(a, 2)) for t, a in by_type.values()]
             tax_type = max(tax_parts, key=lambda x: x[1])[0] if tax_parts else None
-            invoice.discount_total = round(sum(m["discount_amount"] for m in line_meta), 2)
+            invoice.discount_total = round(sum(d for _, d in disc_parts), 2)
         else:
             subtotal, tax_amount, total, tax_type = _resolve_invoice_tax(
-                db, total, payload.tax_type_code, payload.tax_calc_method
+                db, round(grn_value - grn_inv_disc, 2), payload.tax_type_code, payload.tax_calc_method
             )
+            _incl = (payload.tax_calc_method or "exclusive") == "inclusive" and tax_type is not None and _to_float(tax_type.rate)
+            _d_ex = round(grn_inv_disc / (1 + _to_float(tax_type.rate) / 100), 2) if _incl else grn_inv_disc
+            disc_parts = [("خصم على الفاتورة", _d_ex)] if _d_ex else []
+            total = round(total + adjustment, 2)
+            if total < 0:
+                raise HTTPException(400, "التسوية تجعل إجمالي الفاتورة سالباً")
+            invoice.gross_total = round(subtotal + _d_ex, 2)
+            invoice.invoice_discount_pct = _to_float(getattr(payload, "invoice_discount_pct", 0))
+            invoice.invoice_discount_amount = grn_inv_disc
+            invoice.discount_total = _d_ex
         invoice.subtotal = subtotal
         invoice.tax_amount = tax_amount
         invoice.tax_type_code = tax_type.code if tax_type else None
@@ -1854,11 +1923,20 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
             invoice.match_status = "unchecked"
         grn.invoice_status = "invoiced"
 
-        _post_purchase_invoice_journal(db, invoice, grn, subtotal, tax_amount, total, tax_type, tax_parts)
+        _post_purchase_invoice_journal(db, invoice, grn, subtotal, tax_amount, total, tax_type, tax_parts, disc_parts, adjustment)
 
-        _log_activity(
-            db, "purchase_invoice", invoice.inv_number, "created", actor,
-            f"إنشاء الفاتورة على الاستلام {grn.grn_number} — الإجمالي {total}{match_note}",
+        _audit(
+            db, "purchase_invoice", invoice.inv_number, "created", current_user,
+            f"إنشاء الفاتورة {'المباشرة ' if direct else ''}على الاستلام {grn.grn_number} — الإجمالي {total:,.2f}{match_note}",
+            after={"المورد": invoice.supplier_code, "الإجمالي قبل الخصم": float(invoice.gross_total or 0),
+                   "الخصم": float(invoice.discount_total or 0), "الصافي قبل الضريبة": round(float(subtotal), 2),
+                   "الضريبة": round(float(tax_amount), 2), "التسوية بعد الضريبة": adjustment,
+                   "الإجمالي": round(float(total), 2), "رقم فاتورة المورد": invoice.supplier_inv_number or "—"},
+            links=[{"type": "goods_receipt", "ref": grn.grn_number},
+                   {"type": "journal_entry", "ref": str(invoice.journal_entry_id)},
+                   {"type": "supplier", "ref": invoice.supplier_code}]
+                  + ([{"type": "purchase_order", "ref": grn.po_number}] if grn.po_number else []),
+            fallback_actor=actor,
         )
 
         db.commit()
@@ -1873,9 +1951,24 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
         raise
 
 
+def _calc_invoice_discount(base: float, pct, amt, label="الفاتورة") -> float:
+    pct, amt = _to_float(pct), _to_float(amt)
+    if pct < 0 or amt < 0:
+        raise HTTPException(400, "الخصم لا يمكن أن يكون سالباً")
+    if pct and amt:
+        raise HTTPException(400, f"خصم {label}: اختر نسبة أو مبلغاً وليس الاثنين معاً")
+    if pct > 100:
+        raise HTTPException(400, f"خصم {label}: النسبة أكبر من 100%")
+    d = round(base * pct / 100, 2) if pct else round(amt, 2)
+    if d > base + 0.005:
+        raise HTTPException(400, f"خصم {label} ({d:,.2f}) أكبر من قيمة الأصناف ({base:,.2f})")
+    return min(d, round(base, 2))
+
+
 def _price_direct_lines(db: Session, payload):
-    """يحسب لكل سطر: الإجمالي، الخصم (نسبة أو مبلغ)، الضريبة (نوع خاص بالسطر أو الافتراضي أو معفى)،
-    ويعيد (line_meta, أسطر الاستلام بتكلفة صافية)."""
+    """يحسب لكل سطر: الإجمالي، خصم السطر، نصيبه من خصم الفاتورة (قبل الضريبة)، الضريبة (نوع السطر أو الافتراضي أو معفى).
+    تكلفة المخزون = الصافي بعد كل الخصومات وقبل الضريبة (÷ الكمية).
+    يعيد (line_meta, أسطر الاستلام بتكلفة صافية)."""
     taxes = {}
 
     def tax_of(code):
@@ -1889,7 +1982,7 @@ def _price_direct_lines(db: Session, payload):
         return taxes[code]
 
     inclusive = (payload.tax_calc_method or "exclusive") == "inclusive"
-    meta, grn_lines = [], []
+    rows = []
     for l in payload.lines:
         qty, cost = _to_float(l.qty), _to_float(l.unit_cost)
         pct, amt = _to_float(getattr(l, "discount_pct", 0) or 0), _to_float(getattr(l, "discount_amount", 0) or 0)
@@ -1904,19 +1997,42 @@ def _price_direct_lines(db: Session, payload):
         if disc > gross + 0.005:
             raise HTTPException(400, f"الصنف {l.item_code}: الخصم ({disc}) أكبر من قيمة السطر ({gross})")
         disc = min(disc, gross)
-        net = round(gross - disc, 2)
         lt = getattr(l, "tax_type_code", None)
         t = tax_of(payload.tax_type_code if lt is None else (lt or None))
-        rate = _to_float(t.rate) if t else 0.0
-        if t and inclusive and rate:
-            sub = round(net / (1 + rate / 100), 2)
-            tax = round(net - sub, 2)
+        rows.append(dict(l=l, qty=qty, cost=cost, pct=pct, gross=gross, disc=disc, net=round(gross - disc, 2), t=t,
+                         rate=_to_float(t.rate) if t else 0.0))
+
+    # خصم الفاتورة (قبل الضريبة): يُوزَّع على الأسطر بنسبة صافي كل سطر، والباقي على آخر سطر
+    base = round(sum(r["net"] for r in rows), 2)
+    inv_disc = _calc_invoice_discount(base, getattr(payload, "invoice_discount_pct", 0), getattr(payload, "invoice_discount_amount", 0))
+    left = inv_disc
+    live = [r for r in rows if r["net"] > 0]
+    for k, r in enumerate(rows):
+        if inv_disc and base > 0 and r["net"] > 0:
+            a = left if r is live[-1] else round(inv_disc * r["net"] / base, 2)
+            a = min(a, r["net"], left)
         else:
-            sub = net
-            tax = round(net * rate / 100, 2) if t else 0.0
-        meta.append(dict(gross_unit_cost=cost, discount_pct=pct, discount_amount=disc, tax_type=t,
-                         tax_rate=rate, tax_amount=tax, subtotal=sub))
-        grn_lines.append(GRNLineIn(item_code=l.item_code, qty=qty, unit_cost=round(sub / qty, 4) if qty else 0))
+            a = 0.0
+        r["alloc"] = a
+        left = round(left - a, 2)
+
+    meta, grn_lines = [], []
+    for r in rows:
+        net2 = round(r["net"] - r["alloc"], 2)
+        t, rate = r["t"], r["rate"]
+        if t and inclusive and rate:
+            sub = round(net2 / (1 + rate / 100), 2)
+            tax = round(net2 - sub, 2)
+            gross_ex = round(r["gross"] / (1 + rate / 100), 2)
+            net_ex = round(r["net"] / (1 + rate / 100), 2)
+        else:
+            sub = net2
+            tax = round(net2 * rate / 100, 2) if t else 0.0
+            gross_ex, net_ex = r["gross"], r["net"]
+        meta.append(dict(gross_unit_cost=r["cost"], discount_pct=r["pct"], discount_amount=r["disc"], tax_type=t,
+                         tax_rate=rate, tax_amount=tax, subtotal=sub, alloc=r["alloc"], gross_ex=gross_ex,
+                         line_disc_ex=round(gross_ex - net_ex, 2), inv_disc_ex=round(net_ex - sub, 2)))
+        grn_lines.append(GRNLineIn(item_code=r["l"].item_code, qty=r["qty"], unit_cost=round(sub / r["qty"], 4) if r["qty"] else 0))
     return meta, grn_lines
 
 
@@ -1963,7 +2079,7 @@ def create_direct_purchase_invoice(
     # اللحظة (بدون فجوة زمنية حقيقية)، فيُكتفى بقيد الفاتورة المباشر
     # بخطوة واحدة (مدين المخزون مباشرة / دائن المورد) بدل المرور بحساب
     # "بضاعة مستلمة غير مفوترة" الذي يُفتح ويُقفل بلا فائدة في نفس اللحظة.
-    grn = _create_grn_core(grn_payload, db, post_journal=False)
+    grn = _create_grn_core(grn_payload, db, post_journal=False, commit=False)
 
     inv_payload = PurchaseInvoiceIn(
         inv_date=payload.inv_date,
@@ -1973,8 +2089,12 @@ def create_direct_purchase_invoice(
         cost_center_code=payload.cost_center_code,
         tax_type_code=payload.tax_type_code,
         tax_calc_method=payload.tax_calc_method,
+        adjustment_amount=payload.adjustment_amount,
+        adjustment_note=payload.adjustment_note,
+        invoice_discount_pct=payload.invoice_discount_pct,
+        invoice_discount_amount=payload.invoice_discount_amount,
     )
-    return _create_purchase_invoice_core(inv_payload, db, actor, current_user, line_meta)
+    return _create_purchase_invoice_core(inv_payload, db, actor, current_user, line_meta, direct=True)
 
 
 @pinv_router.patch("/{inv_number}", response_model=PurchaseInvoiceOut)
@@ -1983,6 +2103,7 @@ def update_purchase_invoice(
     payload: PurchaseInvoiceUpdate,
     db: Session = Depends(get_db),
     actor: Optional[str] = Query(None, description="اسم مستخدم النظام الذي نفّذ العملية (لسجل النشاط)"),
+    current_user=Depends(get_current_user),
 ):
     """تعديل الحقول غير المالية لفاتورة مشتريات موجودة (تاريخ الفاتورة،
     رقم فاتورة المورد، فترة السماح، مركز التكلفة، ملاحظات). لا يسمح
@@ -2002,6 +2123,9 @@ def update_purchase_invoice(
         raise HTTPException(status_code=400, detail="لا يمكن تعديل فاتورة ملغاة")
 
     changed_fields = []
+    _before = {"cost_center_code": invoice.cost_center_code, "inv_date": invoice.inv_date,
+               "supplier_inv_number": invoice.supplier_inv_number, "payment_terms_days": invoice.payment_terms_days,
+               "notes": invoice.notes}
 
     if payload.cost_center_code is not None:
         if payload.cost_center_code:
@@ -2037,14 +2161,18 @@ def update_purchase_invoice(
             changed_fields.append(f"فترة السماح → {payload.payment_terms_days} يوم")
         invoice.payment_terms_days = payload.payment_terms_days
     if payload.notes is not None:
-        changed_fields.append("الملاحظات")
+        if (invoice.notes or None) != (payload.notes or None):
+            changed_fields.append("الملاحظات")
         invoice.notes = payload.notes or None
 
     if changed_fields:
-        _log_activity(
-            db, "purchase_invoice", invoice.inv_number, "edited", actor,
-            "تعديل: " + "، ".join(changed_fields),
-        )
+        _after = {"cost_center_code": invoice.cost_center_code, "inv_date": invoice.inv_date,
+                  "supplier_inv_number": invoice.supplier_inv_number, "payment_terms_days": invoice.payment_terms_days,
+                  "notes": invoice.notes}
+        _b, _a = _diff(_before, _after)
+        invoice.updated_by = _who(current_user, actor)
+        _audit(db, "purchase_invoice", invoice.inv_number, "edited", current_user,
+               "تعديل: " + "، ".join(changed_fields), before=_b, after=_a, fallback_actor=actor)
 
     db.commit()
     db.refresh(invoice)
@@ -2097,8 +2225,9 @@ def cancel_purchase_invoice(
             detail=f"لا يمكن إلغاء الفاتورة: عليها مرتجع مشتريات فعّال ({active_return[0]}). ألغِ المرتجع أولاً.",
         )
 
-    who = actor or _user_label(current_user)
+    who = _who(current_user, actor)
     invoice.status = "cancelled"
+    invoice.updated_by = who
 
     grn = (
         db.query(GoodsReceipt)
@@ -2114,9 +2243,12 @@ def cancel_purchase_invoice(
         if entry and entry.status == "posted":
             entry.status = "cancelled"
 
-    _log_activity(
-        db, "purchase_invoice", invoice.inv_number, "cancelled", who,
+    _audit(
+        db, "purchase_invoice", invoice.inv_number, "cancelled", current_user,
         f"أُلغي القيد المحاسبي؛ إذن الاستلام {invoice.grn_number} عاد غير مفوتر؛ حركات المخزون لم تتأثر",
+        before={"الحالة": "posted", "الإجمالي": float(invoice.total or 0)}, after={"الحالة": "cancelled"},
+        links=[{"type": "goods_receipt", "ref": invoice.grn_number}, {"type": "journal_entry", "ref": str(invoice.journal_entry_id)}],
+        fallback_actor=actor,
     )
 
     db.commit()

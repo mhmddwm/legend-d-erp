@@ -119,6 +119,11 @@ class PurchaseInvoiceIn(BaseModel):
     tax_calc_method: Optional[str] = "exclusive"
     supplier_total: Optional[float] = None
     match_reason: Optional[str] = None
+    # خصم على الفاتورة كلها (قبل الضريبة): نسبة أو مبلغ — وتسوية بعد الضريبة (+/−)
+    invoice_discount_pct: float = Field(default=0, ge=0, le=100)
+    invoice_discount_amount: float = Field(default=0, ge=0)
+    adjustment_amount: float = 0
+    adjustment_note: Optional[str] = Field(default=None, max_length=200)
 
 
 class DirectPurchaseInvoiceIn(BaseModel):
@@ -136,6 +141,10 @@ class DirectPurchaseInvoiceIn(BaseModel):
     tax_calc_method: Optional[str] = "exclusive"
     warehouse_id: Optional[int] = None
     location_id: Optional[int] = None
+    invoice_discount_pct: float = Field(default=0, ge=0, le=100)
+    invoice_discount_amount: float = Field(default=0, ge=0)
+    adjustment_amount: float = 0
+    adjustment_note: Optional[str] = Field(default=None, max_length=200)
     lines: List[DirectLineIn]
 
 
@@ -160,6 +169,7 @@ class PInvLineOut(BaseModel):
     tax_type_code: Optional[str] = None
     tax_rate: Optional[float] = 0
     tax_amount: Optional[float] = 0
+    alloc_discount: Optional[float] = 0
 
     class Config:
         from_attributes = True
@@ -175,6 +185,13 @@ class PurchaseInvoiceOut(BaseModel):
     tax_type_code: Optional[str] = None
     tax_amount: float = 0
     discount_total: Optional[float] = 0
+    gross_total: Optional[float] = 0
+    invoice_discount_pct: Optional[float] = 0
+    invoice_discount_amount: Optional[float] = 0
+    adjustment_amount: Optional[float] = 0
+    adjustment_note: Optional[str] = None
+    created_by: Optional[str] = None
+    updated_by: Optional[str] = None
     total: float
     status: str
     payment_terms_days: int = 0

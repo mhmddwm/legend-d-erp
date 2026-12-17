@@ -608,7 +608,15 @@ class PurchaseInvoice(Base):
     # الضريبة على مستوى الفاتورة (اختيارية) — subtotal = صافي قيمة
     # الأصناف قبل الضريبة، tax_amount = مبلغ الضريبة المحتسب، بينما
     # total تبقى الإجمالي الكلي المستحق للمورد (صافي + ضريبة).
-    discount_total = Column(Numeric(18, 2), nullable=True, default=0)
+    discount_total = Column(Numeric(18, 2), nullable=True, default=0)          # إجمالي الخصم (أصناف + فاتورة) قبل الضريبة
+    gross_total = Column(Numeric(18, 2), nullable=True, default=0)             # إجمالي الأصناف قبل أي خصم وقبل الضريبة
+    invoice_discount_pct = Column(Numeric(9, 4), nullable=True, default=0)     # خصم على الفاتورة كلها (قبل الضريبة) — نسبة
+    invoice_discount_amount = Column(Numeric(18, 2), nullable=True, default=0) # أو مبلغ (المحتسَب فعلياً)
+    adjustment_amount = Column(Numeric(18, 2), nullable=True, default=0)       # تسوية بعد الضريبة (+ زيادة / − نقص)
+    adjustment_note = Column(String(200), nullable=True)
+    created_by = Column(String(120), nullable=True)
+    updated_by = Column(String(120), nullable=True)
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
     subtotal = Column(Numeric(18, 2), nullable=False, default=0)
     tax_type_code = Column(String(20), ForeignKey("tax_types.code"), nullable=True)
     tax_amount = Column(Numeric(18, 2), nullable=False, default=0)
@@ -674,6 +682,7 @@ class PurchaseInvoiceLine(Base):
     tax_type_code = Column(String(20), nullable=True)
     tax_rate = Column(Numeric(9, 4), nullable=True, default=0)
     tax_amount = Column(Numeric(18, 2), nullable=True, default=0)
+    alloc_discount = Column(Numeric(18, 2), nullable=True, default=0)   # نصيب السطر من خصم الفاتورة
 
 
 class PurchaseReturn(Base):
