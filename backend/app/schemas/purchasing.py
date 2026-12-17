@@ -7,6 +7,9 @@ class POLineIn(BaseModel):
     item_code: str
     qty: float = Field(gt=0)
     unit_price: float = Field(ge=0)
+    discount_pct: float = Field(default=0, ge=0, le=100)
+    discount_amount: float = Field(default=0, ge=0)
+    tax_type_code: Optional[str] = None      # None = الافتراضي للأمر، "" = معفى
 
 
 class PurchaseOrderIn(BaseModel):
@@ -25,6 +28,13 @@ class POLineOut(BaseModel):
     qty: float
     unit_price: float
     received_qty: float = 0
+    discount_pct: float = 0
+    discount_amount: float = 0
+    tax_type_code: Optional[str] = None
+    tax_rate: float = 0
+    tax_amount: float = 0
+    net_amount: Optional[float] = None
+    net_unit_price: Optional[float] = None
 
     class Config:
         from_attributes = True
@@ -42,6 +52,8 @@ class PurchaseOrderOut(BaseModel):
     source_rfq: Optional[str] = None
     tax_type_code: Optional[str] = None
     tax_calc_method: Optional[str] = "exclusive"
+    discount_total: float = 0
+    tax_total: float = 0
     lines: List[POLineOut] = []
 
     class Config:

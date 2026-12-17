@@ -128,7 +128,7 @@
       var pl = po ? (po.lines || []).find(function (x) { return x.item_id === l.item_id; }) : null;
       var bu = it ? bestUnit(it, l.qty) : { f: 1, label: '' };
       var f = bu.f || 1, unit = esc(bu.label || '');
-      var poPrice = pl ? Number(pl.unit_price) * f : null, invPrice = Number(l.unit_cost) * f;
+      var poPrice = pl ? Number(pl.net_unit_price != null ? pl.net_unit_price : pl.unit_price) * f : null, invPrice = Number(l.unit_cost) * f;
       var diff = poPrice ? (invPrice - poPrice) / poPrice : 0, flags = [];
       if (l.is_extra) { extra++; flags.push('<span class="pf-tag warn">خارج أمر الشراء</span>'); }
       if (Number(l.over_qty) > EPS) { over++; flags.push('<span class="pf-tag warn">زيادة ' + fmt(l.over_qty / f, 3) + ' ' + unit + '</span>'); }

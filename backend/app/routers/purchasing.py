@@ -645,6 +645,7 @@ def delete_purchase_order(
 def create_purchase_order(
     payload: PurchaseOrderIn,
     db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
 ):
     _validate_lines(payload.lines, "طلب الشراء")
     _ps = pset.get_settings(db)
@@ -682,7 +683,28 @@ def create_purchase_order(
 
         qty = _validate_positive(line.qty, "الكمية")
         unit_price = _validate_non_negative(line.unit_price, "سعر الوحدة")
-        prepared_lines.append((item.id, qty, unit_price))
+        pct, amt = _to_float(line.discount_pct or 0), _to_float(line.discount_amount or 0)
+        if pct and amt:
+            raise HTTPException(400, f"الصنف {line.item_code}: اختر خصماً بنسبة أو بمبلغ وليس الاثنين معاً")
+        gross = round(qty * unit_price, 2)
+        disc = round(gross * pct / 100, 2) if pct else round(amt, 2)
+        if disc > gross + 0.005:
+            raise HTTPException(400, f"الصنف {line.item_code}: الخصم ({disc}) أكبر من قيمة السطر ({gross})")
+        disc = min(disc, gross)
+        tcode = payload.tax_type_code if line.tax_type_code is None else (line.tax_type_code or None)
+        tt = None
+        if tcode:
+            tt = db.query(TaxType).filter(TaxType.code == tcode, TaxType.is_active.is_(True)).first()
+            if not tt:
+                raise HTTPException(404, f"نوع الضريبة {tcode} غير موجود أو غير مفعّل")
+        rate = _to_float(tt.rate) if tt else 0.0
+        net_after = round(gross - disc, 2)
+        if tt and rate and (payload.tax_calc_method or "exclusive") == "inclusive":
+            net_ex = round(net_after / (1 + rate / 100), 2); tax = round(net_after - net_ex, 2)
+        else:
+            net_ex = net_after; tax = round(net_after * rate / 100, 2) if tt else 0.0
+        prepared_lines.append((item.id, qty, unit_price, pct, disc if not pct else round(gross * pct / 100, 2), tcode, rate, tax, net_ex,
+                               round(gross - net_after, 2)))
 
     try:
         purchase_order = PurchaseOrder(
@@ -701,18 +723,31 @@ def create_purchase_order(
         db.flush()
 
         total = 0.0
-        for item_id, qty, unit_price in prepared_lines:
+        tax_total = 0.0
+        disc_total = 0.0
+        for item_id, qty, unit_price, pct, disc, tcode, rate, tax, net_ex, _d in prepared_lines:
             db.add(
                 PurchaseOrderLine(
                     po_number=purchase_order.po_number,
                     item_id=item_id,
                     qty=qty,
                     unit_price=unit_price,
+                    discount_pct=pct,
+                    discount_amount=disc,
+                    tax_type_code=tcode,
+                    tax_rate=rate,
+                    tax_amount=tax,
+                    net_amount=net_ex,
                 )
             )
-            total += qty * unit_price
+            total += net_ex
+            tax_total += tax
+            disc_total += disc
 
+        total = round(total, 2)
         purchase_order.total = total
+        purchase_order.tax_total = round(tax_total, 2)
+        purchase_order.discount_total = round(disc_total, 2)
         # سياسة الاعتماد: دائماً يدوي (الافتراضي)، أو تلقائي تحت مبلغ معيّن، أو تلقائي دائماً
         mode = _ps["poApprovalMode"]
         if mode == "never" or (mode == "threshold" and total <= float(_ps["poAutoApproveBelow"])):

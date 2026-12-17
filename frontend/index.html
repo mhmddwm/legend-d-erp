@@ -2408,12 +2408,16 @@ html[dir="ltr"] .brand-center{direction:ltr;}
         <div class="field"><label>المورد</label><select id="poSupplier"></select></div>
         <div class="field"><label>التاريخ</label><input id="poDate" type="date"></div>
       </div>
+      <div class="frow two">
+        <div class="field"><label>الضريبة الافتراضية للأمر</label><select id="poTaxType" onchange="renderPoLines()"><option value="">— بدون ضريبة —</option></select></div>
+        <div class="field"><label>طريقة احتساب الضريبة</label><select id="poTaxMethod" onchange="renderPoLines()"><option value="exclusive">الأسعار لا تشمل الضريبة</option><option value="inclusive">الأسعار شاملة الضريبة</option></select></div>
+      </div>
       <table class="line-items">
-        <thead><tr><th style="width:35%">الصنف</th><th style="width:15%">الكمية</th><th style="width:20%">سعر الوحدة</th><th style="width:18%">الإجمالي</th><th></th></tr></thead>
+        <thead><tr><th style="width:28%">الصنف</th><th style="width:10%">الكمية</th><th style="width:14%">السعر قبل الخصم</th><th style="width:15%">الخصم</th><th style="width:15%">الضريبة</th><th style="width:13%">الصافي مع الضريبة</th><th></th></tr></thead>
         <tbody id="poLinesBody"></tbody>
       </table>
       <button class="add-line-btn" onclick="addPoLine()">+ إضافة سطر</button>
-      <div class="totals-box"><div class="row grand"><span>الإجمالي</span><span id="poTotal">0.00</span></div></div>
+      <div class="totals-box"><div class="row"><span>الإجمالي قبل الخصم</span><span id="poGross">0.00</span></div><div class="row" id="poRowDisc" style="display:none"><span>الخصم</span><span id="poDisc">0.00</span></div><div class="row"><span>الصافي قبل الضريبة</span><span id="poSub">0.00</span></div><div class="row"><span>الضريبة</span><span id="poTax">0.00</span></div><div class="row grand"><span>الإجمالي بعد الضريبة</span><span id="poTotal">0.00</span></div></div>
       <div style="margin-top:14px"><button class="btn" onclick="submitPO()">إنشاء طلب الشراء</button></div>
       <div class="err" id="poErr"></div>
       <div class="hint">طلب الشراء مسودة لا يؤثر على المخزون أو الحسابات.</div>

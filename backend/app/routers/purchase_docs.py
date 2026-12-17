@@ -292,7 +292,7 @@ def document_trace(doc_type: str, number: str, db: Session = Depends(get_db)):
         nodes["po"].append({
             "number": n, "status": PO_AR.get(p.status, p.status), "raw_status": p.status, "date": str(p.po_date or ""),
             "supplier_code": p.supplier_code, "source_pr": p.source_pr, "source_rfq": p.source_rfq,
-            "ordered_value": round(sum(_f(l.qty) * _f(l.unit_price) for l in p.lines), 2),
+            "ordered_value": round(sum(_f(l.net_amount) if l.net_amount is not None else _f(l.qty) * _f(l.unit_price) for l in p.lines), 2),
             "received_value": round(sum(_f(g.total) for g in act_grns), 2),
             "invoiced_value": round(sum(_f(i.subtotal if i.subtotal is not None else i.total) for i in act_invs), 2),
             "cancelled": False,
@@ -395,7 +395,7 @@ def pending_summary(late_days: int = 7, due_days: int = 7, db: Session = Depends
 
     def po_item(p):
         return {"type": "po", "number": p.po_number, "label": p.supplier_code, "date": str(p.po_date or ""), "age_days": age(p.po_date),
-                "amount": round(sum(_f(l.qty) * _f(l.unit_price) for l in p.lines), 2)}
+                "amount": round(sum(_f(l.net_amount) if l.net_amount is not None else _f(l.qty) * _f(l.unit_price) for l in p.lines), 2)}
 
     group("po_draft", "أوامر شراء بانتظار الاعتماد", "تحتاج صلاحية «اعتماد» على المشتريات", "po",
           [po_item(p) for p in pos if p.status == "draft"])

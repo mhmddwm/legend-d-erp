@@ -169,7 +169,7 @@
       var it = items().find(function (i) { return i.id === l.item_id; });
       var received = num(l.received_qty), remaining = Math.max(0, num(l.qty) - received);
       var bu = it ? bestUnit(it, remaining > EPS ? remaining : num(l.qty)) : { value: '', f: 1 };
-      return { extra: false, item: it || null, code: it ? it.code : '', name: it ? it.name : ('صنف ' + l.item_id), ordered: num(l.qty), received: received, remaining: remaining, costBase: num(l.unit_price), unit: bu.value, qty: Number((remaining / bu.f).toFixed(4)) };
+      return { extra: false, item: it || null, code: it ? it.code : '', name: it ? it.name : ('صنف ' + l.item_id), ordered: num(l.qty), received: received, remaining: remaining, costBase: num(l.net_unit_price != null ? l.net_unit_price : l.unit_price), unit: bu.value, qty: Number((remaining / bu.f).toFixed(4)) };
     });
     mode = { po: po, rows: rows, reason: '' };
     var sup = document.getElementById('grnSupplier'); if (sup) sup.value = po.supplier_code;

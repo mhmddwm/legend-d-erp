@@ -432,6 +432,8 @@ class PurchaseOrder(Base):
 
     approved_by = Column(String(80))
     approved_at = Column(DateTime(timezone=True))
+    discount_total = Column(Numeric(18,2), nullable=False, default=0, server_default="0")
+    tax_total = Column(Numeric(18,2), nullable=False, default=0, server_default="0")
     details = Column(JSON)
     source_pr = Column(String(40))
     source_rfq = Column(String(40))
@@ -468,6 +470,21 @@ class PurchaseOrderLine(Base):
         Numeric(18,4),
         nullable=False
     )
+
+    # v68: خصم وضريبة لكل سطر (unit_price = السعر قبل الخصم)
+    discount_pct = Column(Numeric(7,3), nullable=False, default=0, server_default="0")
+    discount_amount = Column(Numeric(18,2), nullable=False, default=0, server_default="0")
+    tax_type_code = Column(String(20), nullable=True)
+    tax_rate = Column(Numeric(7,3), nullable=False, default=0, server_default="0")
+    tax_amount = Column(Numeric(18,2), nullable=False, default=0, server_default="0")
+    net_amount = Column(Numeric(18,2), nullable=True)      # الصافي بعد الخصم وقبل الضريبة
+
+    @property
+    def net_unit_price(self):
+        q = float(self.qty or 0)
+        if self.net_amount is not None and q:
+            return round(float(self.net_amount) / q, 4)
+        return float(self.unit_price or 0)
 
 
 class GoodsReceipt(Base):

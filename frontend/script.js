@@ -2030,6 +2030,8 @@ function refreshSelects(){
   if(poSup){ const cur=poSup.value; poSup.innerHTML=options; poSup.value=cur; }
   if(grnSup){ const cur=grnSup.value; grnSup.innerHTML=options; grnSup.value=cur; }
   if(dinvSup){ const cur=dinvSup.value; dinvSup.innerHTML=options; dinvSup.value=cur; }
+  const poTax=document.getElementById('poTaxType');
+  if(poTax){ const cur=poTax.value; poTax.innerHTML='<option value="">— بدون ضريبة —</option>'+(typeof taxTypes!=='undefined'?taxTypes:[]).filter(t=>t.is_active!==false).map(t=>`<option value="${t.code}">${t.name_ar||t.code} — ${fmt(t.rate)}%</option>`).join(''); poTax.value=cur; if(typeof renderPoLines==='function') renderPoLines(); }
 }
 
 // ============================================================
@@ -3110,7 +3112,7 @@ async function deleteSupplier(code){
 function addPoLine(){
   lineCounter++;
   const id=lineCounter;
-  poLines.push({id,itemCode:'',qty:1,price:0});
+  poLines.push({id,itemCode:'',qty:1,price:0,disc:0,dtype:'pct',tax:'__d'});
   renderPoLines();
 }
 
@@ -3122,7 +3124,8 @@ function removePoLine(id){
 function onPoLineChange(id,field,value){
   const line=poLines.find(l=>l.id===id);
   if(!line) return;
-  if(field==='qty'||field==='price') line[field]=parseFloat(value)||0;
+  if(field==='qty'||field==='price'||field==='disc') line[field]=Math.max(0,parseFloat(window.latinDigits?latinDigits(value):value)||0);
+  else if(field==='dtype'){ line.dtype = line.dtype==='pct' ? 'amt' : 'pct'; line.disc=0; }
   else line[field]=value;
   if(field==='itemCode'){
     const it=items.find(i=>i.code===value);
@@ -3131,21 +3134,44 @@ function onPoLineChange(id,field,value){
   renderPoLines();
 }
 
+// حساب أمر الشراء (نفس منطق الخادم): خصم السطر ← الضريبة (افتراضية/خاصة/معفى)
+function poCalc(){
+  const hdr=(document.getElementById('poTaxType')||{}).value||'';
+  const incl=((document.getElementById('poTaxMethod')||{}).value||'exclusive')==='inclusive';
+  const T={g:0,d:0,sub:0,tax:0,rows:[]};
+  poLines.forEach(l=>{
+    const gross=+(l.qty*l.price).toFixed(2);
+    let d=l.dtype==='pct'?+(gross*Math.min(l.disc,100)/100).toFixed(2):+l.disc.toFixed(2); d=Math.min(d,gross);
+    const code=l.tax==='__d'?hdr:l.tax; const tt=code?(taxTypes||[]).find(t=>t.code===code):null; const rate=tt?Number(tt.rate)||0:0;
+    const after=+(gross-d).toFixed(2); let net=after, tax=0, g2=gross;
+    if(tt&&rate){ if(incl){ net=+(after/(1+rate/100)).toFixed(2); tax=+(after-net).toFixed(2); g2=+(gross/(1+rate/100)).toFixed(2);} else tax=+(after*rate/100).toFixed(2); }
+    const dEx=+(g2-(incl&&tt&&rate?+(after/(1+rate/100)).toFixed(2):after)).toFixed(2);
+    T.g+=g2; T.d+=dEx; T.sub+=net; T.tax+=tax; T.rows.push({gross,d,net,tax,over:d>gross});
+  });
+  T.total=+(T.sub+T.tax).toFixed(2); return T;
+}
+
 function renderPoLines(){
   const body=document.getElementById('poLinesBody');
   if(!body) return;
   const itemOpts='<option value="">— اختر صنف —</option>'+items.map(i=>`<option value="${i.code}">${i.code} — ${i.name}</option>`).join('');
-  body.innerHTML=poLines.map(l=>`<tr>
+  const T=poCalc();
+  const taxOpts=l=>`<option value="__d" ${l.tax==='__d'?'selected':''}>الافتراضي</option><option value="" ${l.tax===''?'selected':''}>معفى</option>`+
+    (taxTypes||[]).filter(t=>t.is_active!==false).map(t=>`<option value="${t.code}" ${l.tax===t.code?'selected':''}>${t.name_ar||t.code} ${fmt(t.rate)}%</option>`).join('');
+  body.innerHTML=poLines.map((l,i)=>`<tr>
     <td><select onchange="onPoLineChange(${l.id},'itemCode',this.value)">${itemOpts.replace(`value="${l.itemCode}"`,`value="${l.itemCode}" selected`)}</select></td>
-    <td><input type="number" step="0.01" min="0" value="${l.qty}" onchange="onPoLineChange(${l.id},'qty',this.value)"></td>
-    <td><input type="number" step="0.01" min="0" value="${l.price}" onchange="onPoLineChange(${l.id},'price',this.value)"></td>
-    <td class="linetotal">${fmt(l.qty*l.price)}</td>
+    <td><input type="text" inputmode="decimal" data-num="1" value="${l.qty}" onchange="onPoLineChange(${l.id},'qty',this.value)"></td>
+    <td><input type="text" inputmode="decimal" data-num="1" value="${l.price}" onchange="onPoLineChange(${l.id},'price',this.value)"></td>
+    <td style="white-space:nowrap"><input type="text" inputmode="decimal" data-num="1" style="width:70px" value="${l.disc||''}" placeholder="0" onchange="onPoLineChange(${l.id},'disc',this.value)"><button type="button" class="rm-line" style="min-width:38px" title="تبديل نسبة % / مبلغ" onclick="onPoLineChange(${l.id},'dtype')">${l.dtype==='pct'?'%':'ر.س'}</button></td>
+    <td><select onchange="onPoLineChange(${l.id},'tax',this.value)">${taxOpts(l)}</select></td>
+    <td class="linetotal" ${T.rows[i]&&T.rows[i].over?'style="color:#b3261e"':''}>${fmt(T.rows[i]?T.rows[i].net+T.rows[i].tax:0)}</td>
     <td><button class="rm-line" onclick="removePoLine(${l.id})">✕</button></td>
   </tr>`).join('');
-  const total=poLines.reduce((s,l)=>s+l.qty*l.price,0);
-  const el=document.getElementById('poTotal');
-  if(el) el.textContent=fmt(total);
+  const set=(id,v)=>{const e=document.getElementById(id); if(e) e.textContent=v;};
+  set('poGross',fmt(T.g)); set('poDisc',fmt(T.d)); set('poSub',fmt(T.sub)); set('poTax',fmt(T.tax)); set('poTotal',fmt(T.total));
+  const rd=document.getElementById('poRowDisc'); if(rd) rd.style.display=T.d>0?'':'none';
 }
+window.renderPoLines=renderPoLines;
 
 async function submitPO(){
   const supplier_code=document.getElementById('poSupplier').value;
@@ -3157,13 +3183,21 @@ async function submitPO(){
   if(!valid.length){err.textContent='يرجى إضافة صنف واحد على الأقل'; return;}
   err.textContent='';
   try{
-    await api('POST','/api/purchase-orders',{
+    const taxCode=(document.getElementById('poTaxType')||{}).value||null;
+    const created=await api('POST','/api/purchase-orders',{
       po_date,supplier_code,
-      lines:valid.map(l=>({item_code:l.itemCode,qty:l.qty,unit_price:l.price}))
+      tax_type_code:taxCode, tax_calc_method:(document.getElementById('poTaxMethod')||{}).value||'exclusive',
+      lines:valid.map(l=>{
+        const o={item_code:l.itemCode,qty:l.qty,unit_price:l.price};
+        if(l.disc>0){ if(l.dtype==='pct') o.discount_pct=Math.min(l.disc,100); else o.discount_amount=l.disc; }
+        if(l.tax!=='__d') o.tax_type_code=l.tax;
+        return o;
+      })
     });
     poLines=[];addPoLine();
     document.getElementById('poSupplier').value='';
     await loadAll();
+    if(window.showSavedBanner) showSavedBanner('تم إنشاء أمر الشراء '+((created&&created.po_number)||'')+' بنجاح');
   }catch(e){err.textContent=e.message;}
 }
 
@@ -3243,7 +3277,7 @@ function onGrnPoChange(){
     const it=(items||[]).find(i=>i.id===l.item_id);
     const units=it?getTemplateUnitsForItem(it):[];
     lineCounter++;
-    grnLines.push({id:lineCounter,itemCode:it?it.code:'',qty:l.qty,cost:l.unit_price,unit:units[0]?units[0].value:(it?it.unit:'')});
+    grnLines.push({id:lineCounter,itemCode:it?it.code:'',qty:l.qty,cost:(l.net_unit_price!=null?l.net_unit_price:l.unit_price),unit:units[0]?units[0].value:(it?it.unit:'')});
   });
   renderGrnLines();
 }
