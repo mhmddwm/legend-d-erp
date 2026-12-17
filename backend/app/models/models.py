@@ -608,6 +608,7 @@ class PurchaseInvoice(Base):
     # الضريبة على مستوى الفاتورة (اختيارية) — subtotal = صافي قيمة
     # الأصناف قبل الضريبة، tax_amount = مبلغ الضريبة المحتسب، بينما
     # total تبقى الإجمالي الكلي المستحق للمورد (صافي + ضريبة).
+    discount_total = Column(Numeric(18, 2), nullable=True, default=0)
     subtotal = Column(Numeric(18, 2), nullable=False, default=0)
     tax_type_code = Column(String(20), ForeignKey("tax_types.code"), nullable=True)
     tax_amount = Column(Numeric(18, 2), nullable=False, default=0)
@@ -661,10 +662,18 @@ class PurchaseInvoiceLine(Base):
 
     qty = Column(Numeric(18,4), nullable=False)
 
+    # unit_cost = التكلفة الصافية بعد الخصم وقبل الضريبة (هي التي تدخل المخزون والمرتجع)
     unit_cost = Column(
         Numeric(18,4),
         nullable=False
     )
+    # v65: خصم وضريبة على مستوى السطر
+    gross_unit_cost = Column(Numeric(18, 4), nullable=True)
+    discount_pct = Column(Numeric(9, 4), nullable=True, default=0)
+    discount_amount = Column(Numeric(18, 2), nullable=True, default=0)
+    tax_type_code = Column(String(20), nullable=True)
+    tax_rate = Column(Numeric(9, 4), nullable=True, default=0)
+    tax_amount = Column(Numeric(18, 2), nullable=True, default=0)
 
 
 class PurchaseReturn(Base):

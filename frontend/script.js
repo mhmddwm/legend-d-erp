@@ -4107,6 +4107,10 @@ function openPinvFullEditDialog(invNumber){
   if(inv.status==='cancelled'){ alert('لا يمكن تعديل فاتورة ملغاة'); return; }
   const grn=(grns||[]).find(g=>g.grn_number===inv.grn_number);
   if(!grn){ alert('تعذر العثور على إذن الاستلام المرتبط بهذه الفاتورة'); return; }
+  if((inv.lines||[]).some(l=>Number(l.discount_amount)>0 || (l.gross_unit_cost!=null && String(l.tax_type_code||'')!==String(inv.tax_type_code||'')) )){
+    alert('هذه الفاتورة فيها خصم أو ضريبة مختلفة على مستوى الأصناف، والتعديل الكامل لا يحفظها.\nللتعديل: انسخ الفاتورة (نسخ إلى فاتورة جديدة) ثم عدّل وأعد الترحيل، ثم ألغِ الفاتورة القديمة.');
+    return;
+  }
 
   pinvFullEditLines = (inv.lines||[]).map(l=>{
     lineCounter++;
@@ -4303,7 +4307,13 @@ function copyPinvToNewInvoice(invNumber){
   dinvLines = (inv.lines||[]).map(l=>{
     lineCounter++;
     const it=(items||[]).find(i=>i.id===l.item_id);
-    return { id:lineCounter, itemCode: it?it.code:'', qty:Number(l.qty)||0, cost:Number(l.unit_cost)||0, unit: it?it.unit:'' };
+    const nl={ id:lineCounter, itemCode: it?it.code:'', qty:Number(l.qty)||0, cost:Number(l.gross_unit_cost!=null?l.gross_unit_cost:l.unit_cost)||0, unit: it?it.unit:'' };
+    if(l.gross_unit_cost!=null){                        // فاتورة بخصم/ضريبة على مستوى السطر
+      if(Number(l.discount_pct)>0){ nl.disc=Number(l.discount_pct); nl.dtype='pct'; }
+      else if(Number(l.discount_amount)>0){ nl.disc=Number(l.discount_amount); nl.dtype='amt'; }
+      nl.tax = l.tax_type_code||'';
+    }
+    return nl;
   });
   if(!dinvLines.length) addDinvLine();
   toggleDirectInvoiceForm(true);
@@ -4839,7 +4849,10 @@ async function submitDirectPinv(){
       lines: valid.map(l=>{
         const it=(items||[]).find(i=>i.code===l.itemCode);
         const factor = it ? (getItemUnitFactor(it, l.unit)||1) : 1;
-        return {item_code:l.itemCode, qty: l.qty*factor, unit_cost: factor ? l.cost/factor : l.cost};
+        const dsc=Number(l.disc)||0;
+        return {item_code:l.itemCode, qty: l.qty*factor, unit_cost: factor ? l.cost/factor : l.cost,
+          discount_pct: (l.dtype!=='amt' && dsc>0) ? dsc : 0, discount_amount: (l.dtype==='amt' && dsc>0) ? dsc : 0,
+          tax_type_code: (l.tax===undefined ? (tax_type_code||'') : (l.tax||''))};
       })
     });
     resetDirectInvoiceForm();

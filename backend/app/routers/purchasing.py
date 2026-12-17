@@ -50,6 +50,7 @@ from app.schemas.inventory import (
 from app.schemas.purchasing import (
     AuditLogOut,
     DirectPurchaseInvoiceIn,
+    GRNLineIn,
     GoodsReceiptIn,
     GoodsReceiptOut,
     PurchaseInvoiceIn,
@@ -1395,6 +1396,7 @@ def _post_purchase_invoice_journal(
     tax_amount: float,
     total: float,
     tax_type,
+    tax_parts=None,
 ):
     """يرحّل القيد المحاسبي التلقائي لفاتورة المشتريات.
 
@@ -1442,6 +1444,17 @@ def _post_purchase_invoice_journal(
     if tax_type and tax_type.account_code:
         tax_account = db.query(Account).filter(Account.code == tax_type.account_code).first()
 
+    # ضريبة على مستوى السطر: عدّة أنواع ضريبة (أو أصناف معفاة) في فاتورة واحدة
+    _multi = None
+    if tax_parts:
+        _parts = [(t, a) for t, a in tax_parts if a]
+        if len(_parts) > 1:
+            _multi = _parts
+        elif _parts:
+            tax_type, tax_amount = _parts[0]
+        else:
+            tax_amount = 0
+
     entry = JournalEntry(
         entry_date=invoice.inv_date,
         description=f"فاتورة مشتريات {invoice.inv_number} — المورد {invoice.supplier_code}",
@@ -1464,7 +1477,35 @@ def _post_purchase_invoice_journal(
     )
 
     line_no = 1
-    if tax_amount and tax_account:
+    if _multi:
+        _folded = 0.0
+        _tax_rows = []
+        for _t, _a in _multi:
+            _acc = db.query(Account).filter(Account.code == _t.account_code).first() if _t.account_code else None
+            if _acc:
+                _tax_rows.append((_t, _a, _acc))
+            else:
+                _folded += _a
+        db.add(JournalEntryLine(
+            entry_id=entry.id, line_no=line_no, account_code=main_account_code,
+            debit=round(subtotal + (0 if use_grni else _folded), 2), credit=0, line_description=main_desc,
+        ))
+        line_no += 1
+        if use_grni and _folded:
+            db.add(JournalEntryLine(
+                entry_id=entry.id, line_no=line_no, account_code=inventory_account.code,
+                debit=round(_folded, 2), credit=0,
+                line_description=f"تسوية تكلفة (ضريبة غير مربوطة بحساب) — فاتورة {invoice.inv_number}",
+            ))
+            line_no += 1
+        for _t, _a, _acc in _tax_rows:
+            db.add(JournalEntryLine(
+                entry_id=entry.id, line_no=line_no, account_code=_acc.code, debit=_a, credit=0,
+                line_description=f"ضريبة مشتريات (مدخلات) {_t.code} — فاتورة {invoice.inv_number}",
+                tax_type_code=_t.code, tax_rate=_t.rate, tax_amount=_a,
+            ))
+            line_no += 1
+    elif tax_amount and tax_account:
         # حساب ضريبة مستقل ومربوط بدليل الحسابات: إقفال GRNI/تسجيل المخزون بالصافي + مدين حساب الضريبة
         db.add(JournalEntryLine(
             entry_id=entry.id, line_no=line_no, account_code=main_account_code,
@@ -1662,6 +1703,13 @@ def create_purchase_invoice(
     actor: Optional[str] = Query(None, description="اسم مستخدم النظام الذي نفّذ العملية (لسجل النشاط)"),
     current_user=Depends(get_current_user),
 ):
+    return _create_purchase_invoice_core(payload, db, actor, current_user)
+
+
+def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=None):
+    """line_meta (اختياري، للفاتورة المباشرة): قائمة بنفس ترتيب أسطر الاستلام، لكل سطر:
+    gross_unit_cost, discount_pct, discount_amount, tax_type, tax_rate, tax_amount, subtotal
+    — فتُحسب الفاتورة من الأسطر (خصم وضريبة لكل سطر) بدل ضريبة واحدة على الفاتورة."""
     grn = (
         db.query(GoodsReceipt)
         .filter(GoodsReceipt.grn_number == payload.grn_number)
@@ -1692,6 +1740,7 @@ def create_purchase_invoice(
     grn_lines = (
         db.query(GoodsReceiptLine)
         .filter(GoodsReceiptLine.grn_number == grn.grn_number)
+        .order_by(GoodsReceiptLine.id)
         .all()
     )
     if not grn_lines:
@@ -1699,6 +1748,8 @@ def create_purchase_invoice(
             status_code=400,
             detail="إذن الاستلام لا يحتوي على أصناف",
         )
+    if line_meta is not None and len(line_meta) != len(grn_lines):
+        raise HTTPException(status_code=500, detail="عدم تطابق أسطر الفاتورة مع أسطر الاستلام")
 
     if payload.cost_center_code:
         cost_center = (
@@ -1737,23 +1788,46 @@ def create_purchase_invoice(
         db.flush()
 
         total = 0.0
-        for line in grn_lines:
+        tax_parts = None
+        for idx, line in enumerate(grn_lines):
             qty = _to_float(line.qty)
             unit_cost = _to_float(line.unit_cost)
-
+            extra = {}
+            if line_meta is not None:
+                lm = line_meta[idx]
+                extra = dict(
+                    gross_unit_cost=lm["gross_unit_cost"], discount_pct=lm["discount_pct"],
+                    discount_amount=lm["discount_amount"],
+                    tax_type_code=(lm["tax_type"].code if lm["tax_type"] else None),
+                    tax_rate=lm["tax_rate"], tax_amount=lm["tax_amount"],
+                )
             db.add(
                 PurchaseInvoiceLine(
                     inv_number=invoice.inv_number,
                     item_id=line.item_id,
                     qty=qty,
                     unit_cost=unit_cost,
+                    **extra,
                 )
             )
             total += qty * unit_cost
 
-        subtotal, tax_amount, total, tax_type = _resolve_invoice_tax(
-            db, total, payload.tax_type_code, payload.tax_calc_method
-        )
+        if line_meta is not None:
+            subtotal = round(sum(m["subtotal"] for m in line_meta), 2)
+            tax_amount = round(sum(m["tax_amount"] for m in line_meta), 2)
+            total = round(subtotal + tax_amount, 2)
+            by_type = {}
+            for m in line_meta:
+                if m["tax_type"] is not None and m["tax_amount"]:
+                    t = by_type.setdefault(m["tax_type"].code, [m["tax_type"], 0.0])
+                    t[1] += m["tax_amount"]
+            tax_parts = [(t, round(a, 2)) for t, a in by_type.values()]
+            tax_type = max(tax_parts, key=lambda x: x[1])[0] if tax_parts else None
+            invoice.discount_total = round(sum(m["discount_amount"] for m in line_meta), 2)
+        else:
+            subtotal, tax_amount, total, tax_type = _resolve_invoice_tax(
+                db, total, payload.tax_type_code, payload.tax_calc_method
+            )
         invoice.subtotal = subtotal
         invoice.tax_amount = tax_amount
         invoice.tax_type_code = tax_type.code if tax_type else None
@@ -1780,7 +1854,7 @@ def create_purchase_invoice(
             invoice.match_status = "unchecked"
         grn.invoice_status = "invoiced"
 
-        _post_purchase_invoice_journal(db, invoice, grn, subtotal, tax_amount, total, tax_type)
+        _post_purchase_invoice_journal(db, invoice, grn, subtotal, tax_amount, total, tax_type, tax_parts)
 
         _log_activity(
             db, "purchase_invoice", invoice.inv_number, "created", actor,
@@ -1799,6 +1873,53 @@ def create_purchase_invoice(
         raise
 
 
+def _price_direct_lines(db: Session, payload):
+    """يحسب لكل سطر: الإجمالي، الخصم (نسبة أو مبلغ)، الضريبة (نوع خاص بالسطر أو الافتراضي أو معفى)،
+    ويعيد (line_meta, أسطر الاستلام بتكلفة صافية)."""
+    taxes = {}
+
+    def tax_of(code):
+        if not code:
+            return None
+        if code not in taxes:
+            t = db.query(TaxType).filter(TaxType.code == code, TaxType.is_active.is_(True)).first()
+            if not t:
+                raise HTTPException(404, f"نوع الضريبة {code} غير موجود أو غير مفعّل")
+            taxes[code] = t
+        return taxes[code]
+
+    inclusive = (payload.tax_calc_method or "exclusive") == "inclusive"
+    meta, grn_lines = [], []
+    for l in payload.lines:
+        qty, cost = _to_float(l.qty), _to_float(l.unit_cost)
+        pct, amt = _to_float(getattr(l, "discount_pct", 0) or 0), _to_float(getattr(l, "discount_amount", 0) or 0)
+        if pct < 0 or amt < 0:
+            raise HTTPException(400, f"الخصم لا يمكن أن يكون سالباً (الصنف {l.item_code})")
+        if pct and amt:
+            raise HTTPException(400, f"الصنف {l.item_code}: اختر خصماً بنسبة أو بمبلغ وليس الاثنين معاً")
+        if pct > 100:
+            raise HTTPException(400, f"الصنف {l.item_code}: نسبة الخصم أكبر من 100%")
+        gross = round(qty * cost, 2)
+        disc = round(gross * pct / 100, 2) if pct else round(amt, 2)
+        if disc > gross + 0.005:
+            raise HTTPException(400, f"الصنف {l.item_code}: الخصم ({disc}) أكبر من قيمة السطر ({gross})")
+        disc = min(disc, gross)
+        net = round(gross - disc, 2)
+        lt = getattr(l, "tax_type_code", None)
+        t = tax_of(payload.tax_type_code if lt is None else (lt or None))
+        rate = _to_float(t.rate) if t else 0.0
+        if t and inclusive and rate:
+            sub = round(net / (1 + rate / 100), 2)
+            tax = round(net - sub, 2)
+        else:
+            sub = net
+            tax = round(net * rate / 100, 2) if t else 0.0
+        meta.append(dict(gross_unit_cost=cost, discount_pct=pct, discount_amount=disc, tax_type=t,
+                         tax_rate=rate, tax_amount=tax, subtotal=sub))
+        grn_lines.append(GRNLineIn(item_code=l.item_code, qty=qty, unit_cost=round(sub / qty, 4) if qty else 0))
+    return meta, grn_lines
+
+
 @pinv_router.post(
     "/direct",
     response_model=PurchaseInvoiceOut,
@@ -1808,6 +1929,7 @@ def create_direct_purchase_invoice(
     payload: DirectPurchaseInvoiceIn,
     db: Session = Depends(get_db),
     actor: Optional[str] = Query(None, description="اسم مستخدم النظام الذي نفّذ العملية (لسجل النشاط)"),
+    current_user=Depends(get_current_user),
 ):
     """
     إنشاء فاتورة مشتريات مباشرة دون المرور يدوياً بدورة الشراء الكاملة
@@ -1826,6 +1948,8 @@ def create_direct_purchase_invoice(
         _z = [l.item_code for l in payload.lines if _to_float(getattr(l, "unit_cost", 0)) <= 0]
         if _z:
             raise HTTPException(400, f"تكلفة الوحدة صفر في الأصناف ({'، '.join(_z[:5])}) — سياسة المشتريات لا تسمح بتكلفة صفرية")
+    # خصم وضريبة لكل سطر: تكلفة المخزون = الصافي بعد الخصم وقبل الضريبة (÷ الكمية)
+    line_meta, grn_lines_in = _price_direct_lines(db, payload)
     grn_payload = GoodsReceiptIn(
         grn_date=payload.inv_date,
         supplier_code=payload.supplier_code,
@@ -1833,7 +1957,7 @@ def create_direct_purchase_invoice(
         reference=payload.reference or "فاتورة مباشرة (بدون دورة شراء)",
         warehouse_id=payload.warehouse_id,
         location_id=payload.location_id,
-        lines=payload.lines,
+        lines=grn_lines_in,
     )
     # لا يُرحَّل قيد استلام مستقل هنا: الاستلام والفاتورة يحدثان بنفس
     # اللحظة (بدون فجوة زمنية حقيقية)، فيُكتفى بقيد الفاتورة المباشر
@@ -1850,7 +1974,7 @@ def create_direct_purchase_invoice(
         tax_type_code=payload.tax_type_code,
         tax_calc_method=payload.tax_calc_method,
     )
-    return create_purchase_invoice(payload=inv_payload, db=db, actor=actor)
+    return _create_purchase_invoice_core(inv_payload, db, actor, current_user, line_meta)
 
 
 @pinv_router.patch("/{inv_number}", response_model=PurchaseInvoiceOut)
@@ -2025,6 +2149,7 @@ def _post_purchase_return_journal(
     tax_amount: float,
     total: float,
     tax_type,
+    tax_parts=None,
 ):
     """يرحّل القيد المحاسبي التلقائي لمرتجع المشتريات — عكس تناسبي لقيد
     الفاتورة الأصلية: مدين حساب المورد (تخفيض ما هو مستحق له) / دائن
@@ -2051,6 +2176,17 @@ def _post_purchase_return_journal(
     if tax_type and tax_type.account_code:
         tax_account = db.query(Account).filter(Account.code == tax_type.account_code).first()
 
+    _multi = None
+    if tax_parts:
+        _parts = [(t, a) for t, a in tax_parts if a]
+        if len(_parts) > 1:
+            _multi = _parts
+        elif _parts:
+            tax_type, tax_amount = _parts[0]
+            tax_account = db.query(Account).filter(Account.code == tax_type.account_code).first() if tax_type.account_code else None
+        else:
+            tax_amount = 0
+
     entry = JournalEntry(
         entry_date=purchase_return.rt_date,
         description=f"مرتجع مشتريات {purchase_return.rt_number} — المورد {purchase_return.supplier_code}",
@@ -2071,7 +2207,29 @@ def _post_purchase_return_journal(
     ))
     line_no += 1
 
-    if tax_amount and tax_account:
+    if _multi:
+        _folded = 0.0
+        _rows = []
+        for _t, _a in _multi:
+            _acc = db.query(Account).filter(Account.code == _t.account_code).first() if _t.account_code else None
+            if _acc:
+                _rows.append((_t, _a, _acc))
+            else:
+                _folded += _a
+        db.add(JournalEntryLine(
+            entry_id=entry.id, line_no=line_no, account_code=inventory_account.code,
+            debit=0, credit=round(subtotal + _folded, 2),
+            line_description=f"مخزون — مرتجع {purchase_return.rt_number}",
+        ))
+        line_no += 1
+        for _t, _a, _acc in _rows:
+            db.add(JournalEntryLine(
+                entry_id=entry.id, line_no=line_no, account_code=_acc.code, debit=0, credit=_a,
+                line_description=f"ضريبة مشتريات {_t.code} (عكس نصيب المرتجع) — {purchase_return.rt_number}",
+                tax_type_code=_t.code, tax_rate=_t.rate, tax_amount=_a,
+            ))
+            line_no += 1
+    elif tax_amount and tax_account:
         db.add(JournalEntryLine(
             entry_id=entry.id, line_no=line_no, account_code=inventory_account.code,
             debit=0, credit=subtotal,
@@ -2170,7 +2328,11 @@ def create_purchase_return(
         if inv_rows:
             _tq = sum(_to_float(r.qty) for r in inv_rows)
             _tv = sum(_to_float(r.qty) * _to_float(r.unit_cost) for r in inv_rows)
-            invoice_line = type("InvAgg", (), {"qty": _tq, "unit_cost": (_tv / _tq) if _tq else 0.0})()
+            _tt = sum(_to_float(getattr(r, "tax_amount", 0) or 0) for r in inv_rows)
+            _types = {r.tax_type_code for r in inv_rows if getattr(r, "tax_type_code", None)}
+            invoice_line = type("InvAgg", (), {"qty": _tq, "unit_cost": (_tv / _tq) if _tq else 0.0,
+                                               "rate": (_tt / _tv) if _tv else 0.0,
+                                               "tax_code": (next(iter(_types)) if len(_types) == 1 else None)})()
         if not invoice_line:
             raise HTTPException(
                 status_code=400,
@@ -2214,7 +2376,7 @@ def create_purchase_return(
             )
 
         unit_cost = _to_float(invoice_line.unit_cost)
-        prepared_lines.append((item, qty, unit_cost))
+        prepared_lines.append((item, qty, unit_cost, _to_float(getattr(invoice_line, "rate", 0)), getattr(invoice_line, "tax_code", None)))
 
     try:
         purchase_return = PurchaseReturn(
@@ -2230,7 +2392,7 @@ def create_purchase_return(
         source_grn = db.query(GoodsReceipt).filter(GoodsReceipt.grn_number == invoice.grn_number).first()
 
         subtotal = 0.0
-        for item, qty, unit_cost in prepared_lines:
+        for item, qty, unit_cost, _r, _tc in prepared_lines:
             new_qty = _to_float(item.qty) - qty
 
             db.add(
@@ -2272,7 +2434,18 @@ def create_purchase_return(
         # الصافي فقط سابقاً رغم أن الفاتورة حُسبت شاملة الضريبة)
         tax_type = None
         tax_amount = 0.0
-        if invoice.tax_type_code and _to_float(invoice.subtotal) > 0:
+        tax_parts = None
+        if any(x[3] for x in prepared_lines):
+            # ضريبة على مستوى السطر: نصيب كل صنف مرتجع حسب نسبته الفعلية (والمعفى بلا ضريبة)
+            _by = {}
+            for _i, _q, _c, _r, _tc in prepared_lines:
+                if _r and _tc:
+                    _by[_tc] = _by.get(_tc, 0.0) + _q * _c * _r
+            _tmap = {t.code: t for t in db.query(TaxType).filter(TaxType.code.in_(list(_by))).all()} if _by else {}
+            tax_parts = [(_tmap[c], round(a, 2)) for c, a in _by.items() if c in _tmap]
+            tax_amount = round(sum(a for _, a in tax_parts), 2)
+            tax_type = max(tax_parts, key=lambda x: x[1])[0] if tax_parts else None
+        elif invoice.tax_type_code and _to_float(invoice.subtotal) > 0:
             tax_type = db.query(TaxType).filter(TaxType.code == invoice.tax_type_code).first()
             effective_rate = _to_float(invoice.tax_amount) / _to_float(invoice.subtotal)
             tax_amount = round(subtotal * effective_rate, 2)
@@ -2283,7 +2456,7 @@ def create_purchase_return(
         purchase_return.tax_amount = tax_amount
         purchase_return.total = total
 
-        _post_purchase_return_journal(db, purchase_return, purchase_return.subtotal, tax_amount, total, tax_type)
+        _post_purchase_return_journal(db, purchase_return, purchase_return.subtotal, tax_amount, total, tax_type, tax_parts)
 
         _log_activity(
             db, "purchase_invoice", invoice.inv_number, "return_created", actor,

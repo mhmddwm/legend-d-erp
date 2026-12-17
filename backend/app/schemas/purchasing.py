@@ -55,6 +55,14 @@ class GRNLineIn(BaseModel):
     unit_cost: float = Field(ge=0)
 
 
+class DirectLineIn(GRNLineIn):
+    """سطر فاتورة مباشرة: خصم (نسبة أو مبلغ للسطر كاملاً) ونوع ضريبة خاص بالسطر.
+    tax_type_code: غير مُرسَل = الافتراضي للفاتورة، نص فارغ = معفى."""
+    discount_pct: float = Field(default=0, ge=0, le=100)
+    discount_amount: float = Field(default=0, ge=0)
+    tax_type_code: Optional[str] = None
+
+
 class GoodsReceiptIn(BaseModel):
     grn_date: date
     supplier_code: str
@@ -128,7 +136,7 @@ class DirectPurchaseInvoiceIn(BaseModel):
     tax_calc_method: Optional[str] = "exclusive"
     warehouse_id: Optional[int] = None
     location_id: Optional[int] = None
-    lines: List[GRNLineIn]
+    lines: List[DirectLineIn]
 
 
 
@@ -146,6 +154,12 @@ class PInvLineOut(BaseModel):
     item_id: int
     qty: float
     unit_cost: float
+    gross_unit_cost: Optional[float] = None
+    discount_pct: Optional[float] = 0
+    discount_amount: Optional[float] = 0
+    tax_type_code: Optional[str] = None
+    tax_rate: Optional[float] = 0
+    tax_amount: Optional[float] = 0
 
     class Config:
         from_attributes = True
@@ -160,6 +174,7 @@ class PurchaseInvoiceOut(BaseModel):
     subtotal: float = 0
     tax_type_code: Optional[str] = None
     tax_amount: float = 0
+    discount_total: Optional[float] = 0
     total: float
     status: str
     payment_terms_days: int = 0

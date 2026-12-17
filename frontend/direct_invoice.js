@@ -95,7 +95,7 @@
     inv.forEach(function (v) {
       if (v.status === 'cancelled') return;
       var key = (v.inv_date || '') + '|' + (v.inv_number || '');
-      (v.lines || []).forEach(function (l) { var b = best[l.item_id]; if (!b || key > b.key) best[l.item_id] = { key: key, cost: num(l.unit_cost), date: v.inv_date }; });
+      (v.lines || []).forEach(function (l) { var b = best[l.item_id]; if (!b || key > b.key) best[l.item_id] = { key: key, cost: num(l.gross_unit_cost || l.unit_cost), date: v.inv_date }; });
     });
     LAST.ref = inv; LAST.len = inv.length; LAST.map = best; return best;
   }
@@ -130,6 +130,7 @@
     '.dv-empty{padding:26px;text-align:center;color:var(--mut)}' +
     '.dv-t{table-layout:fixed}.dv-t tbody tr:hover td{background:#f8fbff}.dv-t td.num{font-variant-numeric:tabular-nums}.dv-t input.dv-qty,.dv-t input.dv-cost{text-align:center;font-weight:700;font-size:15px;direction:ltr}.dv-t .tot{font-size:15px;color:#0f2742;text-align:center}' +
     '.dv-t tr.free td{background:#f0fdf4}.dv-t .acts{display:flex;gap:6px;justify-content:center}.dv-t .fr{border:0;background:#e6f6ec;color:#166534;border-radius:8px;height:30px;padding:0 9px;cursor:pointer;font:inherit;font-size:12px;font-weight:800;white-space:nowrap}' +
+    '.dv-dc{display:flex;gap:3px;align-items:center}.dv-t input.dv-disc{width:100%;min-width:0;text-align:center;direction:ltr;font-weight:700}.dv-dt{border:1px solid #cfd8e3;background:#f3f6fa;border-radius:7px;height:30px;min-width:34px;padding:0 5px;cursor:pointer;font:inherit;font-size:12px;font-weight:800;color:#1A3257}.dv-dt:hover{background:#e3ebf5}.dv-t select.dv-tax{width:100%;font-size:12.5px;padding:5px 3px}' +
     '.dv-keys{display:flex;gap:6px 16px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin:-4px 2px 10px}.dv-keys kbd{background:#eef2f7;border-radius:5px;padding:1px 6px;font-size:11px;margin-inline:1px}' +
     '.dv-bar{position:sticky;bottom:0;z-index:20;background:#fff;border:1px solid var(--ln);border-top:3px solid var(--b);border-radius:14px;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;box-shadow:0 -6px 20px rgba(15,39,66,.08)}' +
     '.dv-sum{display:flex;gap:22px;flex-wrap:wrap}.dv-sum small{display:block;color:var(--mut);font-size:12px}.dv-sum b{font-size:17px}.dv-sum .grand b{font-size:24px;color:#0d47a1}.dv-act{display:flex;gap:8px;flex-wrap:wrap}' +
@@ -211,6 +212,17 @@
   }
 
   /* ================= عرض الأسطر ================= */
+  /* خصم وضريبة لكل سطر (نفس منطق الخادم) */
+  function taxList() { return (typeof taxTypes !== 'undefined' && taxTypes) ? taxTypes.filter(function (t) { return t.is_active !== false; }) : []; }
+  function defTax() { return ($('dinvTaxType') || {}).value || ''; }
+  function lineTax(l) { return l.tax === undefined ? defTax() : (l.tax || ''); }
+  function calc(l) {
+    var g = +(num(l.qty) * num(l.cost)).toFixed(2), d = l.dtype === 'amt' ? num(l.disc) : +(g * Math.min(num(l.disc), 100) / 100).toFixed(2);
+    d = +Math.min(d, g).toFixed(2); var n = +(g - d).toFixed(2), code = lineTax(l), t = taxList().find(function (x) { return x.code === code; }), r = t ? num(t.rate) : 0;
+    var incl = (($('dinvTaxCalcMethod') || {}).value === 'inclusive'), sub = n, tax = 0;
+    if (t && r) { if (incl) { sub = +(n / (1 + r / 100)).toFixed(2); tax = +(n - sub).toFixed(2); } else tax = +(n * r / 100).toFixed(2); }
+    return { g: g, d: d, n: n, sub: sub, tax: tax, code: t ? code : '', t: t, r: r };
+  }
   function rowHtml(l, i) {
     var it = itemOf(l.itemCode), units = it ? getTemplateUnitsForItem(it) : [{ value: l.unit, label: l.unit || '—' }];
     var last = it ? lastCosts()[it.id] : null;
@@ -219,7 +231,9 @@
       '<td><select class="dv-unit">' + units.map(function (u) { return '<option value="' + esc(u.value) + '"' + (String(u.value) === String(l.unit) ? ' selected' : '') + '>' + esc(u.label) + '</option>'; }).join('') + '</select></td>' +
       '<td><input class="dv-qty" type="text" data-num="1" inputmode="decimal" autocomplete="off" value="' + esc(l.qty) + '"></td>' +
       '<td><input class="dv-cost" type="text" data-num="1" inputmode="decimal" autocomplete="off" value="' + esc(l.cost) + '"><div class="dv-cinfo">' + costNote(l, it, last) + '</div></td>' +
-      '<td class="tot">' + money(num(l.qty) * num(l.cost)) + '</td><td><div class="acts">' + (allowDup() ? '<button type="button" class="fr" tabindex="-1" title="إضافة سطر آخر لنفس الصنف بكمية مجانية وتكلفة صفر">＋ مجاني</button>' : '') + '<button type="button" class="rm" tabindex="-1" title="حذف السطر">✕</button></div></td></tr>';
+      '<td><div class="dv-dc"><input class="dv-disc" type="text" data-num="1" inputmode="decimal" autocomplete="off" placeholder="0" value="' + (num(l.disc) ? esc(l.disc) : '') + '"><button type="button" class="dv-dt" tabindex="-1" title="تبديل نوع الخصم: نسبة % / مبلغ">' + (l.dtype === 'amt' ? 'ر.س' : '%') + '</button></div></td>' +
+      '<td><select class="dv-tax" tabindex="-1" title="الضريبة على هذا الصنف"><option value="">معفى</option>' + taxList().map(function (t) { return '<option value="' + esc(t.code) + '"' + (t.code === lineTax(l) ? ' selected' : '') + '>' + esc((t.name_ar || t.code) + ' ' + t.rate + '%') + '</option>'; }).join('') + '</select></td>' +
+      '<td class="tot">' + money(calc(l).n) + '</td><td><div class="acts">' + (allowDup() ? '<button type="button" class="fr" tabindex="-1" title="إضافة سطر آخر لنفس الصنف بكمية مجانية وتكلفة صفر">＋ مجاني</button>' : '') + '<button type="button" class="rm" tabindex="-1" title="حذف السطر">✕</button></div></td></tr>';
   }
   function costNote(l, it, last) {
     if (num(l.cost) <= 0) return l.free ? '<span class="dv-chip info">هدية — بدون تكلفة</span>' : '<span class="dv-chip bad">بلا تكلفة</span>';
@@ -242,11 +256,19 @@
     if (typeof origRecalc === 'function') origRecalc();
     var valid = dinvLines.filter(function (l) { return l.itemCode; });
     var s = function (id, v) { var e = $(id); if (e) e.textContent = v; };
+    var T = { g: 0, d: 0, sub: 0, tax: 0 }, used = {};
+    valid.forEach(function (l) { var c = calc(l); T.g += c.g; T.d += c.d; T.sub += c.sub; T.tax += c.tax; if (c.t && c.tax) used[c.code] = c.t; });
+    var ks = Object.keys(used);
+    s('dinvGross', money(T.g)); s('dinvDiscount', money(T.d)); s('dinvSubtotal', money(T.sub)); s('dinvTaxAmount', money(T.tax)); s('dinvTotal', money(T.sub + T.tax));
+    s('dinvTaxLabel', ks.length === 1 ? 'الضريبة (' + (used[ks[0]].name_ar || ks[0]) + ' ' + used[ks[0]].rate + '%)' : (ks.length > 1 ? 'الضريبة (' + ks.length + ' أنواع)' : 'الضريبة'));
+    var dg = $('dinvDiscount'); if (dg && dg.parentNode) dg.parentNode.style.display = T.d > 0 ? '' : 'none';
+    var gg = $('dinvGross'); if (gg && gg.parentNode) gg.parentNode.style.display = T.d > 0 ? '' : 'none';
     s('dvCount', valid.length); s('dvSumItems', valid.length); s('dvSumQty', qfmt(valid.reduce(function (a, l) { return a + num(l.qty); }, 0)));
     var d = $('dinvDate') && $('dinvDate').value ? new Date($('dinvDate').value) : new Date(), terms = parseInt(($('dinvTerms') || {}).value) || 0;
     if (!isNaN(d)) { d.setDate(d.getDate() + terms); s('dvDue', terms > 0 ? 'يستحق السداد في ' + d.toISOString().slice(0, 10) : 'الدفع فوري'); }
   }
   window.recalcDinvTotals = recalcDinvTotals = recalc;
+  document.addEventListener('change', function (e) { if (e.target && (e.target.id === 'dinvTaxType' || e.target.id === 'dinvTaxCalcMethod')) { try { renderLines(); saveDraftSoon(); } catch (x) { } } });
   window.renderDinvLines = renderDinvLines = renderLines;
   window.addDinvLine = addDinvLine = function () { var s = $('dvSearch'); if (s && s.offsetParent) s.focus(); };
 
@@ -256,30 +278,32 @@
     var body = $('dinvLinesBody'), inp = $('dvSearch'), box = $('dvResults'); if (!body || body.__w) return; body.__w = 1;
     body.addEventListener('input', function (e) {
       var l = lineOf(e.target); if (!l) return;
-      if (e.target.classList.contains('dv-qty')) l.qty = num(e.target.value); else if (e.target.classList.contains('dv-cost')) { l.cost = num(e.target.value); if (l.free && l.cost > 0) { l.free = false; var tr0 = e.target.closest('tr'); tr0.classList.remove('free'); var ch = tr0.querySelector('.nm .dv-chip'); if (ch) ch.remove(); } } else return;
-      var tr = e.target.closest('tr'); tr.querySelector('.tot').textContent = money(num(l.qty) * num(l.cost));
+      if (e.target.classList.contains('dv-disc')) l.disc = num(e.target.value); else if (e.target.classList.contains('dv-qty')) l.qty = num(e.target.value); else if (e.target.classList.contains('dv-cost')) { l.cost = num(e.target.value); if (l.free && l.cost > 0) { l.free = false; var tr0 = e.target.closest('tr'); tr0.classList.remove('free'); var ch = tr0.querySelector('.nm .dv-chip'); if (ch) ch.remove(); } } else return;
+      var tr = e.target.closest('tr'); tr.querySelector('.tot').textContent = money(calc(l).n);
       tr.querySelector('.dv-cinfo').innerHTML = costNote(l, itemOf(l.itemCode), itemOf(l.itemCode) ? lastCosts()[itemOf(l.itemCode).id] : null);
       recalc(); saveDraftSoon();
     });
     body.addEventListener('change', function (e) {
+      if (e.target.classList.contains('dv-tax')) { var lt = lineOf(e.target); if (lt) { lt.tax = e.target.value; e.target.closest('tr').querySelector('.tot').textContent = money(calc(lt).n); recalc(); saveDraftSoon(); } return; }
       if (!e.target.classList.contains('dv-unit')) return;
       var l = lineOf(e.target), it = l && itemOf(l.itemCode); if (!l) return;
       var of = it ? factorOf(it, l.unit) : 1, nf = it ? factorOf(it, e.target.value) : 1;
       if (of !== nf) l.cost = +(num(l.cost) / of * nf).toFixed(4);
       l.unit = e.target.value; renderLines(); saveDraftSoon();
     });
-    body.addEventListener('click', function (e) { var l = lineOf(e.target); if (!l) return; if (e.target.classList.contains('fr')) { addFree(l.id); return; } if (!e.target.classList.contains('rm')) return; dinvLines = dinvLines.filter(function (x) { return x !== l; }); renderLines(); saveDraftSoon(); });
+    body.addEventListener('click', function (e) { var l = lineOf(e.target); if (!l) return; if (e.target.classList.contains('dv-dt')) { l.dtype = l.dtype === 'amt' ? 'pct' : 'amt'; renderLines(); saveDraftSoon(); var di = document.querySelector('#dinvLinesBody tr[data-id="' + l.id + '"] .dv-disc'); if (di) { di.focus(); di.select(); } return; }
+      if (e.target.classList.contains('fr')) { addFree(l.id); return; } if (!e.target.classList.contains('rm')) return; dinvLines = dinvLines.filter(function (x) { return x !== l; }); renderLines(); saveDraftSoon(); });
     body.addEventListener('keydown', function (e) {
-      var t = e.target, isQ = t.classList.contains('dv-qty'), isC = t.classList.contains('dv-cost'); if (!isQ && !isC) return;
+      var t = e.target, isQ = t.classList.contains('dv-qty'), isC = t.classList.contains('dv-cost'), isD = t.classList.contains('dv-disc'); if (!isQ && !isC && !isD) return;
       var tr = t.closest('tr'), rows = Array.prototype.slice.call(body.querySelectorAll('tr')), i = rows.indexOf(tr);
       var go = function (el) { if (el) { el.focus(); el.select(); } };
       if (e.key === 'Enter') {
         e.preventDefault();
         if (isQ) go(tr.querySelector('.dv-cost')); else { inp.focus(); inp.select(); }
-      } else if (e.key === 'Tab' && !e.shiftKey && isC) {                // Tab من التكلفة: السطر التالي (الكمية) أو مربع البحث بعد آخر سطر
+      } else if (e.key === 'Tab' && !e.shiftKey && isD) {                // Tab من التكلفة: السطر التالي (الكمية) أو مربع البحث بعد آخر سطر
         e.preventDefault(); var nx = rows[i + 1]; if (nx) go(nx.querySelector('.dv-qty')); else { inp.focus(); inp.select(); }
       } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        var tg = rows[i + (e.key === 'ArrowDown' ? 1 : -1)]; if (tg) { e.preventDefault(); go(tg.querySelector(isQ ? '.dv-qty' : '.dv-cost')); }
+        var tg = rows[i + (e.key === 'ArrowDown' ? 1 : -1)]; if (tg) { e.preventDefault(); go(tg.querySelector(isQ ? '.dv-qty' : isD ? '.dv-disc' : '.dv-cost')); }
         else if (e.key === 'ArrowDown') { e.preventDefault(); inp.focus(); inp.select(); }
       }
     });
@@ -318,7 +342,7 @@
   function collect() {
     var g = function (id) { return ($(id) || {}).value || ''; };
     return { sup: g('dinvSupplier'), date: g('dinvDate'), supNum: g('dinvSupNum'), ref: g('dinvRef'), terms: g('dinvTerms'), cc: g('dinvCostCenter'), tax: g('dinvTaxType'), method: g('dinvTaxCalcMethod'), wh: g('dinvWarehouse'),
-      lines: dinvLines.filter(function (l) { return l.itemCode; }).map(function (l) { return { itemCode: l.itemCode, qty: l.qty, cost: l.cost, unit: l.unit, free: !!l.free }; }), at: Date.now() };
+      lines: dinvLines.filter(function (l) { return l.itemCode; }).map(function (l) { return { itemCode: l.itemCode, qty: l.qty, cost: l.cost, unit: l.unit, free: !!l.free, disc: l.disc, dtype: l.dtype, tax: l.tax }; }), at: Date.now() };
   }
   function saveDraft() { try { var d = collect(); if (!d.lines.length) return; localStorage.setItem(KEY, JSON.stringify(d)); } catch (e) { } }
   function saveDraftSoon() { clearTimeout(timer); timer = setTimeout(saveDraft, 500); }
@@ -333,7 +357,7 @@
     var d = loadDraft(); if (!d) return;
     var set = function (id, v) { var e = $(id); if (e && v != null) e.value = v; };
     set('dinvSupplier', d.sup); set('dinvDate', d.date); set('dinvSupNum', d.supNum); set('dinvRef', d.ref); set('dinvTerms', d.terms); set('dinvCostCenter', d.cc); set('dinvTaxType', d.tax); set('dinvTaxCalcMethod', d.method); set('dinvWarehouse', d.wh);
-    dinvLines = d.lines.map(function (l) { lineCounter++; return { id: lineCounter, itemCode: l.itemCode, qty: l.qty, cost: l.cost, unit: l.unit, free: !!l.free }; });
+    dinvLines = d.lines.map(function (l) { lineCounter++; return { id: lineCounter, itemCode: l.itemCode, qty: l.qty, cost: l.cost, unit: l.unit, free: !!l.free, disc: l.disc, dtype: l.dtype, tax: l.tax }; });
     renderLines(); dupCheck(); var b = $('dvDraftBar'); if (b) b.style.display = 'none';
   }
 

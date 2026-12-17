@@ -2698,7 +2698,7 @@ html[dir="ltr"] .brand-center{direction:ltr;}
           <div class="field"><label>المستودع المستلِم</label><select id="dinvWarehouse"></select></div>
           <div class="field"><label>مركز التكلفة</label><select id="dinvCostCenter" class="cost-center-select" data-empty-label="— بدون مركز تكلفة —"><option value="">— بدون مركز تكلفة —</option></select></div>
           <div class="field"><label>مدة السداد (أيام)</label><input id="dinvTerms" type="number" min="0" step="1" value="0"><small id="dvDue" class="dv-hint"></small></div>
-          <div class="field"><label>نوع الضريبة</label><select id="dinvTaxType" onchange="recalcDinvTotals()"><option value="">— بدون ضريبة —</option></select></div>
+          <div class="field"><label>الضريبة الافتراضية للأصناف</label><select id="dinvTaxType" onchange="recalcDinvTotals()"><option value="">— بدون ضريبة —</option></select></div>
           <div class="field"><label>طريقة احتساب الضريبة</label>
             <select id="dinvTaxCalcMethod" onchange="recalcDinvTotals()">
               <option value="exclusive">تُضاف فوق السعر (غير شاملة)</option>
@@ -2719,7 +2719,7 @@ html[dir="ltr"] .brand-center{direction:ltr;}
         </div>
         <div class="dv-keys"><span><kbd>Enter</kbd> إضافة الصنف والانتقال للكمية</span><span><kbd>Tab</kbd> الحقل التالي</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> إضافته في سطر منفصل</span><span><kbd>↑</kbd><kbd>↓</kbd> التنقل بين الأسطر</span><span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> ترحيل الفاتورة</span></div>
         <div class="dv-tw"><table class="dv-t">
-          <thead><tr><th style="width:4%">#</th><th style="width:36%">الصنف</th><th style="width:13%">الوحدة</th><th style="width:11%">الكمية</th><th style="width:15%">تكلفة الوحدة</th><th style="width:12%">الإجمالي</th><th style="width:9%"></th></tr></thead>
+          <thead><tr><th style="width:3%">#</th><th style="width:25%">الصنف</th><th style="width:9%">الوحدة</th><th style="width:8%">الكمية</th><th style="width:11%">تكلفة الوحدة</th><th style="width:12%">الخصم</th><th style="width:11%">الضريبة</th><th style="width:11%">الصافي بعد الخصم</th><th style="width:9%"></th></tr></thead>
           <tbody id="dinvLinesBody"></tbody>
         </table></div>
         <div id="dvEmpty" class="dv-empty">لم تُضف أصناف بعد — ابدأ بالبحث أو بمسح الباركود</div>
@@ -2729,7 +2729,7 @@ html[dir="ltr"] .brand-center{direction:ltr;}
         <div class="dv-sum">
           <div><small>عدد الأصناف</small><b id="dvSumItems">0</b></div>
           <div><small>إجمالي الكميات</small><b id="dvSumQty">0</b></div>
-          <div><small>الصافي قبل الضريبة</small><b id="dinvSubtotal">0.00</b></div>
+          <div style="display:none"><small>قبل الخصم</small><b id="dinvGross">0.00</b></div><div style="display:none"><small>إجمالي الخصم</small><b id="dinvDiscount">0.00</b></div><div><small>الصافي قبل الضريبة</small><b id="dinvSubtotal">0.00</b></div>
           <div><small id="dinvTaxLabel">الضريبة</small><b id="dinvTaxAmount">0.00</b></div>
           <div class="grand"><small>إجمالي الفاتورة</small><b id="dinvTotal">0.00</b></div>
         </div>
