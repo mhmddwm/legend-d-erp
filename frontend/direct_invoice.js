@@ -467,7 +467,7 @@
     var btn = $('dvSaveBtn'), f = $('dinvFormBox'), err = $('dinvErr');
     if (btn && btn.disabled) return;
     var d = dupInvoice();
-    if (d && !confirm('رقم فاتورة المورد مسجّل سابقاً لنفس المورد (الفاتورة ' + d.inv_number + ').\nهل تريد الترحيل رغم ذلك؟')) return;
+    if (d && d.inv_number !== window.__dinvEditOf && !confirm('رقم فاتورة المورد مسجّل سابقاً لنفس المورد (الفاتورة ' + d.inv_number + ').\nهل تريد الترحيل رغم ذلك؟')) return;
     if (!allowDup()) {
       var seen = {}, dup = null; dinvLines.forEach(function (l) { if (l.itemCode && num(l.qty) > 0) { if (seen[l.itemCode]) dup = dup || l.itemCode; seen[l.itemCode] = 1; } });
       if (dup) { if (err) err.textContent = 'الصنف ' + dup + ' مكرر في أكثر من سطر — ادمج السطرين أو فعّل «السماح بتكرار الصنف» من إعدادات المشتريات.'; return; }

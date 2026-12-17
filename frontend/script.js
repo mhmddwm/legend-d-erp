@@ -4366,6 +4366,7 @@ function openPinvFullEditDialog(invNumber){
   if(inv.status==='cancelled'){ alert('لا يمكن تعديل فاتورة ملغاة'); return; }
   const grn=(grns||[]).find(g=>g.grn_number===inv.grn_number);
   if(!grn){ alert('تعذر العثور على إذن الاستلام المرتبط بهذه الفاتورة'); return; }
+  if(!grn.po_number){ editDirectInvoice(invNumber); return; }     // فاتورة مباشرة: تعديل كامل بنفس شاشة الإدخال
   if(Number(inv.invoice_discount_amount)>0 || Number(inv.adjustment_amount)!==0 || (inv.lines||[]).some(l=>Number(l.discount_amount)>0 || (l.gross_unit_cost!=null && String(l.tax_type_code||'')!==String(inv.tax_type_code||'')) )){
     alert('هذه الفاتورة فيها خصم أو ضريبة مختلفة على مستوى الأصناف، والتعديل الكامل لا يحفظها.\nللتعديل: انسخ الفاتورة (نسخ إلى فاتورة جديدة) ثم عدّل وأعد الترحيل، ثم ألغِ الفاتورة القديمة.');
     return;
@@ -4917,6 +4918,7 @@ function toggleDirectInvoiceForm(forceOpen){
   const isHidden = box.style.display==='none' || !box.style.display;
   const open = forceOpen===true ? true : (forceOpen===false ? false : isHidden);
   box.style.display = open ? 'block' : 'none';
+  if(!open && typeof clearDinvEditMode==='function') clearDinvEditMode();
   if(open){
     if(!dinvLines.length) addDinvLine();
     if(typeof populatePinvTaxTypeSelects === 'function') populatePinvTaxTypeSelects();
@@ -5064,6 +5066,7 @@ function onDinvSupplierChange(){
 window.onDinvSupplierChange = onDinvSupplierChange;
 
 function resetDirectInvoiceForm(){
+  if(typeof clearDinvEditMode==='function') clearDinvEditMode();
   dinvLines=[];
   addDinvLine();
   if(window.InvoiceAdjust) InvoiceAdjust.reset('dinv');
@@ -5093,6 +5096,33 @@ function resetDirectInvoiceForm(){
 }
 window.resetDirectInvoiceForm = resetDirectInvoiceForm;
 
+// تعديل فاتورة مباشرة: يفتح نموذج الفاتورة المباشرة معبّأً بكل بياناتها (بما فيها خصم/ضريبة الأسطر والتسوية)
+// وعند الحفظ يُستبدل المستند في عملية واحدة على الخادم (إلغاء القديم + إنشاء الجديد) فلا يبقى شيء ناقص عند الفشل.
+function editDirectInvoice(invNumber){
+  const inv=(invoices||[]).find(i=>i.inv_number===invNumber); if(!inv) return;
+  copyPinvToNewInvoice(invNumber);
+  window.__dinvEditOf=invNumber;
+  const set=(id,v)=>{const e=document.getElementById(id); if(e) e.value=v;};
+  set('dinvDate',inv.inv_date||''); set('dinvSupNum',inv.supplier_inv_number||''); set('dinvRef','');
+  const tcm=document.getElementById('dinvTaxCalcMethod'); if(tcm) tcm.value=inv.tax_calc_method||'exclusive';
+  const box=document.getElementById('dinvFormBox');
+  let b=document.getElementById('dinvEditBanner');
+  if(!b && box){ b=document.createElement('div'); b.id='dinvEditBanner'; box.insertBefore(b, box.firstChild); }
+  if(b){
+    b.style.cssText='background:#fff6cc;border:1px solid #f0d56a;color:#6b4e00;border-radius:12px;padding:10px 14px;margin-bottom:12px;font-weight:700;font-size:13px;line-height:1.8';
+    b.innerHTML='✏️ تعديل الفاتورة <b>'+pinvEsc(invNumber)+'</b> — عند الحفظ تُلغى هذه الفاتورة وإذنها التلقائي (ويُعكس أثرهما على المخزون) وتُنشأ فاتورة جديدة بالقيم المعدّلة في عملية واحدة. السجل يحتفظ بالقديمة والجديدة.';
+  }
+  const sv=document.getElementById('dvSaveBtn'); if(sv) sv.dataset.orig=sv.dataset.orig||sv.textContent, sv.textContent='💾 حفظ التعديل';
+  if(typeof recalcDinvTotals==='function') recalcDinvTotals();
+}
+window.editDirectInvoice=editDirectInvoice;
+function clearDinvEditMode(){
+  window.__dinvEditOf=null;
+  const b=document.getElementById('dinvEditBanner'); if(b) b.remove();
+  const sv=document.getElementById('dvSaveBtn'); if(sv && sv.dataset.orig) sv.textContent=sv.dataset.orig;
+}
+window.clearDinvEditMode=clearDinvEditMode;
+
 async function submitDirectPinv(){
   const supplier_code=document.getElementById('dinvSupplier').value;
   const inv_date=document.getElementById('dinvDate').value;
@@ -5110,7 +5140,8 @@ async function submitDirectPinv(){
   if(!valid.length){err.textContent='يرجى إضافة صنف واحد على الأقل'; return;}
   err.textContent='';
   try{
-    await api('POST','/api/purchase-invoices/direct',{
+    const editOf=window.__dinvEditOf||null;
+    const created=await api('POST', editOf ? `/api/purchase-invoices/${encodeURIComponent(editOf)}/direct-edit` : '/api/purchase-invoices/direct',{
       supplier_code, inv_date, supplier_inv_number, reference, payment_terms_days, cost_center_code,
       tax_type_code, tax_calc_method, warehouse_id, ...(window.InvoiceAdjust?InvoiceAdjust.payload('dinv'):{}),
       lines: valid.map(l=>{
@@ -5125,6 +5156,7 @@ async function submitDirectPinv(){
     resetDirectInvoiceForm();
     toggleDirectInvoiceForm(false);
     await loadAll();
+    if(window.showSavedBanner) showSavedBanner(editOf ? ('تم تعديل الفاتورة '+editOf+' — الفاتورة الجديدة '+((created&&created.inv_number)||'')) : ('تم حفظ الفاتورة '+((created&&created.inv_number)||'')+' بنجاح'));
   }catch(e){ err.textContent = e.message; }
 }
 window.submitDirectPinv = submitDirectPinv;

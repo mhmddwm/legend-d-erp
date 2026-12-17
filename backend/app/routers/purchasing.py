@@ -1362,6 +1362,21 @@ def cancel_grn(
             detail="لا يمكن إلغاء الاستلام: مرتبط بفاتورة" + (f" {inv[0]}" if inv else "") + ". ألغِ الفاتورة أولاً.",
         )
     try:
+        _cancel_grn_effects(db, grn, current_user)
+        db.commit()
+        db.refresh(grn)
+        return grn
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _cancel_grn_effects(db: Session, grn, current_user):
+    """عكس أثر إذن الاستلام (مخزون/متوسط/قيد/أمر شراء) دون commit — يُستخدم من الإلغاء ومن التعديل الكامل الذرّي."""
+    if True:
         for old_line in db.query(GoodsReceiptLine).filter(GoodsReceiptLine.grn_number == grn.grn_number).all():
             item = db.query(Item).filter(Item.id == old_line.item_id).first()
             new_avg = None
@@ -1401,15 +1416,6 @@ def cancel_grn(
             po = db.query(PurchaseOrder).filter(PurchaseOrder.po_number == grn.po_number).first()
             if po:
                 _refresh_po_status(db, po)
-        db.commit()
-        db.refresh(grn)
-        return grn
-    except HTTPException:
-        db.rollback()
-        raise
-    except Exception:
-        db.rollback()
-        raise
 
 
 @grn_router.delete("/{grn_number}/purge")
@@ -2130,6 +2136,72 @@ def create_direct_purchase_invoice(
         invoice_discount_amount=payload.invoice_discount_amount,
     )
     return _create_purchase_invoice_core(inv_payload, db, actor, current_user, line_meta, direct=True)
+
+
+@pinv_router.post("/{inv_number}/direct-edit", response_model=PurchaseInvoiceOut, status_code=201)
+def edit_direct_purchase_invoice(
+    inv_number: str,
+    payload: DirectPurchaseInvoiceIn,
+    db: Session = Depends(get_db),
+    actor: Optional[str] = Query(None),
+    current_user=Depends(require_permission("purchasing", "delete")),
+):
+    """تعديل كامل لفاتورة مباشرة (بدون أمر شراء) في عملية واحدة ذرّية:
+    تُلغى الفاتورة القديمة وإذنها التلقائي (يُعكس المخزون والتكلفة) ثم تُنشأ فاتورة جديدة بالبيانات المعدّلة
+    (بما فيها خصم/ضريبة السطر وخصم الفاتورة والتسوية). عند أي خطأ لا يتغير شيء.
+    مرفوض: ملغاة، عليها مدفوعات أو مرتجع فعّال، أو مبنية على أمر شراء."""
+    old = db.query(PurchaseInvoice).filter(PurchaseInvoice.inv_number == inv_number).first()
+    if not old:
+        raise HTTPException(404, f"فاتورة المشتريات {inv_number} غير موجودة")
+    if old.status == "cancelled":
+        raise HTTPException(400, "لا يمكن تعديل فاتورة ملغاة")
+    grn = db.query(GoodsReceipt).filter(GoodsReceipt.grn_number == old.grn_number).first()
+    if not grn:
+        raise HTTPException(400, "تعذّر العثور على إذن الاستلام المرتبط")
+    if grn.po_number:
+        raise HTTPException(400, f"الفاتورة مبنية على أمر الشراء {grn.po_number}: ألغِ الفاتورة ثم أعد فوترة الاستلام بالخصم الجديد")
+    others = db.query(PurchaseInvoice.inv_number).filter(
+        PurchaseInvoice.grn_number == grn.grn_number, PurchaseInvoice.status != "cancelled",
+        PurchaseInvoice.inv_number != old.inv_number).first()
+    if others:
+        raise HTTPException(400, f"إذن الاستلام مرتبط بفاتورة أخرى ({others[0]})")
+    paid = _invoice_paid_amount(db, old.inv_number)
+    if paid > 0.005:
+        raise HTTPException(400, f"لا يمكن التعديل: عليها مدفوعات بقيمة {paid:,.2f}. ألغِ الدفعات أولاً")
+    ret = db.query(PurchaseReturn.rt_number).filter(PurchaseReturn.inv_number == old.inv_number, PurchaseReturn.status != "cancelled").first()
+    if ret:
+        raise HTTPException(400, f"لا يمكن التعديل: عليها مرتجع فعّال ({ret[0]}). ألغِ المرتجع أولاً")
+    who = _who(current_user, actor)
+    old_total = float(old.total or 0)
+    try:
+        old.status = "cancelled"
+        old.updated_by = who
+        if old.journal_entry_id:
+            entry = db.query(JournalEntry).filter(JournalEntry.id == old.journal_entry_id).first()
+            if entry and entry.status == "posted":
+                entry.status = "cancelled"
+        grn.invoice_status = "not_invoiced"
+        _cancel_grn_effects(db, grn, current_user)
+        db.flush()
+        if not payload.reference:
+            payload.reference = f"تعديل كامل للفاتورة {old.inv_number}"
+        new_inv = create_direct_purchase_invoice(payload, db, actor, current_user)
+        _audit(db, "purchase_invoice", old.inv_number, "edited", current_user,
+               f"تعديل كامل: أُلغيت واستُبدلت بالفاتورة {new_inv.inv_number}",
+               before={"الحالة": "posted", "الإجمالي": old_total}, after={"الحالة": "cancelled", "الفاتورة البديلة": new_inv.inv_number, "الإجمالي الجديد": float(new_inv.total or 0)},
+               links=[{"type": "purchase_invoice", "ref": new_inv.inv_number}], fallback_actor=actor)
+        _audit(db, "purchase_invoice", new_inv.inv_number, "edited", current_user,
+               f"أُنشئت بالتعديل الكامل للفاتورة {old.inv_number}",
+               links=[{"type": "purchase_invoice", "ref": old.inv_number}], fallback_actor=actor)
+        db.commit()
+        db.refresh(new_inv)
+        return new_inv
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
 
 
 @pinv_router.patch("/{inv_number}", response_model=PurchaseInvoiceOut)
