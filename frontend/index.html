@@ -2409,8 +2409,8 @@ html[dir="ltr"] .brand-center{direction:ltr;}
         <div class="field"><label>التاريخ</label><input id="poDate" type="date"></div>
       </div>
       <div class="frow two">
-        <div class="field"><label>الضريبة الافتراضية للأمر</label><select id="poTaxType" onchange="renderPoLines()"><option value="">— بدون ضريبة —</option></select></div>
-        <div class="field"><label>طريقة احتساب الضريبة</label><select id="poTaxMethod" onchange="renderPoLines()"><option value="exclusive">الأسعار لا تشمل الضريبة</option><option value="inclusive">الأسعار شاملة الضريبة</option></select></div>
+        <div class="field" style="display:none"><label>الضريبة الافتراضية للأمر</label><select id="poTaxType" onchange="renderPoLines()"><option value="">— بدون ضريبة —</option></select></div>
+        <div class="field" style="display:none"><label>طريقة احتساب الضريبة</label><select id="poTaxMethod" onchange="renderPoLines()"><option value="exclusive">الأسعار لا تشمل الضريبة</option><option value="inclusive">الأسعار شاملة الضريبة</option></select></div>
       </div>
       <table class="line-items">
         <thead><tr><th style="width:28%">الصنف</th><th style="width:10%">الكمية</th><th style="width:14%">السعر قبل الخصم</th><th style="width:15%">الخصم</th><th style="width:15%">الضريبة</th><th style="width:13%">الصافي مع الضريبة</th><th></th></tr></thead>
@@ -2672,7 +2672,7 @@ html[dir="ltr"] .brand-center{direction:ltr;}
 
     <div class="formcard rfq-card pinv-list-main" style="margin-top:14px">
       <div class="rfq-saved-toolbar"><div><h3 style="margin:0">فواتير المشتريات المسجّلة</h3><small id="pinvSavedCount">0 فاتورة</small></div><input id="pinvSearch" placeholder="بحث برقم الفاتورة أو المورد أو رقم فاتورة المورد" oninput="renderInvoices()"></div>
-      <div class="scrollx pinv-list-scroll"><table class="grid po-list-table"><thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>المورد</th><th>الاستلام</th><th>فاتورة المورد</th><th>الإجمالي</th><th>تاريخ الاستحقاق</th><th>الحالة</th><th style="text-align:center">الإجراءات</th></tr></thead><tbody id="pinvBody"></tbody></table></div>
+      <div class="scrollx pinv-list-scroll"><table class="grid po-list-table"><thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>الاستلام الفعلي</th><th>المورد</th><th>الاستلام</th><th>فاتورة المورد</th><th>الإجمالي</th><th>تاريخ الاستحقاق</th><th>الحالة</th><th style="text-align:center">الإجراءات</th></tr></thead><tbody id="pinvBody"></tbody></table></div>
       <div id="pinvEmpty" class="pr-list-empty" style="display:none">لا توجد فواتير مشتريات مسجلة حتى الآن</div>
     </div>
 
@@ -2691,6 +2691,7 @@ html[dir="ltr"] .brand-center{direction:ltr;}
         <div class="dv-grid">
           <div class="field"><label>المورد *</label><select id="dinvSupplier" onchange="onDinvSupplierChange()"></select></div>
           <div class="field"><label>تاريخ الفاتورة *</label><input id="dinvDate" type="date"></div>
+          <div class="field"><label>تاريخ الاستلام الفعلي *</label><input id="dinvRecvDate" type="date"><small class="dv-hint" id="dinvRecvHint">يوم وصول البضاعة فعلياً (قد يتأخر عن الفاتورة)</small></div>
           <div class="field"><label>رقم فاتورة المورد</label><input id="dinvSupNum" placeholder="الرقم المطبوع على فاتورة المورد"><small id="dvDupWarn" class="dv-warn" style="display:none"></small></div>
           <div class="field"><label>ملاحظات / مرجع داخلي</label><input id="dinvRef" placeholder="اختياري"></div>
         </div>
@@ -2702,8 +2703,8 @@ html[dir="ltr"] .brand-center{direction:ltr;}
           <div class="field"><label>المستودع المستلِم</label><select id="dinvWarehouse"></select></div>
           <div class="field"><label>مركز التكلفة</label><select id="dinvCostCenter" class="cost-center-select" data-empty-label="— بدون مركز تكلفة —"><option value="">— بدون مركز تكلفة —</option></select></div>
           <div class="field"><label>مدة السداد (أيام)</label><input id="dinvTerms" type="number" min="0" step="1" value="0"><small id="dvDue" class="dv-hint"></small></div>
-          <div class="field"><label>الضريبة الافتراضية للأصناف</label><select id="dinvTaxType" onchange="recalcDinvTotals()"><option value="">— بدون ضريبة —</option></select></div>
-          <div class="field"><label>طريقة احتساب الضريبة</label>
+          <div class="field" style="display:none"><label>الضريبة الافتراضية للأصناف</label><select id="dinvTaxType" onchange="recalcDinvTotals()"><option value="">— بدون ضريبة —</option></select></div>
+          <div class="field" style="display:none"><label>طريقة احتساب الضريبة</label>
             <select id="dinvTaxCalcMethod" onchange="recalcDinvTotals()">
               <option value="exclusive">تُضاف فوق السعر (غير شاملة)</option>
               <option value="inclusive">السعر شامل الضريبة</option>
@@ -2756,8 +2757,9 @@ html[dir="ltr"] .brand-center{direction:ltr;}
           <select id="pinvGrn" onchange="onPinvGrnChange()"><option value="">— اختر استلامًا —</option></select></div>
         <div class="field"><label>المورد</label><input id="pinvSupplier" disabled placeholder="يُحدَّد تلقائيًا"></div>
       </div>
-      <div class="frow two">
+      <div class="frow" style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px">
         <div class="field"><label>تاريخ الفاتورة</label><input id="pinvDate" type="date"></div>
+        <div class="field"><label>تاريخ الاستلام الفعلي *</label><input id="pinvRecvDate" type="date"></div>
         <div class="field"><label>رقم فاتورة المورد (اختياري)</label><input id="pinvSupNum" placeholder="رقم الفاتورة الواردة"></div>
       </div>
       <div class="frow two">
@@ -2765,8 +2767,8 @@ html[dir="ltr"] .brand-center{direction:ltr;}
         <div class="field"><label>مركز التكلفة</label><select id="pinvCostCenter" class="cost-center-select" data-empty-label="— بدون مركز تكلفة —"><option value="">— بدون مركز تكلفة —</option></select></div>
       </div>
       <div class="frow two">
-        <div class="field"><label>نوع الضريبة</label><select id="pinvTaxType" onchange="recalcPinvTotals()"><option value="">— بدون ضريبة —</option></select></div>
-        <div class="field"><label>طريقة الاحتساب</label>
+        <div class="field" style="display:none"><label>نوع الضريبة</label><select id="pinvTaxType" onchange="recalcPinvTotals()"><option value="">— بدون ضريبة —</option></select></div>
+        <div class="field" style="display:none"><label>طريقة الاحتساب</label>
           <select id="pinvTaxCalcMethod" onchange="recalcPinvTotals()">
             <option value="exclusive">غير متضمنة (تُضاف على القيمة)</option>
             <option value="inclusive">متضمنة (القيمة شاملة الضريبة)</option>

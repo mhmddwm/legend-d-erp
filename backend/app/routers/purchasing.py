@@ -1844,6 +1844,7 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
         invoice = PurchaseInvoice(
             inv_number=_next_document_number(db, PurchaseInvoice, "inv_number", "INV"),
             inv_date=payload.inv_date,
+            received_date=payload.received_date or (payload.inv_date if direct else grn.grn_date),
             grn_number=grn.grn_number,
             supplier_code=grn.supplier_code,
             supplier_inv_number=payload.supplier_inv_number,
@@ -2124,6 +2125,7 @@ def create_direct_purchase_invoice(
 
     inv_payload = PurchaseInvoiceIn(
         inv_date=payload.inv_date,
+        received_date=payload.received_date or payload.inv_date,
         grn_number=grn.grn_number,
         supplier_inv_number=payload.supplier_inv_number,
         payment_terms_days=payload.payment_terms_days,
@@ -2230,7 +2232,7 @@ def update_purchase_invoice(
         raise HTTPException(status_code=400, detail="لا يمكن تعديل فاتورة ملغاة")
 
     changed_fields = []
-    _before = {"cost_center_code": invoice.cost_center_code, "inv_date": invoice.inv_date,
+    _before = {"received_date": invoice.received_date, "cost_center_code": invoice.cost_center_code, "inv_date": invoice.inv_date,
                "supplier_inv_number": invoice.supplier_inv_number, "payment_terms_days": invoice.payment_terms_days,
                "notes": invoice.notes}
 
@@ -2259,6 +2261,10 @@ def update_purchase_invoice(
             entry = db.query(JournalEntry).filter(JournalEntry.id == invoice.journal_entry_id).first()
             if entry:
                 entry.entry_date = payload.inv_date
+    if payload.received_date is not None:
+        if invoice.received_date != payload.received_date:
+            changed_fields.append(f"تاريخ الاستلام الفعلي → {payload.received_date}")
+        invoice.received_date = payload.received_date
     if payload.supplier_inv_number is not None:
         if invoice.supplier_inv_number != (payload.supplier_inv_number or None):
             changed_fields.append("رقم فاتورة المورد")
@@ -2273,7 +2279,7 @@ def update_purchase_invoice(
         invoice.notes = payload.notes or None
 
     if changed_fields:
-        _after = {"cost_center_code": invoice.cost_center_code, "inv_date": invoice.inv_date,
+        _after = {"received_date": invoice.received_date, "cost_center_code": invoice.cost_center_code, "inv_date": invoice.inv_date,
                   "supplier_inv_number": invoice.supplier_inv_number, "payment_terms_days": invoice.payment_terms_days,
                   "notes": invoice.notes}
         _b, _a = _diff(_before, _after)

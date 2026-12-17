@@ -121,6 +121,7 @@ class GoodsReceiptOut(BaseModel):
 
 class PurchaseInvoiceIn(BaseModel):
     inv_date: date
+    received_date: Optional[date] = None      # تاريخ الاستلام الفعلي (الواجهة تُلزمه؛ يُعبَّأ من إذن الاستلام إن غاب)
     grn_number: str
     supplier_inv_number: Optional[str] = None
     payment_terms_days: Optional[int] = None
@@ -144,6 +145,7 @@ class DirectPurchaseInvoiceIn(BaseModel):
     استلام مرتبط تلقائياً في الخلفية للحفاظ على تتبع المستندات وتحديث
     المخزون والتكلفة المتوسطة بشكل صحيح، ثم يرحّل الفاتورة عليه مباشرة."""
     inv_date: date
+    received_date: Optional[date] = None      # تاريخ الاستلام الفعلي (يُعبَّأ بتاريخ الفاتورة إن غاب)
     supplier_code: str
     supplier_inv_number: Optional[str] = None
     reference: Optional[str] = None
@@ -165,6 +167,7 @@ class PurchaseInvoiceUpdate(BaseModel):
     """تعديل فاتورة مشتريات مرحّلة — يقتصر على الحقول غير المالية حفاظاً
     على سلامة القيود المحاسبية والتكلفة المتوسطة المرتبطة بالفاتورة."""
     inv_date: Optional[date] = None
+    received_date: Optional[date] = None
     supplier_inv_number: Optional[str] = None
     payment_terms_days: Optional[int] = None
     cost_center_code: Optional[str] = None
@@ -190,6 +193,7 @@ class PInvLineOut(BaseModel):
 class PurchaseInvoiceOut(BaseModel):
     inv_number: str
     inv_date: date
+    received_date: Optional[date] = None
     supplier_code: str
     grn_number: str
     supplier_inv_number: Optional[str]

@@ -583,6 +583,9 @@ class PurchaseInvoice(Base):
 
     inv_date = Column(Date, nullable=False)
 
+    # تاريخ الاستلام الفعلي للبضاعة (قد يتأخر عن تاريخ الفاتورة بسبب الشحن)
+    received_date = Column(Date, nullable=True)
+
     supplier_code = Column(
         String(30),
         ForeignKey("suppliers.code"),

@@ -348,7 +348,11 @@
       else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); window.submitDirectPinv(); }
     });
     var form = $('dinvFormBox');
-    ['input', 'change'].forEach(function (ev) { form.addEventListener(ev, function (e) { if (e.target.id === 'dinvDate' || e.target.id === 'dinvTerms') recalc(); if (e.target.id === 'dinvSupNum' || e.target.id === 'dinvSupplier') dupCheck(); if (!e.target.closest('#dinvLinesBody') && e.target.id !== 'dvSearch') saveDraftSoon(); }); });
+    ['input', 'change'].forEach(function (ev) { form.addEventListener(ev, function (e) {
+      if (e.target.id === 'dinvRecvDate' && e.isTrusted !== false && ev === 'input') e.target.dataset.touched = '1';
+      if (e.target.id === 'dinvDate') {          // تاريخ الاستلام يتبع تاريخ الفاتورة ما لم يُعدَّل يدوياً
+        var rc = $('dinvRecvDate'); if (rc && (!rc.value || !rc.dataset.touched)) rc.value = e.target.value;
+      } if (e.target.id === 'dinvDate' || e.target.id === 'dinvTerms') recalc(); if (e.target.id === 'dinvSupNum' || e.target.id === 'dinvSupplier') dupCheck(); if (!e.target.closest('#dinvLinesBody') && e.target.id !== 'dvSearch') saveDraftSoon(); }); });
   }
 
   /* ================= تكرار رقم فاتورة المورد ================= */
@@ -363,7 +367,7 @@
   var KEY = 'dinv_draft_v1', timer = null;
   function collect() {
     var g = function (id) { return ($(id) || {}).value || ''; };
-    return { sup: g('dinvSupplier'), date: g('dinvDate'), supNum: g('dinvSupNum'), ref: g('dinvRef'), terms: g('dinvTerms'), cc: g('dinvCostCenter'), tax: g('dinvTaxType'), method: g('dinvTaxCalcMethod'), wh: g('dinvWarehouse'), adj: (window.InvoiceAdjust ? InvoiceAdjust.state('dinv') : null),
+    return { sup: g('dinvSupplier'), date: g('dinvDate'), recv: g('dinvRecvDate'), supNum: g('dinvSupNum'), ref: g('dinvRef'), terms: g('dinvTerms'), cc: g('dinvCostCenter'), tax: g('dinvTaxType'), method: g('dinvTaxCalcMethod'), wh: g('dinvWarehouse'), adj: (window.InvoiceAdjust ? InvoiceAdjust.state('dinv') : null),
       lines: dinvLines.filter(function (l) { return l.itemCode; }).map(function (l) { return { itemCode: l.itemCode, qty: l.qty, cost: l.cost, unit: l.unit, free: !!l.free, disc: l.disc, dtype: l.dtype, tax: l.tax }; }), at: Date.now() };
   }
   function saveDraft() { try { var d = collect(); if (!d.lines.length) return; localStorage.setItem(KEY, JSON.stringify(d)); } catch (e) { } }
@@ -378,7 +382,7 @@
   function restore() {
     var d = loadDraft(); if (!d) return;
     var set = function (id, v) { var e = $(id); if (e && v != null) e.value = v; };
-    set('dinvSupplier', d.sup); set('dinvDate', d.date); set('dinvSupNum', d.supNum); set('dinvRef', d.ref); set('dinvTerms', d.terms); set('dinvCostCenter', d.cc); set('dinvTaxType', d.tax); set('dinvTaxCalcMethod', d.method); set('dinvWarehouse', d.wh);
+    set('dinvSupplier', d.sup); set('dinvDate', d.date); set('dinvRecvDate', d.recv || d.date); set('dinvSupNum', d.supNum); set('dinvRef', d.ref); set('dinvTerms', d.terms); set('dinvCostCenter', d.cc); set('dinvTaxType', d.tax); set('dinvTaxCalcMethod', d.method); set('dinvWarehouse', d.wh);
     dinvLines = d.lines.map(function (l) { lineCounter++; return { id: lineCounter, itemCode: l.itemCode, qty: l.qty, cost: l.cost, unit: l.unit, free: !!l.free, disc: l.disc, dtype: l.dtype, tax: l.tax }; });
     if (window.InvoiceAdjust) InvoiceAdjust.restore('dinv', d.adj);
     renderLines(); dupCheck(); var b = $('dvDraftBar'); if (b) b.style.display = 'none';
@@ -452,7 +456,7 @@
       wire();
       if (window.SmartSelect && $('dinvSupplier')) SmartSelect.enhance($('dinvSupplier'), { placeholder: 'ابحث بالاسم أو الكود أو الهاتف…', extra: function (code) {
         var s = ((typeof suppliers !== 'undefined' && suppliers) || []).find(function (x) { return x.code === code; }); return s ? [s.phone, s.email].filter(Boolean).join(' · ') : ''; } });
-      var dt = $('dinvDate'); if (dt && !dt.value) dt.value = new Date().toISOString().slice(0, 10);
+      var dt = $('dinvDate'); if (dt && !dt.value) dt.value = new Date().toISOString().slice(0, 10); var rcv = $('dinvRecvDate'); if (rcv && !rcv.value) rcv.value = dt ? dt.value : '';
       renderLines(); offerDraft(); dupCheck();
       loadStatus(); startPoll();
       if (!window.__erpLoading) ensureLists();

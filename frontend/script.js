@@ -2032,6 +2032,7 @@ function refreshSelects(){
   if(dinvSup){ const cur=dinvSup.value; dinvSup.innerHTML=options; dinvSup.value=cur; }
   const poTax=document.getElementById('poTaxType');
   if(poTax){ const cur=poTax.value; poTax.innerHTML='<option value="">— بدون ضريبة —</option>'+(typeof taxTypes!=='undefined'?taxTypes:[]).filter(t=>t.is_active!==false).map(t=>`<option value="${t.code}">${t.name_ar||t.code} — ${fmt(t.rate)}%</option>`).join(''); poTax.value=cur; if(typeof renderPoLines==='function') renderPoLines(); }
+  try{ const ps=(typeof loadPurchaseSettings==='function')?loadPurchaseSettings():null; if(ps && poTax && !poTax.dataset.set){ poTax.value=ps.defaultTaxType||''; const pm=document.getElementById('poTaxMethod'); if(pm) pm.value=ps.taxCalcMethod||'exclusive'; poTax.dataset.set='1'; renderPoLines(); } }catch(e){}
 }
 
 // ============================================================
@@ -3445,6 +3446,7 @@ function onPinvGrnChange(){
   }
   const sup=suppliers.find(s=>s.code===grn.supplier_code);
   document.getElementById('pinvSupplier').value=sup?sup.name:'';
+  const rcv=document.getElementById('pinvRecvDate'); if(rcv) rcv.value=grn.grn_date||'';
   const termsEl=document.getElementById('pinvTerms');
   if(termsEl) termsEl.value = sup ? (sup.payment_terms_days||0) : 0;
   const rows=(grn.lines||[]).map(l=>{
@@ -3459,6 +3461,7 @@ function onPinvGrnChange(){
 async function submitPinv(){
   const grn_number=document.getElementById('pinvGrn').value;
   const inv_date=document.getElementById('pinvDate').value;
+  const received_date=document.getElementById('pinvRecvDate')?.value||'';
   const supplier_inv_number=document.getElementById('pinvSupNum').value.trim()||null;
   const payment_terms_days=parseInt(document.getElementById('pinvTerms').value)||0;
   const cost_center_code=document.getElementById('pinvCostCenter').value||null;
@@ -3467,10 +3470,11 @@ async function submitPinv(){
   const err=document.getElementById('pinvErr');
   if(!grn_number){err.textContent='يرجى اختيار عملية الاستلام'; return;}
   if(!inv_date){err.textContent='يرجى إدخال تاريخ الفاتورة'; return;}
+  if(!received_date){err.textContent='يرجى إدخال تاريخ الاستلام الفعلي'; document.getElementById('pinvRecvDate')?.focus(); return;}
   err.textContent='';
   try{
     const _st=document.getElementById('pinvSupplierTotal')?.value; const supplier_total=(_st!==undefined&&_st!=='')?Number(_st):null; const match_reason=(document.getElementById('pinvMatchReason')?.value||'').trim()||null;
-    await api('POST','/api/purchase-invoices',{grn_number,inv_date,supplier_inv_number,payment_terms_days,cost_center_code,tax_type_code,tax_calc_method,supplier_total,match_reason,...(window.InvoiceAdjust?InvoiceAdjust.payload('pinv'):{})});
+    await api('POST','/api/purchase-invoices',{grn_number,inv_date,received_date,supplier_inv_number,payment_terms_days,cost_center_code,tax_type_code,tax_calc_method,supplier_total,match_reason,...(window.InvoiceAdjust?InvoiceAdjust.payload('pinv'):{})});
     if(window.InvoiceAdjust) InvoiceAdjust.reset('pinv');
     ['pinvSupplierTotal','pinvMatchReason'].forEach(id=>{const e=document.getElementById(id); if(e) e.value='';});
     document.getElementById('pinvGrn').value='';
@@ -3524,6 +3528,20 @@ function refreshPinvGrnOptions(){
 }
 
 // عرض قائمة فواتير المشتريات المسجّلة مع البحث
+// خلية «الاستلام الفعلي» في قائمة الفواتير: التاريخ + حالة المتابعة (لم تصل بعد / تأخر عن الفاتورة بعدد أيام)
+function pinvRecvCell(inv){
+  const r=inv.received_date; if(!r) return '<span style="color:#9aa5b5">—</span>';
+  const today=new Date().toISOString().slice(0,10);
+  const days=Math.round((new Date(r)-new Date(inv.inv_date))/86400000);
+  let note='';
+  if(inv.status!=='cancelled'){
+    if(r>today) note='<div style="font-size:10.5px;background:#fff1d6;color:#8a5a00;border-radius:8px;padding:1px 7px;display:inline-block;margin-top:2px">🚚 لم تصل بعد (بعد '+Math.round((new Date(r)-new Date(today))/86400000)+' يوم)</div>';
+    else if(days>0) note='<div style="font-size:10.5px;color:#667;margin-top:2px">بعد الفاتورة بـ '+days+' يوم</div>';
+  }
+  return pinvEsc(r)+note;
+}
+window.pinvRecvCell=pinvRecvCell;
+
 function renderInvoices(){
   const body=document.getElementById('pinvBody');
   if(!body) return;
@@ -3553,6 +3571,7 @@ function renderInvoices(){
     return `<tr class="po-link" onclick="openPurchaseInvoiceView('${inv.inv_number}')">
       <td><a href="javascript:void(0)" class="pinv-num-link" onclick="event.stopPropagation(); openPinvPrintTab('${pinvEsc(inv.inv_number)}',{autoPrint:false})" title="فتح الفاتورة كاملة في تبويب جديد">${pinvEsc(inv.inv_number)}</a></td>
       <td>${pinvEsc(inv.inv_date)}</td>
+      <td>${pinvRecvCell(inv)}</td>
       <td>${pinvEsc(sup?sup.name:inv.supplier_code)}</td>
       <td>${pinvEsc(inv.grn_number)}</td>
       <td>${pinvEsc(inv.supplier_inv_number||'-')}</td>
@@ -3884,6 +3903,7 @@ function buildPinvDetailPageHtml(inv){
         <div><label>الاستلام المرتبط</label>${pinvEsc(inv.grn_number)}</div>
         <div><label>رقم فاتورة المورد</label>${pinvEsc(inv.supplier_inv_number||'-')}</div>
         <div><label>مركز التكلفة</label><span id="pdCostCenterLabel">${pinvEsc(cc?cc.code+' — '+cc.name_ar:'— بدون —')}</span></div>
+        <div><label>تاريخ الاستلام الفعلي</label>${pinvEsc(inv.received_date||'—')}</div>
         <div><label>أنشأها</label>${pinvEsc(inv.created_by||'—')}</div>
         <div><label>آخر تعديل بواسطة</label>${pinvEsc(inv.updated_by||'—')}</div>
       </div>
@@ -4320,6 +4340,7 @@ function openPinvEditDialog(invNumber){
     <div class="hint" style="margin-bottom:12px">تُعرض هنا فقط بيانات المورد المرتبطة بالفاتورة (التاريخ، رقم فاتورة المورد، فترة السماح، مركز التكلفة). لا يمكن تعديل الأصناف أو الكميات أو التكلفة أو الضريبة بعد الترحيل، حفاظاً على سلامة القيد المحاسبي.</div>
     <div class="po-info-grid" style="margin-bottom:14px">
       <div class="field"><label>تاريخ الفاتورة</label><input type="date" id="pinvEditDate" value="${pinvEsc(inv.inv_date)}"></div>
+      <div class="field"><label>تاريخ الاستلام الفعلي</label><input type="date" id="pinvEditRecv" value="${pinvEsc(inv.received_date||inv.inv_date)}"></div>
       <div class="field"><label>رقم فاتورة المورد</label><input id="pinvEditSupNum" value="${pinvEsc(inv.supplier_inv_number||'')}"></div>
       <div class="field"><label>فترة السماح (أيام)</label><input type="number" min="0" id="pinvEditTerms" value="${inv.payment_terms_days||0}"></div>
       <div class="field"><label>مركز التكلفة</label><select id="pinvEditCostCenter">${ccOptions}</select></div>
@@ -4337,13 +4358,14 @@ window.openPinvEditDialog = openPinvEditDialog;
 async function submitPinvEdit(invNumber){
   const err=document.getElementById('pinvEditErr');
   const inv_date=document.getElementById('pinvEditDate').value;
+  const received_date=document.getElementById('pinvEditRecv')?.value||null;
   const supplier_inv_number=document.getElementById('pinvEditSupNum').value.trim()||null;
   const payment_terms_days=parseInt(document.getElementById('pinvEditTerms').value)||0;
   const cost_center_code=document.getElementById('pinvEditCostCenter').value||null;
   if(!inv_date){ if(err) err.textContent='يرجى إدخال تاريخ الفاتورة'; return; }
   try{
     await api('PATCH', `/api/purchase-invoices/${encodeURIComponent(invNumber)}`, {
-      inv_date, supplier_inv_number, payment_terms_days, cost_center_code
+      inv_date, received_date, supplier_inv_number, payment_terms_days, cost_center_code
     });
     document.getElementById('pinvEditDialog')?.remove();
     await loadAll();
@@ -5071,7 +5093,7 @@ function resetDirectInvoiceForm(){
   addDinvLine();
   if(window.InvoiceAdjust) InvoiceAdjust.reset('dinv');
   const sup=document.getElementById('dinvSupplier'); if(sup) sup.value='';
-  const dt=document.getElementById('dinvDate'); if(dt) dt.value='';
+  const dt=document.getElementById('dinvDate'); if(dt) dt.value=''; const rcd=document.getElementById('dinvRecvDate'); if(rcd){ rcd.value=''; delete rcd.dataset.touched; }
   const sn=document.getElementById('dinvSupNum'); if(sn) sn.value='';
   const rf=document.getElementById('dinvRef'); if(rf) rf.value='';
   const tm=document.getElementById('dinvTerms');
@@ -5103,7 +5125,7 @@ function editDirectInvoice(invNumber){
   copyPinvToNewInvoice(invNumber);
   window.__dinvEditOf=invNumber;
   const set=(id,v)=>{const e=document.getElementById(id); if(e) e.value=v;};
-  set('dinvDate',inv.inv_date||''); set('dinvSupNum',inv.supplier_inv_number||''); set('dinvRef','');
+  set('dinvDate',inv.inv_date||''); set('dinvRecvDate',inv.received_date||inv.inv_date||''); set('dinvSupNum',inv.supplier_inv_number||''); set('dinvRef','');
   const tcm=document.getElementById('dinvTaxCalcMethod'); if(tcm) tcm.value=inv.tax_calc_method||'exclusive';
   const box=document.getElementById('dinvFormBox');
   let b=document.getElementById('dinvEditBanner');
@@ -5126,6 +5148,7 @@ window.clearDinvEditMode=clearDinvEditMode;
 async function submitDirectPinv(){
   const supplier_code=document.getElementById('dinvSupplier').value;
   const inv_date=document.getElementById('dinvDate').value;
+  const received_date=document.getElementById('dinvRecvDate')?.value||'';
   const supplier_inv_number=document.getElementById('dinvSupNum').value.trim()||null;
   const reference=document.getElementById('dinvRef').value.trim()||null;
   const payment_terms_days=parseInt(document.getElementById('dinvTerms').value)||0;
@@ -5137,12 +5160,13 @@ async function submitDirectPinv(){
   const valid=dinvLines.filter(l=>l.itemCode && l.qty>0);
   if(!supplier_code){err.textContent='يرجى اختيار المورد'; return;}
   if(!inv_date){err.textContent='يرجى إدخال تاريخ الفاتورة'; return;}
+  if(!received_date){err.textContent='يرجى إدخال تاريخ الاستلام الفعلي'; document.getElementById('dinvRecvDate')?.focus(); return;}
   if(!valid.length){err.textContent='يرجى إضافة صنف واحد على الأقل'; return;}
   err.textContent='';
   try{
     const editOf=window.__dinvEditOf||null;
     const created=await api('POST', editOf ? `/api/purchase-invoices/${encodeURIComponent(editOf)}/direct-edit` : '/api/purchase-invoices/direct',{
-      supplier_code, inv_date, supplier_inv_number, reference, payment_terms_days, cost_center_code,
+      supplier_code, inv_date, received_date, supplier_inv_number, reference, payment_terms_days, cost_center_code,
       tax_type_code, tax_calc_method, warehouse_id, ...(window.InvoiceAdjust?InvoiceAdjust.payload('dinv'):{}),
       lines: valid.map(l=>{
         const it=(items||[]).find(i=>i.code===l.itemCode);
