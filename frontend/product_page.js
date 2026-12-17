@@ -118,8 +118,13 @@
   if (typeof prevSubmit === 'function') {
     window.submitItem = submitItem = async function () {
       var editCode = ($('itemEditCode') || {}).value || '', code = editCode || (($('itemCode') || {}).value || '').trim();
+      var nm = (($('itemName') || {}).value || '').trim();
       var r = await prevSubmit.apply(this, arguments);
       var f = $('itemFormBox');
+      if (code && f && f.style.display === 'none' && typeof window.showSavedBanner === 'function') {   // نجح الحفظ
+        window.showSavedBanner((editCode ? 'تم حفظ تعديلات المنتج' : 'تمت إضافة المنتج') + ' «' + nm + '» (' + code + ') بنجاح');
+        if (typeof window.flashItemRow === 'function') window.flashItemRow(code);
+      }
       if (pending !== undefined && code && f && f.style.display === 'none') {      // نجح الحفظ
         try { await api('PUT', '/api/items/' + encodeURIComponent(code) + '/image', { data_url: pending || '' }); } catch (e) { alert('حُفظ المنتج لكن تعذّر حفظ الصورة: ' + e.message); }
         pending = undefined;

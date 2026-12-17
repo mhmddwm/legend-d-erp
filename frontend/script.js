@@ -2805,6 +2805,27 @@ function setSelectValueSmart(selectId, rawValue){
 // ============================================================
 // إجراءات الأصناف
 // ============================================================
+// رسالة تأكيد حفظ واضحة (تبقى ثوانٍ ثم تختفي) + تظليل سطر المنتج في القائمة
+function showSavedBanner(msg){
+  let b=document.getElementById('savedBanner');
+  if(!b){
+    b=document.createElement('div'); b.id='savedBanner';
+    b.style.cssText='position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:99999;background:#127a43;color:#fff;padding:13px 22px;border-radius:14px;font-weight:800;font-size:15px;box-shadow:0 12px 34px rgba(0,0,0,.28);display:flex;gap:10px;align-items:center;max-width:92vw;direction:rtl';
+    document.body.appendChild(b);
+  }
+  b.innerHTML='<span style="font-size:20px">✅</span><span>'+String(msg).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))+'</span>';
+  b.style.display='flex'; clearTimeout(window._sbT); window._sbT=setTimeout(()=>{ b.style.display='none'; },6000);
+  const bar=document.getElementById('apiStatusBar'); if(bar) bar.innerHTML='<span class="api-status ok">✓ '+String(msg).replace(/[&<>]/g,'')+'</span>';
+}
+window.showSavedBanner=showSavedBanner;
+function flashItemRow(code){
+  setTimeout(()=>{
+    const cell=[...document.querySelectorAll('#itemsBody tr, table tbody tr')].find(tr=>{ const t=tr.firstElementChild?tr.textContent:''; return t.indexOf(code)>=0 && tr.closest('#itemsBody, [id*=tem]'); });
+    if(!cell) return; try{ cell.scrollIntoView({block:'center',behavior:'smooth'}); }catch(e){}
+    const old=cell.style.cssText; cell.style.transition='background .6s'; cell.style.background='#fff3b0';
+    setTimeout(()=>{ cell.style.background=''; setTimeout(()=>{ cell.style.cssText=old; },700); },3500);
+  },300);
+}
 async function submitItem(){
   const editCode=document.getElementById('itemEditCode').value;
   const code=document.getElementById('itemCode').value.trim();
@@ -2839,14 +2860,18 @@ async function submitItem(){
       default_location_id: locVal ? parseInt(locVal) : null,
       unit, default_cost, price: sale_price, reorder_level: reorder_point,
     };
+    let saved;
     if(editCode){
-      await api('PUT', `/api/items/${encodeURIComponent(editCode)}`, payload);
+      saved = await api('PUT', `/api/items/${encodeURIComponent(editCode)}`, payload);
     }else{
       payload.opening_qty = opening_qty;
-      await api('POST', '/api/items', payload);
+      saved = await api('POST', '/api/items', payload);
     }
     await loadAll();
     cancelItemEdit();
+    const savedCode = (saved && saved.code) || payload.code;
+    showSavedBanner(`${editCode?'تم حفظ تعديلات المنتج':'تمت إضافة المنتج'} «${name}» (${savedCode}) بنجاح`);
+    flashItemRow(savedCode);
   }catch(e){err.textContent=e.message;}
 }
 
@@ -3655,6 +3680,16 @@ function buildPinvDetailPageHtml(inv){
   const sup=(suppliers||[]).find(s=>s.code===inv.supplier_code);
   const cc=(costCenters||[]).find(c=>c.code===inv.cost_center_code);
   const taxType=(taxTypes||[]).find(t=>t.code===inv.tax_type_code);
+  const rowsData=(inv.lines||[]).map(l=>{
+    const it=(items||[]).find(i=>i.id===l.item_id)||{};
+    const cat=(typeof categories!=='undefined'?categories:[]).find(c=>c.code===it.category_code);
+    const br=(typeof brands!=='undefined'?brands:[]).find(b=>b.code===it.brand_code);
+    const sp=(suppliers||[]).find(x=>x.code===it.supplier_code);
+    return {item_id:l.item_id, code:it.code||String(l.item_id), name:it.name||'', unit:it.unit||'', qty:Number(l.qty)||0,
+      gross:Number(l.gross_unit_cost!=null?l.gross_unit_cost:l.unit_cost)||0, net:Number(l.unit_cost)||0,
+      item:{barcode:it.barcode,cashier_code:it.cashier_code,category:cat?(cat.name_ar||cat.code):it.category_code,brand:br?(br.name_ar||br.name||br.code):it.brand_code,
+        supplier:sp?sp.name:it.supplier_code,supplier_item_code:it.supplier_item_code,status:it.status,qty:it.qty,avg_cost:it.avg_cost,price:it.price,reorder:it.reorder_level}};
+  });
   const rows=(inv.lines||[]).map((l,idx)=>{
     const it=(items||[]).find(i=>i.id===l.item_id);
     const hasMeta = l.gross_unit_cost!=null;
@@ -3662,7 +3697,7 @@ function buildPinvDetailPageHtml(inv){
     const dsc = hasMeta ? (Number(l.discount_pct)>0 ? fmt(l.discount_pct)+'%' : (Number(l.discount_amount)>0 ? fmt(l.discount_amount) : '—')) : '—';
     const alloc = Number(l.alloc_discount)>0 ? `<div style="font-size:11px;color:#1d4a85">+ ${fmt(l.alloc_discount)} من خصم الفاتورة</div>` : '';
     const tx = hasMeta ? (l.tax_type_code ? `${pinvEsc(l.tax_type_code)} (${fmt(l.tax_rate)}%) = ${fmt(l.tax_amount)}` : '<span style="color:#8a5a00">معفى</span>') : '—';
-    return `<tr>
+    return `<tr class="prow" data-i="${idx}" tabindex="0" title="اضغط لعرض بيانات الصنف">
       <td>${idx+1}</td>
       <td>${pinvEsc(it?it.code+' — '+it.name:l.item_id)}</td>
       <td class="num">${fmt(l.qty)}</td>
@@ -3747,6 +3782,17 @@ function buildPinvDetailPageHtml(inv){
   .activity-details{color:#556;font-size:12.5px;margin-top:3px;}
   .activity-empty{color:#9aa5b5;font-size:13px;padding:6px 0;}
   .activity-loading{color:#9aa5b5;font-size:13px;padding:6px 0;}
+  tr.prow{cursor:pointer;transition:background .15s}
+  tr.prow:hover{background:#f3f8ff}
+  tr.prow.sel{background:#fff6cc !important;box-shadow:inset 4px 0 0 #1f78d1}
+  tr.prow:focus{outline:none}
+  .prodpanel{margin-top:12px;border:1px solid #cfe0f5;background:#f7fbff;border-radius:12px;padding:12px 16px}
+  .prodpanel h4{margin:0 0 8px;font-size:14px;color:#0f2744;display:flex;gap:8px;align-items:center}
+  .prodpanel .pg{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px 16px;font-size:13px}
+  .prodpanel .pg small{display:block;color:#7a8898;font-size:11px}
+  .prodpanel .pg b.low{color:#b3261e}
+  .rt-in{width:90px;padding:6px 8px;border:1px solid #cfd8e3;border-radius:8px;font:inherit;font-weight:700;text-align:center}
+  .rt-in:disabled{background:#f1f3f6}
   a.dl{color:#1565c0;text-decoration:none;border-bottom:1px dotted #1565c0;font-weight:700;cursor:pointer}a.dl:hover{background:#e8f1ff}
   .lk-row{display:flex;gap:10px;align-items:center;padding:7px 10px;border:1px solid #e6eaf0;border-radius:10px;margin-bottom:5px;font-size:13px;flex-wrap:wrap}
   .lk-row .rel{color:#667;font-size:12px;min-width:150px}.lk-row .meta{margin-inline-start:auto;color:#667;font-size:12px}
@@ -3783,7 +3829,7 @@ function buildPinvDetailPageHtml(inv){
     <button class="tb-btn" onclick="pdAction('print')">🖨️ طباعة</button>
     <button class="tb-btn" onclick="pdAction('pdf')">📄 PDF</button>
     <button class="tb-btn" onclick="pdAction('copy')">⧉ نسخ</button>
-    <button class="tb-btn" onclick="pdAction('creditnote')" ${isCancelled?'disabled':''}>↩️ إشعار دائن</button>
+    <button class="tb-btn" onclick="pdAction('return')" ${isCancelled?'disabled':''}>↩️ مرتجع</button>
     <button class="tb-btn danger" onclick="pdAction('delete')" ${isCancelled?'disabled':''}>🗑️ حذف</button>
     <span class="tb-title">فاتورة مشتريات ${pinvEsc(inv.inv_number)}</span>
   </div>
@@ -3812,6 +3858,7 @@ function buildPinvDetailPageHtml(inv){
     <div class="card">
       <table><thead><tr><th>#</th><th>الصنف</th><th class="num">الكمية</th><th class="num">الوحدة</th><th class="num">سعر الوحدة</th><th class="num">الخصم</th><th class="num">الضريبة</th><th class="num">الصافي</th></tr></thead>
       <tbody>${rows}</tbody></table>
+      <div id="pdProdPanel" class="prodpanel" style="display:none"></div>
       <div class="pinv-total-row"><div class="box">
         ${taxSummaryRows}
         <div class="grand"><span>الإجمالي الكلي</span><span>${fmt(inv.total)}</span></div>
@@ -3836,6 +3883,24 @@ function buildPinvDetailPageHtml(inv){
     <div class="card">
       <div class="section-title">🕘 سجل النشاط (من فعل ماذا ومتى)</div>
       <div id="pdActivityList"><div class="activity-loading">جارٍ تحميل سجل النشاط...</div></div>
+    </div>
+  </div>
+
+  <div class="inline-modal-backdrop" id="pdReturnModal">
+    <div class="inline-modal" style="max-width:760px;width:94%;max-height:90vh;overflow:auto">
+      <h3>↩️ مرتجع من الفاتورة ${pinvEsc(inv.inv_number)}</h3>
+      <div style="display:flex;gap:12px;align-items:center;margin-bottom:8px;flex-wrap:wrap">
+        <label style="font-weight:700;font-size:13px">تاريخ المرتجع <input type="date" id="pdRtDate" style="padding:6px 8px;border:1px solid #cfd8e3;border-radius:8px;font:inherit"></label>
+        <button type="button" class="tb-btn" style="background:#eef3fa;color:#1A3257;border-color:#cfd8e3" onclick="pdRtAll()">إرجاع كل المتاح</button>
+        <button type="button" class="tb-btn" style="background:#eef3fa;color:#1A3257;border-color:#cfd8e3" onclick="pdRtClear()">تصفير</button>
+      </div>
+      <div id="pdRtBody"><div class="activity-loading">جارٍ التحميل...</div></div>
+      <div id="pdRtTot" style="margin-top:8px;font-weight:800"></div>
+      <div id="pdRtErr" style="color:#b3261e;font-size:13px;min-height:18px;margin-top:6px"></div>
+      <div class="actions">
+        <button onclick="pdCloseModal('pdReturnModal')">إلغاء</button>
+        <button class="primary" id="pdRtSave" onclick="pdRtSubmit()">حفظ المرتجع</button>
+      </div>
     </div>
   </div>
 
@@ -3888,6 +3953,96 @@ function buildPinvDetailPageHtml(inv){
     return json;
   }
 
+  const LINES = ${JSON.stringify(rowsData).replace(/</g,'\\u003c')};
+  const SUP_NAME = ${JSON.stringify(sup?sup.name:'')};
+  const fm = v => Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const esc2 = v => String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  // ---- تظليل السطر + بيانات الصنف
+  function pdSelectRow(tr){
+    document.querySelectorAll('tr.prow.sel').forEach(x=>x.classList.remove('sel'));
+    const panel=document.getElementById('pdProdPanel');
+    if(!tr){ panel.style.display='none'; return; }
+    tr.classList.add('sel');
+    const L=LINES[+tr.dataset.i]; if(!L) return;
+    const it=L.item||{}; const f=(l,v)=>'<div><small>'+l+'</small><b>'+(v==null||v===''?'—':v)+'</b></div>';
+    const low = it.qty!=null && it.reorder!=null && Number(it.qty)<=Number(it.reorder);
+    panel.innerHTML='<h4>📦 '+esc2(L.code)+' — '+esc2(L.name)+(it.status==='inactive'?' <span class="st-chip bad">موقوف</span>':'')+'</h4><div class="pg">'+
+      f('الباركود',esc2(it.barcode))+f('كود الكاشير',esc2(it.cashier_code))+f('التصنيف',esc2(it.category))+f('الماركة',esc2(it.brand))+
+      f('المورد الافتراضي',esc2(it.supplier))+f('كود الصنف عند المورد',esc2(it.supplier_item_code))+
+      f('وحدة الفاتورة',esc2(L.unit))+f('الكمية بالفاتورة',fm(L.qty))+f('سعر الوحدة (قبل الخصم)',fm(L.gross))+f('التكلفة الصافية',fm(L.net))+
+      f('إجمالي السطر',fm(L.qty*L.net))+f('المرتجع سابقاً',L.returned==null?'…':fm(L.returned))+
+      '<div><small>الرصيد الحالي</small><b class="'+(low?'low':'')+'">'+(it.qty==null?'—':fm(it.qty))+(low?' ⚠ تحت حد الطلب':'')+'</b></div>'+
+      f('متوسط التكلفة الحالي',it.avg_cost==null?null:fm(it.avg_cost))+f('سعر البيع',it.price==null?null:fm(it.price))+f('حد إعادة الطلب',it.reorder==null?null:fm(it.reorder))+
+      '</div><div style="margin-top:8px;font-size:12px">'+
+      '<a class="dl" href="#" onclick="window.opener&&window.opener.openItemStockCard&&window.opener.openItemStockCard('+JSON.stringify(L.code)+');window.opener&&window.opener.focus();return false">فتح كارت الصنف وحركاته ↗</a></div>';
+    panel.style.display='';
+  }
+  document.addEventListener('click',function(e){
+    const tr=e.target.closest&&e.target.closest('tr.prow'); if(!tr){ return; }
+    if(e.target.closest('a')) return;
+    pdSelectRow(tr.classList.contains('sel')?null:tr);
+  });
+  document.addEventListener('keydown',function(e){
+    const tr=e.target.closest&&e.target.closest('tr.prow'); if(!tr) return;
+    if(e.key==='Enter'||e.key===' '){ e.preventDefault(); pdSelectRow(tr.classList.contains('sel')?null:tr); }
+    else if(e.key==='ArrowDown'&&tr.nextElementSibling){ e.preventDefault(); tr.nextElementSibling.focus(); pdSelectRow(tr.nextElementSibling); }
+    else if(e.key==='ArrowUp'&&tr.previousElementSibling){ e.preventDefault(); tr.previousElementSibling.focus(); pdSelectRow(tr.previousElementSibling); }
+    else if(e.key==='Escape'){ pdSelectRow(null); }
+  });
+
+  // ---- المرتجع من داخل الفاتورة
+  let RT=[]; let RT_RETURNED=null;
+  async function pdRtOpen(){
+    document.getElementById('pdRtDate').value=new Date().toISOString().slice(0,10);
+    document.getElementById('pdRtErr').textContent='';
+    document.getElementById('pdReturnModal').classList.add('show');
+    document.getElementById('pdRtBody').innerHTML='<div class="activity-loading">جارٍ التحميل...</div>';
+    try{
+      const all=await apiCall('GET','/api/purchase-returns');
+      const ret={};
+      (all||[]).filter(r=>r.inv_number===INV_NUMBER && r.status!=='cancelled').forEach(r=>(r.lines||[]).forEach(l=>{ ret[l.item_id]=(ret[l.item_id]||0)+(Number(l.qty)||0); }));
+      RT_RETURNED=ret;
+      const by={};
+      LINES.forEach(L=>{ const k=L.item_id; if(!by[k]) by[k]={code:L.code,name:L.name,unit:L.unit,item_id:L.item_id,qty:0,cost:0,val:0};
+        by[k].qty+=L.qty; by[k].val+=L.qty*L.net; });
+      RT=Object.values(by).map(x=>{ x.cost=x.qty?x.val/x.qty:0; x.returned=ret[x.item_id]||0; x.avail=Math.max(0,+(x.qty-x.returned).toFixed(4)); x.q=0; return x; });
+      LINES.forEach(L=>{ L.returned=ret[L.item_id]||0; });
+      pdRtRender();
+    }catch(e){ document.getElementById('pdRtBody').innerHTML='<div style="color:#b3261e">'+esc2(e.message)+'</div>'; }
+  }
+  function pdRtRender(){
+    document.getElementById('pdRtBody').innerHTML='<table><thead><tr><th>الصنف</th><th class="num">بالفاتورة</th><th class="num">أُرجع سابقاً</th><th class="num">المتاح</th><th>كمية المرتجع</th><th class="num">التكلفة</th><th class="num">القيمة</th></tr></thead><tbody>'+
+      RT.map((x,i)=>'<tr><td>'+esc2(x.code)+' — '+esc2(x.name)+'</td><td class="num">'+fm(x.qty)+'</td><td class="num">'+fm(x.returned)+'</td><td class="num">'+fm(x.avail)+'</td>'+
+      '<td><input class="rt-in" type="text" inputmode="decimal" data-i="'+i+'" value="'+(x.q||'')+'" placeholder="0" '+(x.avail<=0?'disabled':'')+'></td><td class="num">'+fm(x.cost)+'</td><td class="num" id="rtv'+i+'">'+fm(x.q*x.cost)+'</td></tr>').join('')+'</tbody></table>';
+    pdRtTotal();
+  }
+  function pdRtTotal(){ const t=RT.reduce((a,x)=>a+x.q*x.cost,0); const n=RT.filter(x=>x.q>0).length; document.getElementById('pdRtTot').textContent=n?('عدد الأصناف: '+n+' — قيمة المرتجع قبل الضريبة: '+fm(t)+' (الضريبة تُحسب تناسبياً عند الحفظ)'):''; }
+  document.addEventListener('input',function(e){
+    const el=e.target; if(!el.classList||!el.classList.contains('rt-in')) return;
+    const x=RT[+el.dataset.i]; let v=parseFloat(String(el.value).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)))||0;
+    if(v<0) v=0; if(v>x.avail){ v=x.avail; el.value=v; } x.q=v;
+    document.getElementById('rtv'+el.dataset.i).textContent=fm(x.q*x.cost); pdRtTotal();
+  });
+  window.pdRtAll=function(){ RT.forEach(x=>{x.q=x.avail;}); pdRtRender(); };
+  window.pdRtClear=function(){ RT.forEach(x=>{x.q=0;}); pdRtRender(); };
+  window.pdRtSubmit=async function(){
+    const err=document.getElementById('pdRtErr'); err.textContent='';
+    const lines=RT.filter(x=>x.q>0).map(x=>({item_code:x.code,qty:x.q}));
+    const d=document.getElementById('pdRtDate').value;
+    if(!d){ err.textContent='يرجى إدخال التاريخ'; return; }
+    if(!lines.length){ err.textContent='أدخل كمية مرتجع لصنف واحد على الأقل'; return; }
+    const btn=document.getElementById('pdRtSave'); btn.disabled=true;
+    try{
+      const r=await apiCall('POST','/api/purchase-returns',{rt_date:d,inv_number:INV_NUMBER,lines});
+      pdCloseModal('pdReturnModal'); toast('✅ تم حفظ المرتجع '+(r&&r.rt_number?r.rt_number:'')+' بنجاح');
+      if(window.opener&&!window.opener.closed&&window.opener.loadAll){ try{ window.opener.loadAll(); }catch(_){} }
+      loadActivity(); loadLinks();
+    }catch(e){ err.textContent=e.message; }
+    btn.disabled=false;
+  };
+  window.pdAction_return = pdRtOpen;
+
   window.pdCloseModal = function(id){ document.getElementById(id).classList.remove('show'); };
 
   window.pdAction = function(action){
@@ -3908,6 +4063,7 @@ function buildPinvDetailPageHtml(inv){
       } else { toast('افتح الشاشة الرئيسية أولاً لاستخدام النسخ', true); }
       return;
     }
+    if(action==='return'){ pdRtOpen(); return; }
     if(action==='creditnote'){
       if(window.opener && !window.opener.closed && typeof window.opener.startReturnFromInvoice==='function'){
         window.opener.startReturnFromInvoice(INV_NUMBER);
