@@ -1534,6 +1534,7 @@ def _post_purchase_invoice_journal(
     discount_parts=None,
     adjustment: float = 0.0,
     reuse_entry_id=None,
+    po_discount_ex: float = 0.0,
 ):
     """يرحّل القيد المحاسبي التلقائي لفاتورة المشتريات.
 
@@ -1633,7 +1634,9 @@ def _post_purchase_invoice_journal(
         line_no += 1
 
     # ضريبة بلا حساب مرتبط: تُطوى في تكلفة المخزون (سطر مستقل عند وجود GRNI حتى لا تختلط بمبلغ الإقفال)
-    main_debit = round(subtotal + discount_ex + (0 if use_grni else folded), 2)
+    # خصم أمر الشراء: استلام GRN سُجّل بالصافي، فيُقفل GRNI بالصافي ويُضاف الفرق إلى المخزون مقابل «خصم مكتسب» (نفس منطق الإجمالي قبل الخصم)
+    po_discount_ex = round(po_discount_ex or 0, 2) if use_grni else 0.0
+    main_debit = round(subtotal + discount_ex - po_discount_ex + (0 if use_grni else folded), 2)
     main_kw = {}
     if not use_grni and folded and folded_type is not None and len(tax_parts) == 1:
         main_kw = dict(tax_type_code=folded_type.code, tax_rate=folded_type.rate, tax_amount=folded)
@@ -1644,6 +1647,8 @@ def _post_purchase_invoice_journal(
             kw = dict(tax_type_code=folded_type.code, tax_rate=folded_type.rate, tax_amount=folded)
         add(inventory_account.code, folded, 0,
             f"تسوية تكلفة (ضريبة غير مربوطة بحساب) — فاتورة {invoice.inv_number}", **kw)
+    if po_discount_ex:
+        add(inventory_account.code, po_discount_ex, 0, f"المخزون بالإجمالي قبل خصم أمر الشراء — فاتورة {invoice.inv_number}")
     for t, a, acc in tax_rows:
         add(acc.code, a, 0, f"ضريبة مشتريات (مدخلات) {t.code} — فاتورة {invoice.inv_number}",
             tax_type_code=t.code, tax_rate=t.rate, tax_amount=a)
@@ -1937,6 +1942,23 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
                         a_ = min(a_, round(v_, 2), _left)
                     grn_allocs[idx] = a_
                     _left = round(_left - a_, 2)
+        # خصم أمر الشراء لكل صنف (للوحدة الأساسية وقبل الضريبة): يُظهَر في الفاتورة ويُرحَّل إلى «خصم مكتسب»
+        po_unit_disc, po_total_disc = {}, 0.0
+        if line_meta is None and grn.po_number:
+            _po = db.query(PurchaseOrder).filter(PurchaseOrder.po_number == grn.po_number).first()
+            _incl_po = _po is not None and (_po.tax_calc_method or "exclusive") == "inclusive"
+            _acc = {}
+            for _pl in db.query(PurchaseOrderLine).filter(PurchaseOrderLine.po_number == grn.po_number).all():
+                _q = _to_float(_pl.qty)
+                if _q <= 0 or _to_float(_pl.discount_amount) <= 0:
+                    continue
+                _d = _to_float(_pl.discount_amount)
+                if _incl_po and _to_float(_pl.tax_rate):
+                    _d = _d / (1 + _to_float(_pl.tax_rate) / 100)
+                _a = _acc.setdefault(_pl.item_id, [0.0, 0.0])
+                _a[0] += _d
+                _a[1] += _q
+            po_unit_disc = {k: v[0] / v[1] for k, v in _acc.items() if v[1] > 0}
         for idx, line in enumerate(grn_lines):
             qty = _to_float(line.qty)
             unit_cost = _to_float(line.unit_cost)
@@ -1949,11 +1971,18 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
                     tax_type_code=(lm["tax_type"].code if lm["tax_type"] else None),
                     tax_rate=lm["tax_rate"], tax_amount=lm["tax_amount"], alloc_discount=lm["alloc"],
                 )
-            elif grn_allocs.get(idx):
-                # خصم على فاتورة مبنية على إذن استلام: يُسجَّل نصيب السطر وتكلفته الصافية (يستخدمها المرتجع)
-                al = grn_allocs[idx]
-                extra = dict(gross_unit_cost=unit_cost, alloc_discount=al)
-                unit_cost = round((qty * unit_cost - al) / qty, 4) if qty else unit_cost
+            elif grn_allocs.get(idx) or po_unit_disc.get(line.item_id):
+                # فاتورة على إذن استلام: خصم أمر الشراء (على السطر) + نصيب السطر من خصم الفاتورة — يُسجَّلان وتُحسب التكلفة الصافية (يستخدمها المرتجع)
+                _ud = po_unit_disc.get(line.item_id, 0.0)
+                _gross = unit_cost + _ud
+                extra = dict(gross_unit_cost=_gross)
+                if _ud:
+                    extra.update(discount_amount=round(_ud * qty, 2), discount_pct=round(_ud / _gross * 100, 4) if _gross else 0)
+                    po_total_disc += round(_ud * qty, 2)
+                al = grn_allocs.get(idx, 0)
+                if al:
+                    extra["alloc_discount"] = al
+                    unit_cost = round((qty * unit_cost - al) / qty, 4) if qty else unit_cost
             db.add(
                 PurchaseInvoiceLine(
                     inv_number=invoice.inv_number,
@@ -1993,14 +2022,15 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
             )
             _incl = (payload.tax_calc_method or "exclusive") == "inclusive" and tax_type is not None and _to_float(tax_type.rate)
             _d_ex = round(grn_inv_disc / (1 + _to_float(tax_type.rate) / 100), 2) if _incl else grn_inv_disc
-            disc_parts = [("خصم على الفاتورة", _d_ex)] if _d_ex else []
+            po_total_disc = round(po_total_disc, 2)
+            disc_parts = ([("خصم أمر الشراء (على الأصناف)", po_total_disc)] if po_total_disc else []) + ([("خصم على الفاتورة", _d_ex)] if _d_ex else [])
             total = round(total + adjustment, 2)
             if total < 0:
                 raise HTTPException(400, "التسوية تجعل إجمالي الفاتورة سالباً")
-            invoice.gross_total = round(subtotal + _d_ex, 2)
+            invoice.gross_total = round(subtotal + _d_ex + po_total_disc, 2)
             invoice.invoice_discount_pct = _to_float(getattr(payload, "invoice_discount_pct", 0))
             invoice.invoice_discount_amount = grn_inv_disc
-            invoice.discount_total = _d_ex
+            invoice.discount_total = round(_d_ex + po_total_disc, 2)
         invoice.subtotal = subtotal
         invoice.tax_amount = tax_amount
         invoice.tax_type_code = tax_type.code if tax_type else None
@@ -2028,7 +2058,8 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
         grn.invoice_status = "invoiced"
 
         _post_purchase_invoice_journal(db, invoice, grn, subtotal, tax_amount, total, tax_type, tax_parts, disc_parts, adjustment,
-                                       reuse_entry_id=(invoice.journal_entry_id if existing is not None else None))
+                                       reuse_entry_id=(invoice.journal_entry_id if existing is not None else None),
+                                       po_discount_ex=(po_total_disc if line_meta is None else 0.0))
 
         if existing is None:
           _audit(

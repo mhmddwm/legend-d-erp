@@ -3630,14 +3630,24 @@ function openPurchaseInvoiceView(invNumber){
   const rows=(inv.lines||[]).map(l=>{
     const it=(items||[]).find(i=>i.id===l.item_id);
     const ev=lineEntryView(l,it);
+    const hasD=Number(inv.discount_total)>0;
+    const g=lineEntryView(l,it,l.gross_unit_cost!=null?l.gross_unit_cost:l.unit_cost).cost;
+    const dTxt=Number(l.discount_pct)>0?fmt(l.discount_pct)+'%':(Number(l.discount_amount)>0?fmt(l.discount_amount):'—');
+    const al=Number(l.alloc_discount)>0?`<div style="font-size:11px;color:#1d4a85">+ ${fmt(l.alloc_discount)} من خصم الفاتورة</div>`:'';
     return `<tr>
       <td>${pinvEsc(it?it.code+' — '+it.name:l.item_id)}</td>
       <td class="num">${fmt(ev.qty)}</td>
       <td class="num">${pinvEsc(ev.unit||'-')}</td>
+      ${hasD?`<td class="num">${fmt(g)}</td><td class="num">${dTxt}${al}</td>`:''}
       <td class="num">${fmt(ev.cost)}</td>
       <td class="num">${fmt(l.qty*l.unit_cost)}</td>
     </tr>`;
   }).join('');
+  const hasDisc=Number(inv.discount_total)>0;
+  const discRowsHtml = hasDisc
+    ? `<div class="row"><span>الإجمالي قبل الخصم</span><span>${fmt(inv.gross_total)}</span></div>
+       <div class="row"><span>الخصم</span><span>− ${fmt(inv.discount_total)}</span></div>`
+    : '';
   const taxRowsHtml = (inv.tax_amount && Number(inv.tax_amount)>0)
     ? `<div class="row"><span>الصافي قبل الضريبة</span><span>${fmt(inv.subtotal)}</span></div>
        <div class="row"><span>الضريبة${taxType?` (${pinvEsc(taxType.name_ar||taxType.code)} ${fmt(taxType.rate)}%)`:''}</span><span>${fmt(inv.tax_amount)}</span></div>`
@@ -3655,13 +3665,13 @@ function openPurchaseInvoiceView(invNumber){
       <div class="field"><label>رقم فاتورة المورد</label><input disabled value="${pinvEsc(inv.supplier_inv_number||'-')}"></div>
       <div class="field"><label>مركز التكلفة</label><input disabled value="${pinvEsc(cc?cc.code+' — '+cc.name_ar:'— بدون —')}"></div>
     </div>
-    <table class="grid po-list-table"><thead><tr><th>الصنف</th><th>الكمية</th><th>الوحدة</th><th>التكلفة</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table>
+    <table class="grid po-list-table"><thead><tr><th>الصنف</th><th>الكمية</th><th>الوحدة</th>${hasDisc?'<th>السعر قبل الخصم</th><th>الخصم</th>':''}<th>${hasDisc?'التكلفة بعد الخصم':'التكلفة'}</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table>
     <div class="totals-box" style="margin-top:12px">
-      ${taxRowsHtml}
+      ${discRowsHtml}${taxRowsHtml}
       <div class="row grand"><span>إجمالي الفاتورة</span><span>${fmt(inv.total)}</span></div>
     </div>
     ${inv.journal_entry_id ? `<div class="hint pinv-journal-link" style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-      <span>✅ تم ترحيل القيد المحاسبي رقم <b>#${inv.journal_entry_id}</b> تلقائياً (مدين المخزون${inv.tax_amount>0?' وضريبة المشتريات':''} / دائن حساب المورد).</span>
+      <span>✅ تم ترحيل القيد المحاسبي رقم <b>#${inv.journal_entry_id}</b> تلقائياً (مدين المخزون${inv.tax_amount>0?' وضريبة المشتريات':''} / دائن حساب المورد${hasDisc?' وخصم مكتسب على المشتريات':''}).</span>
       <button class="btn secondary" onclick="document.getElementById('pinvViewDialog')?.remove(); openEntryDetail(${inv.journal_entry_id})">📒 فتح القيد المحاسبي</button>
     </div>` : ''}
   </div></div>`;
