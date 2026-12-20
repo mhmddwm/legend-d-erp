@@ -572,6 +572,8 @@ class GoodsReceiptLine(Base):
     )
 
     is_extra = Column(Boolean, nullable=False, default=False)
+    entry_unit = Column(String(60), nullable=True)
+    entry_factor = Column(Numeric(18, 4), nullable=True)
     ordered_qty = Column(Numeric(18,4))
     over_qty = Column(Numeric(18,4), nullable=False, default=0)
 
@@ -699,6 +701,8 @@ class PurchaseInvoiceLine(Base):
     )
     # v65: خصم وضريبة على مستوى السطر
     gross_unit_cost = Column(Numeric(18, 4), nullable=True)
+    entry_unit = Column(String(60), nullable=True)
+    entry_factor = Column(Numeric(18, 4), nullable=True)
     discount_pct = Column(Numeric(9, 4), nullable=True, default=0)
     discount_amount = Column(Numeric(18, 2), nullable=True, default=0)
     tax_type_code = Column(String(20), nullable=True)

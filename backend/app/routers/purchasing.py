@@ -1068,7 +1068,8 @@ def _create_grn_core(
 
         total = 0.0
         over_given = set()
-        for item, qty, unit_cost in prepared_lines:
+        for _pi, (item, qty, unit_cost) in enumerate(prepared_lines):
+            _pl = payload.lines[_pi] if _pi < len(payload.lines) else None
             old_qty = _to_float(item.qty)
             old_avg_cost = _to_float(item.avg_cost)
             new_qty = old_qty + qty
@@ -1089,6 +1090,8 @@ def _create_grn_core(
                     is_extra=bool(per_item.get(item.id, {}).get("is_extra")),
                     ordered_qty=per_item.get(item.id, {}).get("ordered"),
                     over_qty=(per_item.get(item.id, {}).get("over") or 0) if item.id not in over_given else 0,
+                    entry_unit=getattr(_pl, "entry_unit", None),
+                    entry_factor=getattr(_pl, "entry_factor", None),
                 )
             )
             over_given.add(item.id)
@@ -1306,7 +1309,8 @@ def update_grn(
         grn.location_id = location.id
 
         total = 0.0
-        for item, qty, unit_cost in prepared_lines:
+        for _pi, (item, qty, unit_cost) in enumerate(prepared_lines):
+            _pl = payload.lines[_pi] if _pi < len(payload.lines) else None
             old_qty = _to_float(item.qty)
             old_avg_cost = _to_float(item.avg_cost)
             new_qty = old_qty + qty
@@ -1320,6 +1324,7 @@ def update_grn(
                 is_extra=bool(per_item.get(item.id, {}).get("is_extra")),
                 ordered_qty=per_item.get(item.id, {}).get("ordered"),
                 over_qty=per_item.get(item.id, {}).get("over") or 0,
+                entry_unit=getattr(_pl, "entry_unit", None), entry_factor=getattr(_pl, "entry_factor", None),
             ))
             item.qty = new_qty
             item.avg_cost = new_avg_cost
@@ -1664,7 +1669,7 @@ def _post_purchase_invoice_journal(
 # =========================================================
 @pinv_router.get("", response_model=list[PurchaseInvoiceOut])
 def list_purchase_invoices(db: Session = Depends(get_db)):
-    return (
+    rows = (
         db.query(PurchaseInvoice)
         .order_by(
             PurchaseInvoice.inv_date.desc(),
@@ -1672,6 +1677,16 @@ def list_purchase_invoices(db: Session = Depends(get_db)):
         )
         .all()
     )
+    rets = dict(
+        db.query(PurchaseReturn.inv_number, func.coalesce(func.sum(PurchaseReturn.total), 0))
+        .filter(PurchaseReturn.status != "cancelled")
+        .group_by(PurchaseReturn.inv_number).all()
+    )
+    for r in rows:   # إجمالي المرتجعات الفعّالة والصافي بعدها (للعرض في قائمة الفواتير)
+        rt = round(_to_float(rets.get(r.inv_number, 0)), 2)
+        r.returned_total = rt
+        r.net_total = round(_to_float(r.total) - rt, 2)
+    return rows
 
 
 @pinv_router.delete("/{inv_number}/purge")
@@ -1942,6 +1957,8 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
                     item_id=line.item_id,
                     qty=qty,
                     unit_cost=unit_cost,
+                    entry_unit=getattr(line, "entry_unit", None),
+                    entry_factor=getattr(line, "entry_factor", None),
                     **extra,
                 )
             )
@@ -2121,7 +2138,8 @@ def _price_direct_lines(db: Session, payload):
         meta.append(dict(gross_unit_cost=r["cost"], discount_pct=r["pct"], discount_amount=r["disc"], tax_type=t,
                          tax_rate=rate, tax_amount=tax, subtotal=sub, alloc=r["alloc"], gross_ex=gross_ex,
                          line_disc_ex=round(gross_ex - net_ex, 2), inv_disc_ex=round(net_ex - sub, 2)))
-        grn_lines.append(GRNLineIn(item_code=r["l"].item_code, qty=r["qty"], unit_cost=round(sub / r["qty"], 4) if r["qty"] else 0))
+        grn_lines.append(GRNLineIn(item_code=r["l"].item_code, qty=r["qty"], unit_cost=round(sub / r["qty"], 4) if r["qty"] else 0,
+                                   entry_unit=getattr(r["l"], "entry_unit", None), entry_factor=getattr(r["l"], "entry_factor", None)))
     return meta, grn_lines
 
 

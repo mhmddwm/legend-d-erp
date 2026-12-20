@@ -155,7 +155,7 @@
     return +(base * factorOf(it, unit)).toFixed(4);
   }
   function addItem(it, qty, keepFocus, forceNew) {
-    var units = getTemplateUnitsForItem(it), unit = units[0] ? units[0].value : (it.unit || ''), line = null;
+    var unit = (typeof getDefaultPurchaseUnit === 'function' ? getDefaultPurchaseUnit(it) : (it.unit || '')), line = null;
     if (!forceNew) {
       line = dinvLines.find(function (l) { return l.itemCode === it.code && String(l.unit) === String(unit) && !l.free; });
       if (!line && !allowDup()) {                                   // التكرار غير مسموح: ادمج مع سطر الصنف بأي وحدة

@@ -65,6 +65,9 @@ class GRNLineIn(BaseModel):
     item_code: str
     qty: float = Field(gt=0)
     unit_cost: float = Field(ge=0)
+    # الوحدة التي أُدخل بها السطر (كرتون مثلاً) ومعاملها للأساسية — للعرض فقط؛ الكمية والتكلفة دائماً بالأساسية
+    entry_unit: Optional[str] = None
+    entry_factor: Optional[float] = None
 
 
 class DirectLineIn(GRNLineIn):
@@ -94,6 +97,8 @@ class GRNLineOut(BaseModel):
     is_extra: bool = False
     ordered_qty: Optional[float] = None
     over_qty: float = 0
+    entry_unit: Optional[str] = None
+    entry_factor: Optional[float] = None
 
     class Config:
         from_attributes = True
@@ -185,6 +190,8 @@ class PInvLineOut(BaseModel):
     tax_rate: Optional[float] = 0
     tax_amount: Optional[float] = 0
     alloc_discount: Optional[float] = 0
+    entry_unit: Optional[str] = None
+    entry_factor: Optional[float] = None
 
     class Config:
         from_attributes = True
@@ -220,6 +227,8 @@ class PurchaseInvoiceOut(BaseModel):
     match_approved_by: Optional[str] = None
     journal_entry_id: Optional[int] = None
     notes: Optional[str] = None
+    returned_total: float = 0
+    net_total: Optional[float] = None
     lines: List[PInvLineOut] = []
 
     class Config:

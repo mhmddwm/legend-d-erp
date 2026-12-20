@@ -2705,6 +2705,26 @@ function getNumberValue(obj, keys, fallback=0){
   return fallback;
 }
 
+// الوحدة الافتراضية في عمليات الشراء = أعلى وحدة في قالب الصنف (كرتون مثلاً)، وإلا الأساسية
+function getDefaultPurchaseUnit(item){
+  const us=getTemplateUnitsForItem(item||{});
+  let best=us[0];
+  us.forEach(u=>{ if((Number(u.factor)||1)>(Number(best&&best.factor)||1)) best=u; });
+  return best?best.value:((item&&item.unit)||'');
+}
+window.getDefaultPurchaseUnit=getDefaultPurchaseUnit;
+
+// عرض سطر فاتورة/إذن بالوحدة التي أُدخل بها (كرتون مثلاً) إن كانت محفوظة وما زالت صالحة في قالب الصنف، وإلا بالوحدة الأساسية
+function lineEntryView(l, it, baseCost){
+  const q=Number(l.qty)||0, c=(baseCost!=null?Number(baseCost):Number(l.unit_cost))||0;
+  const f=Number(l.entry_factor)||1, u=l.entry_unit;
+  if(u && f>1 && it && (getItemUnitFactor(it,u)||1)===f){
+    return {qty:+(q/f).toFixed(4), cost:+(c*f).toFixed(4), unit:u, factor:f};
+  }
+  return {qty:q, cost:c, unit:it?it.unit:'', factor:1};
+}
+window.lineEntryView=lineEntryView;
+
 function getItemUnitFactor(item, selectedUnit){
   const tpl = getItemUnitTemplate(item);
   if(!tpl) return 1;
@@ -3236,9 +3256,8 @@ function onGrnLineChange(id,field,value){
   if(field==='itemCode'){
     const it=items.find(i=>i.code===value);
     if(it){
-      const units=getTemplateUnitsForItem(it);
-      line.unit = units[0] ? units[0].value : (it.unit||'');
-      line.cost=it.default_cost||0;
+      line.unit = getDefaultPurchaseUnit(it);
+      line.cost=(it.default_cost||0)*(getItemUnitFactor(it,line.unit)||1);
     } else {
       line.unit='';
     }
@@ -3301,7 +3320,7 @@ async function submitGRN(){
       lines:valid.map(l=>{
         const it=(items||[]).find(i=>i.code===l.itemCode);
         const factor = it ? (getItemUnitFactor(it, l.unit)||1) : 1;
-        return {item_code:l.itemCode, qty:l.qty*factor, unit_cost: factor ? l.cost/factor : l.cost};
+        return {item_code:l.itemCode, qty:l.qty*factor, unit_cost: factor ? l.cost/factor : l.cost, entry_unit:l.unit||null, entry_factor:factor};
       })
     });
     grnLines=[];addGrnLine();
@@ -3575,7 +3594,7 @@ function renderInvoices(){
       <td>${pinvEsc(sup?sup.name:inv.supplier_code)}</td>
       <td>${pinvEsc(inv.grn_number)}</td>
       <td>${pinvEsc(inv.supplier_inv_number||'-')}</td>
-      <td>${fmt(inv.total)}${(inv.tax_amount && Number(inv.tax_amount)>0) ? `<div style="font-size:10.5px;color:#0b67c2;margin-top:2px">شامل ضريبة ${fmt(inv.tax_amount)}</div>` : ''}</td>
+      <td>${fmt(inv.total)}${(inv.tax_amount && Number(inv.tax_amount)>0) ? `<div style="font-size:10.5px;color:#0b67c2;margin-top:2px">شامل ضريبة ${fmt(inv.tax_amount)}</div>` : ''}${(Number(inv.returned_total)>0) ? `<div style="font-size:10.5px;color:#b45309;margin-top:2px">↩️ مرتجع −${fmt(inv.returned_total)}</div><div style="font-size:11px;color:#15803d;font-weight:700;margin-top:1px">الصافي ${fmt(inv.net_total)}</div>` : ''}</td>
       <td>${pinvEsc(inv.due_date||'-')}</td>
       <td>${getPinvBadge(inv)}</td>
       <td style="text-align:center" onclick="event.stopPropagation()">
@@ -3601,11 +3620,12 @@ function openPurchaseInvoiceView(invNumber){
   const taxType=(taxTypes||[]).find(t=>t.code===inv.tax_type_code);
   const rows=(inv.lines||[]).map(l=>{
     const it=(items||[]).find(i=>i.id===l.item_id);
+    const ev=lineEntryView(l,it);
     return `<tr>
       <td>${pinvEsc(it?it.code+' — '+it.name:l.item_id)}</td>
-      <td class="num">${fmt(l.qty)}</td>
-      <td class="num">${pinvEsc(it?it.unit:'-')}</td>
-      <td class="num">${fmt(l.unit_cost)}</td>
+      <td class="num">${fmt(ev.qty)}</td>
+      <td class="num">${pinvEsc(ev.unit||'-')}</td>
+      <td class="num">${fmt(ev.cost)}</td>
       <td class="num">${fmt(l.qty*l.unit_cost)}</td>
     </tr>`;
   }).join('');
@@ -3750,12 +3770,13 @@ function buildPinvDetailPageHtml(inv){
     const dsc = hasMeta ? (Number(l.discount_pct)>0 ? fmt(l.discount_pct)+'%' : (Number(l.discount_amount)>0 ? fmt(l.discount_amount) : '—')) : '—';
     const alloc = Number(l.alloc_discount)>0 ? `<div style="font-size:11px;color:#1d4a85">+ ${fmt(l.alloc_discount)} من خصم الفاتورة</div>` : '';
     const tx = hasMeta ? (l.tax_type_code ? `${pinvEsc(l.tax_type_code)} (${fmt(l.tax_rate)}%) = ${fmt(l.tax_amount)}` : '<span style="color:#8a5a00">معفى</span>') : '—';
+    const ev=lineEntryView(l,it,gross);
     return `<tr class="prow" data-i="${idx}" tabindex="0" title="اضغط لعرض بيانات الصنف">
       <td>${idx+1}</td>
       <td>${pinvEsc(it?it.code+' — '+it.name:l.item_id)}</td>
-      <td class="num">${fmt(l.qty)}</td>
-      <td class="num">${pinvEsc(it?it.unit:'-')}</td>
-      <td class="num">${fmt(gross)}</td>
+      <td class="num">${fmt(ev.qty)}${ev.factor>1?`<div style="font-size:10.5px;color:#64748b">= ${fmt(l.qty)} ${pinvEsc(it?it.unit:'')}</div>`:''}</td>
+      <td class="num">${pinvEsc(ev.unit||'-')}</td>
+      <td class="num">${fmt(ev.cost)}</td>
       <td class="num">${dsc}${alloc}</td>
       <td class="num">${tx}</td>
       <td class="num">${fmt(l.qty*l.unit_cost)}</td>
@@ -4397,7 +4418,8 @@ function openPinvFullEditDialog(invNumber){
   pinvFullEditLines = (inv.lines||[]).map(l=>{
     lineCounter++;
     const it=(items||[]).find(i=>i.id===l.item_id);
-    return { id:lineCounter, itemCode: it?it.code:'', qty:Number(l.qty)||0, cost:Number(l.unit_cost)||0, unit: it?it.unit:'' };
+    const ev=lineEntryView(l,it);
+    return { id:lineCounter, itemCode: it?it.code:'', qty:ev.qty, cost:ev.cost, unit: ev.unit };
   });
   if(!pinvFullEditLines.length){ lineCounter++; pinvFullEditLines.push({id:lineCounter, itemCode:'', qty:1, cost:0, unit:''}); }
 
@@ -4562,7 +4584,7 @@ async function submitPinvFullEdit(invNumber, grnNumber, poNumber){
       lines: valid.map(l=>{
         const it=(items||[]).find(i=>i.code===l.itemCode);
         const factor = it ? (getItemUnitFactor(it, l.unit)||1) : 1;
-        return {item_code:l.itemCode, qty: l.qty*factor, unit_cost: factor ? l.cost/factor : l.cost};
+        return {item_code:l.itemCode, qty: l.qty*factor, unit_cost: factor ? l.cost/factor : l.cost, entry_unit:l.unit||null, entry_factor:factor};
       })
     });
 
@@ -4589,7 +4611,8 @@ function copyPinvToNewInvoice(invNumber){
   dinvLines = (inv.lines||[]).map(l=>{
     lineCounter++;
     const it=(items||[]).find(i=>i.id===l.item_id);
-    const nl={ id:lineCounter, itemCode: it?it.code:'', qty:Number(l.qty)||0, cost:Number(l.gross_unit_cost!=null?l.gross_unit_cost:l.unit_cost)||0, unit: it?it.unit:'' };
+    const ev=lineEntryView(l,it,l.gross_unit_cost!=null?l.gross_unit_cost:l.unit_cost);
+    const nl={ id:lineCounter, itemCode: it?it.code:'', qty:ev.qty, cost:ev.cost, unit: ev.unit };
     if(l.gross_unit_cost!=null){                        // فاتورة بخصم/ضريبة على مستوى السطر
       if(Number(l.discount_pct)>0){ nl.disc=Number(l.discount_pct); nl.dtype='pct'; }
       else if(Number(l.discount_amount)>0){ nl.disc=Number(l.discount_amount); nl.dtype='amt'; }
@@ -4982,9 +5005,8 @@ function onDinvLineChange(id, field, value){
   if(field==='itemCode'){
     const it=items.find(i=>i.code===value);
     if(it){
-      const units=getTemplateUnitsForItem(it);
-      line.unit = units[0] ? units[0].value : (it.unit||'');
-      line.cost = it.default_cost || 0;
+      line.unit = getDefaultPurchaseUnit(it);
+      line.cost = (it.default_cost || 0)*(getItemUnitFactor(it,line.unit)||1);
     } else {
       line.unit='';
     }
@@ -5172,7 +5194,7 @@ async function submitDirectPinv(){
         const it=(items||[]).find(i=>i.code===l.itemCode);
         const factor = it ? (getItemUnitFactor(it, l.unit)||1) : 1;
         const dsc=Number(l.disc)||0;
-        return {item_code:l.itemCode, qty: l.qty*factor, unit_cost: factor ? l.cost/factor : l.cost,
+        return {item_code:l.itemCode, qty: l.qty*factor, unit_cost: factor ? l.cost/factor : l.cost, entry_unit:l.unit||null, entry_factor:factor,
           discount_pct: (l.dtype!=='amt' && dsc>0) ? dsc : 0, discount_amount: (l.dtype==='amt' && dsc>0) ? dsc : 0,
           tax_type_code: (l.tax===undefined ? (tax_type_code||'') : (l.tax||''))};
       })
