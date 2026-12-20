@@ -23,7 +23,9 @@
   var factorOf = function (it, u) { try { var f = Number(window.getItemUnitFactor(it, u)); return f > 0 ? f : 1; } catch (e) { return 1; } };
 
   /* أنسب وحدة للعرض: أكبر وحدة تقسم الكمية بدون كسور (مثلاً 2000 حبة = 20 كرتون) */
-  function bestUnit(it, qtyBase) {
+  function bestUnit(it, qtyBase, line) {
+    if (line && line.entry_unit && Number(line.entry_factor) > 1 && factorOf(it, line.entry_unit) === Number(line.entry_factor))
+      return { value: line.entry_unit, label: line.entry_unit, f: Number(line.entry_factor) };   // الوحدة التي أُدخل بها السطر
     var us = unitsOf(it).map(function (u) { return { value: u.value, label: u.label || u.value, f: factorOf(it, u.value) }; });
     if (!us.length) return { value: (it && it.unit) || '', label: (it && it.unit) || '', f: 1 };
     us.sort(function (a, b) { return b.f - a.f; });
@@ -55,7 +57,7 @@
     var st = STATUS[po.status] || [po.status, '#64748b'];
     var rows = (po.lines || []).map(function (l) {
       var it = items().find(function (i) { return i.id === l.item_id; });
-      var rem = Math.max(0, l.qty - (l.received_qty || 0)); var bu = it ? bestUnit(it, l.qty) : { f: 1, label: '' };
+      var rem = Math.max(0, l.qty - (l.received_qty || 0)); var bu = it ? bestUnit(it, l.qty, l) : { f: 1, label: '' };
       var q = function (v) { return fmt(v / bu.f, 3) + ' ' + esc(bu.label); };
       return '<tr><td>' + esc(it ? it.name : l.item_id) + '</td><td>' + q(l.qty) + '</td><td>' + q(l.received_qty || 0) + '</td><td>' + q(rem) + '</td></tr>';
     }).join('');
@@ -168,7 +170,7 @@
     var rows = (po.lines || []).map(function (l) {
       var it = items().find(function (i) { return i.id === l.item_id; });
       var received = num(l.received_qty), remaining = Math.max(0, num(l.qty) - received);
-      var bu = it ? bestUnit(it, remaining > EPS ? remaining : num(l.qty)) : { value: '', f: 1 };
+      var bu = it ? bestUnit(it, remaining > EPS ? remaining : num(l.qty), l) : { value: '', f: 1 };
       return { extra: false, item: it || null, code: it ? it.code : '', name: it ? it.name : ('صنف ' + l.item_id), ordered: num(l.qty), received: received, remaining: remaining, costBase: num(l.net_unit_price != null ? l.net_unit_price : l.unit_price), unit: bu.value, qty: Number((remaining / bu.f).toFixed(4)) };
     });
     mode = { po: po, rows: rows, reason: '' };
@@ -203,7 +205,7 @@
       grn_date: date, supplier_code: mode.po.supplier_code, po_number: mode.po.po_number,
       reference: (document.getElementById('grnRef').value || '').trim() || null,
       warehouse_id: wh && wh.value ? parseInt(wh.value, 10) : null, exception_reason: reason || null,
-      lines: rows.map(function (r) { return { item_code: r.item.code, qty: Number(rowBase(r).toFixed(4)), unit_cost: Number(r.costBase.toFixed(4)) }; })
+      lines: rows.map(function (r) { return { item_code: r.item.code, qty: Number(rowBase(r).toFixed(4)), unit_cost: Number(r.costBase.toFixed(4)), entry_unit: r.unit || null, entry_factor: factorOf(r.item, r.unit) }; })
     };
     try {
       var res = await api('POST', '/api/grn', body);

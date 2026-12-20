@@ -464,6 +464,8 @@ class PurchaseOrderLine(Base):
         nullable=False
     )
 
+    entry_unit = Column(String(60), nullable=True)
+    entry_factor = Column(Numeric(18, 4), nullable=True)
     qty = Column(Numeric(18,4), nullable=False)
 
     unit_price = Column(

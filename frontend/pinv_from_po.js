@@ -17,8 +17,8 @@
   var grns = function () { return g('grns') || []; };
   var supplierOf = function (code) { return (g('suppliers') || []).find(function (s) { return s.code === code; }) || null; };
 
-  function bestUnit(it, qty) {
-    try { if (window.__poFlow && it) return window.__poFlow.bestUnit(it, qty); } catch (e) { }
+  function bestUnit(it, qty, line) {
+    try { if (window.__poFlow && it) return window.__poFlow.bestUnit(it, qty, line); } catch (e) { }
     return { value: (it && it.unit) || '', label: (it && it.unit) || '', f: 1 };
   }
   async function fetchPOs() {
@@ -126,7 +126,7 @@
     var rows = (grn.lines || []).map(function (l) {
       var it = items().find(function (i) { return i.id === l.item_id; });
       var pl = po ? (po.lines || []).find(function (x) { return x.item_id === l.item_id; }) : null;
-      var bu = it ? bestUnit(it, l.qty) : { f: 1, label: '' };
+      var bu = it ? bestUnit(it, l.qty, l) : { f: 1, label: '' };
       var f = bu.f || 1, unit = esc(bu.label || '');
       var poPrice = pl ? Number(pl.net_unit_price != null ? pl.net_unit_price : pl.unit_price) * f : null, invPrice = Number(l.unit_cost) * f;
       var diff = poPrice ? (invPrice - poPrice) / poPrice : 0, flags = [];

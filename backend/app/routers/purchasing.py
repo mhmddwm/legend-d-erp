@@ -747,9 +747,12 @@ def create_purchase_order(
         total = 0.0
         tax_total = 0.0
         disc_total = 0.0
-        for item_id, qty, unit_price, pct, disc, tcode, rate, tax, net_ex, _d in prepared_lines:
+        for _pi, (item_id, qty, unit_price, pct, disc, tcode, rate, tax, net_ex, _d) in enumerate(prepared_lines):
+            _pl = payload.lines[_pi] if _pi < len(payload.lines) else None
             db.add(
                 PurchaseOrderLine(
+                    entry_unit=getattr(_pl, "entry_unit", None),
+                    entry_factor=getattr(_pl, "entry_factor", None),
                     po_number=purchase_order.po_number,
                     item_id=item_id,
                     qty=qty,

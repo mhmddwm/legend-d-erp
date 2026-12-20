@@ -3133,7 +3133,7 @@ async function deleteSupplier(code){
 function addPoLine(){
   lineCounter++;
   const id=lineCounter;
-  poLines.push({id,itemCode:'',qty:1,price:0,disc:0,dtype:'pct',tax:'__d'});
+  poLines.push({id,itemCode:'',qty:1,price:0,disc:0,dtype:'pct',tax:'__d',unit:''});
   renderPoLines();
 }
 
@@ -3147,10 +3147,16 @@ function onPoLineChange(id,field,value){
   if(!line) return;
   if(field==='qty'||field==='price'||field==='disc') line[field]=Math.max(0,parseFloat(window.latinDigits?latinDigits(value):value)||0);
   else if(field==='dtype'){ line.dtype = line.dtype==='pct' ? 'amt' : 'pct'; line.disc=0; }
+  else if(field==='unit'){
+    const it=items.find(i=>i.code===line.itemCode);
+    const of=it?(getItemUnitFactor(it,line.unit)||1):1, nf=it?(getItemUnitFactor(it,value)||1):1;
+    line.qty=+(line.qty*of/nf).toFixed(4); line.price=+(line.price/of*nf).toFixed(4); line.unit=value;
+  }
   else line[field]=value;
   if(field==='itemCode'){
     const it=items.find(i=>i.code===value);
-    if(it) line.price=it.default_cost||0;
+    if(it){ line.unit=getDefaultPurchaseUnit(it); line.price=+((it.default_cost||0)*(getItemUnitFactor(it,line.unit)||1)).toFixed(4); }
+    else line.unit='';
   }
   renderPoLines();
 }
@@ -3182,6 +3188,7 @@ function renderPoLines(){
   body.innerHTML=poLines.map((l,i)=>`<tr>
     <td><select onchange="onPoLineChange(${l.id},'itemCode',this.value)">${itemOpts.replace(`value="${l.itemCode}"`,`value="${l.itemCode}" selected`)}</select></td>
     <td><input type="text" inputmode="decimal" data-num="1" value="${l.qty}" onchange="onPoLineChange(${l.id},'qty',this.value)"></td>
+    <td>${(()=>{const it=items.find(i=>i.code===l.itemCode); return `<select class="unit-line-select" onchange="onPoLineChange(${l.id},'unit',this.value)" ${it?'':'disabled'}>`+(it?getTemplateUnitsForItem(it).map(u=>`<option value="${String(u.value).replace(/"/g,'&quot;')}" ${String(u.value)===String(l.unit)?'selected':''}>${u.label}</option>`).join(''):'<option value="">-</option>')+'</select>';})()}</td>
     <td><input type="text" inputmode="decimal" data-num="1" value="${l.price}" onchange="onPoLineChange(${l.id},'price',this.value)"></td>
     <td style="white-space:nowrap"><input type="text" inputmode="decimal" data-num="1" style="width:70px" value="${l.disc||''}" placeholder="0" onchange="onPoLineChange(${l.id},'disc',this.value)"><button type="button" class="rm-line" style="min-width:38px" title="تبديل نسبة % / مبلغ" onclick="onPoLineChange(${l.id},'dtype')">${l.dtype==='pct'?'%':'ر.س'}</button></td>
     <td><select onchange="onPoLineChange(${l.id},'tax',this.value)">${taxOpts(l)}</select></td>
@@ -3209,7 +3216,9 @@ async function submitPO(){
       po_date,supplier_code,
       tax_type_code:taxCode, tax_calc_method:(document.getElementById('poTaxMethod')||{}).value||'exclusive',
       lines:valid.map(l=>{
-        const o={item_code:l.itemCode,qty:l.qty,unit_price:l.price};
+        const it=(items||[]).find(i=>i.code===l.itemCode);
+        const f=it?(getItemUnitFactor(it,l.unit)||1):1;
+        const o={item_code:l.itemCode,qty:+(l.qty*f).toFixed(4),unit_price:+(l.price/f).toFixed(6),entry_unit:l.unit||null,entry_factor:f};
         if(l.disc>0){ if(l.dtype==='pct') o.discount_pct=Math.min(l.disc,100); else o.discount_amount=l.disc; }
         if(l.tax!=='__d') o.tax_type_code=l.tax;
         return o;
@@ -3469,8 +3478,8 @@ function onPinvGrnChange(){
   const termsEl=document.getElementById('pinvTerms');
   if(termsEl) termsEl.value = sup ? (sup.payment_terms_days||0) : 0;
   const rows=(grn.lines||[]).map(l=>{
-    const it=items.find(i=>i.id===l.item_id);
-    return `<tr><td>${it?it.code+' — '+it.name:l.item_id}</td><td class="num">${fmt(l.qty)}</td><td class="num">${it?it.unit:'-'}</td><td class="num">${fmt(l.unit_cost)}</td><td class="num">${fmt(l.qty*l.unit_cost)}</td></tr>`;
+    const it=items.find(i=>i.id===l.item_id); const ev=lineEntryView(l,it);
+    return `<tr><td>${it?it.code+' — '+it.name:l.item_id}</td><td class="num">${fmt(ev.qty)}</td><td class="num">${ev.unit||'-'}</td><td class="num">${fmt(ev.cost)}</td><td class="num">${fmt(l.qty*l.unit_cost)}</td></tr>`;
   }).join('');
   wrap.innerHTML=`<table class="line-items"><thead><tr><th>الصنف</th><th>الكمية</th><th>الوحدة</th><th>التكلفة</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table>`;
   if(typeof recalcPinvTotals === 'function') recalcPinvTotals();

@@ -10,6 +10,8 @@ class POLineIn(BaseModel):
     discount_pct: float = Field(default=0, ge=0, le=100)
     discount_amount: float = Field(default=0, ge=0)
     tax_type_code: Optional[str] = None      # None = الافتراضي للأمر، "" = معفى
+    entry_unit: Optional[str] = None         # وحدة الإدخال (كرتون…) للعرض فقط؛ الكمية والسعر بالأساسية
+    entry_factor: Optional[float] = None
 
 
 class PurchaseOrderIn(BaseModel):
@@ -35,6 +37,8 @@ class POLineOut(BaseModel):
     tax_amount: float = 0
     net_amount: Optional[float] = None
     net_unit_price: Optional[float] = None
+    entry_unit: Optional[str] = None
+    entry_factor: Optional[float] = None
 
     class Config:
         from_attributes = True
