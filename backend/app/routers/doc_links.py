@@ -76,6 +76,10 @@ def doc_card(doc_type: str, ref: str, db: Session = Depends(get_db)):
         lk = _entry_link(db, inv.journal_entry_id, "قيد المشتريات")
         if lk:
             links.insert(0, lk)
+        if getattr(inv, "settlement_entry_id", None):
+            lk = _entry_link(db, inv.settlement_entry_id, "قيد تسوية تكلفة المبيعات (تعديل الفاتورة)")
+            if lk:
+                links.insert(1, lk)
         for r in db.query(PurchaseReturn).filter(PurchaseReturn.inv_number == ref).order_by(PurchaseReturn.rt_date).all():
             links.append(_lk("purchase_return", r.rt_number, "مرتجع", r.rt_date, r.status, _f(r.total), group="المرتجعات"))
             lk = _entry_link(db, r.journal_entry_id, f"قيد المرتجع {r.rt_number}")

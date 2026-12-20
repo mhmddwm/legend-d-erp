@@ -174,6 +174,8 @@ app.include_router(
 app.include_router(stocktakes.router, dependencies=PROTECTED)
 from app.routers import app_settings as _app_settings  # noqa: E402
 app.include_router(_app_settings.router, dependencies=PROTECTED)
+from app.routers import purchase_edits as _purchase_edits  # noqa: E402
+app.include_router(_purchase_edits.router, dependencies=PROTECTED)
 from app.routers import doc_links as _doc_links  # noqa: E402
 app.include_router(_doc_links.router, dependencies=PROTECTED)
 from app.routers import health as _health  # noqa: E402

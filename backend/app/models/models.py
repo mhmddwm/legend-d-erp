@@ -585,6 +585,8 @@ class PurchaseInvoice(Base):
 
     # تاريخ الاستلام الفعلي للبضاعة (قد يتأخر عن تاريخ الفاتورة بسبب الشحن)
     received_date = Column(Date, nullable=True)
+    # قيد تسوية تكلفة المبيعات الناتج عن تعديل هذه الفاتورة (قيد واحد مُحدَّث)
+    settlement_entry_id = Column(Integer, nullable=True)
 
     supplier_code = Column(
         String(30),
@@ -1124,3 +1126,26 @@ class PurchaseDocument(Base):
 from app.models.stocktake import Stocktake, StocktakeLine  # noqa: E402,F401  (الهجرة 044)
 from app.models.pos import PosSession, PosSale, PosSaleLine, PosPayment  # noqa: E402,F401  (الهجرة 049)
 from app.models.receipts import PaymentMethod, CustomerReceipt, CustomerReceiptAllocation  # noqa: E402,F401  (الهجرة 050)
+
+
+class PurchaseEditLog(Base):
+    """سجل تعديلات فواتير المشتريات وأثرها على المخزون وتكلفة المبيعات (يغذّي تقرير «تعديلات المشتريات»)."""
+    __tablename__ = "purchase_edit_log"
+
+    id = Column(Integer, primary_key=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    edited_by = Column(String(120))
+    inv_number = Column(String(30), nullable=False, index=True)
+    supplier_code = Column(String(30))
+    inv_date = Column(Date)
+    changes = Column(JSON)                       # {الحقل: [قبل, بعد]}
+    old_total = Column(Numeric(18, 2), default=0)
+    new_total = Column(Numeric(18, 2), default=0)
+    inventory_delta = Column(Numeric(18, 2), default=0)    # فرق قيمة المشتريات المرحّلة للمخزون (قبل الضريبة)
+    cogs_delta = Column(Numeric(18, 2), default=0)         # فرق تكلفة المبيعات اللاحقة
+    settlement_entry_id = Column(Integer)
+    settlement_date = Column(Date)
+    requested_date = Column(Date)
+    moved_by_lock = Column(Boolean, default=False)
+    affected = Column(JSON)                      # تفاصيل الأصناف والمبيعات المتأثرة
+    reason = Column(String(300))

@@ -13,6 +13,8 @@ from app.core.grn_rules import (
 )
 from app.core.permissions import has_permission
 from app.core import purchase_settings as pset
+from app.core import accounting_lock as acclock
+from app.core import cost_replay as costreplay
 from app.core.security import get_current_user, require_permission, user_permissions
 from app.database import get_db
 from app.models.models import (
@@ -23,6 +25,9 @@ from app.models.models import (
     Item,
     JournalEntry,
     JournalEntryLine,
+    PurchaseEditLog,
+    DeliveryNoteLine,
+    SalesInvoiceLine,
     PurchaseInvoice,
     PurchaseInvoiceLine,
     PurchaseOrder,
@@ -136,7 +141,7 @@ def _diff(before: dict, after: dict):
     return b, a
 
 
-def _check_supplier_invoice_policy(db: Session, ps: dict, supplier_code: str, supplier_inv_number) -> None:
+def _check_supplier_invoice_policy(db: Session, ps: dict, supplier_code: str, supplier_inv_number, exclude_inv=None) -> None:
     """رقم فاتورة المورد: إلزامي؟ وهل يُمنع تكراره لنفس المورد؟ (حسب سياسة المشتريات)."""
     sinv = (supplier_inv_number or "").strip()
     if ps["requireSupplierInvoiceNo"] and not sinv:
@@ -146,6 +151,7 @@ def _check_supplier_invoice_policy(db: Session, ps: dict, supplier_code: str, su
             PurchaseInvoice.supplier_code == supplier_code,
             PurchaseInvoice.supplier_inv_number == sinv,
             PurchaseInvoice.status != "cancelled",
+            PurchaseInvoice.inv_number != (exclude_inv or ""),
         ).first()
         if dup:
             raise HTTPException(400, f"رقم فاتورة المورد {sinv} مسجّل سابقاً لنفس المورد (الفاتورة {dup.inv_number}) — سياسة المشتريات تمنع التكرار")
@@ -491,6 +497,22 @@ def _user_label(user) -> str:
 def _purge_enabled() -> bool:
     """الحذف النهائي للمستندات الملغاة (لبيئات التجربة فقط): يُفعَّل بالمتغير ALLOW_PURGE_CANCELLED=true."""
     return os.getenv("ALLOW_PURGE_CANCELLED", "").strip().lower() in ("1", "true", "yes")
+
+
+def _adopt_entry(db: Session, entry, reuse_entry_id=None):
+    """يُسجّل رأس القيد: إما قيد جديد، أو (عند التعديل) يعيد استخدام القيد القائم بنفس رقمه بعد مسح أسطره."""
+    if reuse_entry_id:
+        old = db.query(JournalEntry).filter(JournalEntry.id == reuse_entry_id).first()
+        if old:
+            for k in ("entry_date", "description", "source_type", "source_ref", "invoice_number", "supplier_code",
+                      "status", "cost_center_code", "total_amount"):
+                setattr(old, k, getattr(entry, k))
+            db.query(JournalEntryLine).filter(JournalEntryLine.entry_id == old.id).delete()
+            db.flush()
+            return old
+    db.add(entry)
+    db.flush()
+    return entry
 
 
 def _drop_cancelled_entry(db: Session, entry_id) -> None:
@@ -939,6 +961,7 @@ def _create_grn_core(
     post_journal: bool = True,
     current_user=None,
     commit: bool = True,
+    existing=None,
 ):
     """المنطق الفعلي لإنشاء إذن استلام. post_journal=True يرحّل قيد
     الاستلام التلقائي (مدين المخزون / دائن بضاعة مستلمة غير مفوترة).
@@ -947,7 +970,8 @@ def _create_grn_core(
     (يحدثان بنفس اللحظة)، فيُكتفى بقيد الفاتورة المباشر بخطوة واحدة."""
     # تكرار الصنف في أكثر من سطر مسموح (مثلاً كمية مجانية بتكلفة صفر) إلا إذا كان الإذن مرتبطاً بأمر شراء
     _ps = pset.get_settings(db)
-    pset.check_doc_date(_ps, payload.grn_date, "إذن الاستلام")
+    if existing is None or existing.grn_date != payload.grn_date:
+        pset.check_doc_date(_ps, payload.grn_date, "إذن الاستلام")
     _validate_lines(payload.lines, "إذن الاستلام", allow_duplicates=(not payload.po_number) and _ps["allowDuplicateLines"])
 
     supplier = (
@@ -1020,8 +1044,7 @@ def _create_grn_core(
     warehouse, location = _resolve_warehouse_and_location(db, payload.warehouse_id, payload.location_id)
 
     try:
-        grn = GoodsReceipt(
-            grn_number=_next_document_number(db, GoodsReceipt, "grn_number", "GRN"),
+        _grn_kw = dict(
             grn_date=payload.grn_date,
             supplier_code=payload.supplier_code,
             po_number=payload.po_number,
@@ -1031,6 +1054,12 @@ def _create_grn_core(
             total=0,
             invoice_status="not_invoiced",
         )
+        if existing is not None:          # تعديل في المكان: نفس رقم الإذن
+            grn = existing
+            for _k, _v in _grn_kw.items():
+                setattr(grn, _k, _v)
+        else:
+            grn = GoodsReceipt(grn_number=_next_document_number(db, GoodsReceipt, "grn_number", "GRN"), **_grn_kw)
         if rules and rules["exceptions"]:
             grn.exception_notes = _exception_notes(rules, payload.exception_reason)
             grn.exceptions_approved_by = _user_label(current_user)
@@ -1496,6 +1525,7 @@ def _post_purchase_invoice_journal(
     tax_parts=None,
     discount_parts=None,
     adjustment: float = 0.0,
+    reuse_entry_id=None,
 ):
     """يرحّل القيد المحاسبي التلقائي لفاتورة المشتريات.
 
@@ -1577,8 +1607,7 @@ def _post_purchase_invoice_journal(
         cost_center_code=invoice.cost_center_code,
         total_amount=total,
     )
-    db.add(entry)
-    db.flush()
+    entry = _adopt_entry(db, entry, reuse_entry_id)
 
     main_account_code = grni_account.code if use_grni else inventory_account.code
     main_desc = (
@@ -1774,7 +1803,7 @@ def create_purchase_invoice(
     return _create_purchase_invoice_core(payload, db, actor, current_user)
 
 
-def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=None, direct=False):
+def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=None, direct=False, existing=None, commit=True):
     """line_meta (اختياري، للفاتورة المباشرة): قائمة بنفس ترتيب أسطر الاستلام، لكل سطر:
     gross_unit_cost, discount_pct, discount_amount, tax_type, tax_rate, tax_amount, subtotal
     — فتُحسب الفاتورة من الأسطر (خصم وضريبة لكل سطر) بدل ضريبة واحدة على الفاتورة."""
@@ -1796,8 +1825,10 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
         raise HTTPException(status_code=400, detail="إذن رصيد افتتاحي لا يُفوتر")
 
     _ps = pset.get_settings(db)
-    pset.check_doc_date(_ps, payload.inv_date, "الفاتورة")
-    _check_supplier_invoice_policy(db, _ps, grn.supplier_code, payload.supplier_inv_number)
+    if existing is None or existing.inv_date != payload.inv_date:
+        pset.check_doc_date(_ps, payload.inv_date, "الفاتورة")
+    _check_supplier_invoice_policy(db, _ps, grn.supplier_code, payload.supplier_inv_number,
+                                   exclude_inv=(existing.inv_number if existing is not None else None))
 
     if grn.invoice_status == "invoiced":
         raise HTTPException(
@@ -1841,8 +1872,7 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
         payment_terms_days = (supplier.payment_terms_days or 0) if supplier else 0
 
     try:
-        invoice = PurchaseInvoice(
-            inv_number=_next_document_number(db, PurchaseInvoice, "inv_number", "INV"),
+        _inv_kw = dict(
             inv_date=payload.inv_date,
             received_date=payload.received_date or (payload.inv_date if direct else grn.grn_date),
             grn_number=grn.grn_number,
@@ -1852,9 +1882,21 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
             cost_center_code=payload.cost_center_code,
             total=0,
             status="posted",
-            created_by=(_user_label(current_user) if current_user is not None and hasattr(current_user, "username") else actor),
         )
-        db.add(invoice)
+        _who_now = _user_label(current_user) if current_user is not None and hasattr(current_user, "username") else actor
+        if existing is not None:          # تعديل في المكان: نفس رقم الفاتورة (يبقى منشئها الأصلي)
+            invoice = existing
+            for _k, _v in _inv_kw.items():
+                setattr(invoice, _k, _v)
+            for _k in ("match_diff", "match_notes", "match_approved_by", "supplier_total"):
+                setattr(invoice, _k, None)
+            invoice.updated_by = _who_now
+        else:
+            invoice = PurchaseInvoice(
+                inv_number=_next_document_number(db, PurchaseInvoice, "inv_number", "INV"),
+                created_by=_who_now, **_inv_kw,
+            )
+            db.add(invoice)
         db.flush()
 
         total = 0.0
@@ -1965,9 +2007,11 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
             invoice.match_status = "unchecked"
         grn.invoice_status = "invoiced"
 
-        _post_purchase_invoice_journal(db, invoice, grn, subtotal, tax_amount, total, tax_type, tax_parts, disc_parts, adjustment)
+        _post_purchase_invoice_journal(db, invoice, grn, subtotal, tax_amount, total, tax_type, tax_parts, disc_parts, adjustment,
+                                       reuse_entry_id=(invoice.journal_entry_id if existing is not None else None))
 
-        _audit(
+        if existing is None:
+          _audit(
             db, "purchase_invoice", invoice.inv_number, "created", current_user,
             f"إنشاء الفاتورة {'المباشرة ' if direct else ''}على الاستلام {grn.grn_number} — الإجمالي {total:,.2f}{match_note}",
             after={"المورد": invoice.supplier_code, "الإجمالي قبل الخصم": float(invoice.gross_total or 0),
@@ -1981,8 +2025,11 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
             fallback_actor=actor,
         )
 
-        db.commit()
-        db.refresh(invoice)
+        if commit:
+            db.commit()
+            db.refresh(invoice)
+        else:
+            db.flush()
         return invoice
 
     except HTTPException:
@@ -2078,30 +2125,16 @@ def _price_direct_lines(db: Session, payload):
     return meta, grn_lines
 
 
-@pinv_router.post(
-    "/direct",
-    response_model=PurchaseInvoiceOut,
-    status_code=201,
-)
-def create_direct_purchase_invoice(
-    payload: DirectPurchaseInvoiceIn,
-    db: Session = Depends(get_db),
-    actor: Optional[str] = Query(None, description="اسم مستخدم النظام الذي نفّذ العملية (لسجل النشاط)"),
-    current_user=Depends(get_current_user),
-):
-    """
-    إنشاء فاتورة مشتريات مباشرة دون المرور يدوياً بدورة الشراء الكاملة
-    (طلب شراء ← عرض سعر ← أمر شراء ← استلام). يُنشئ الخادم إذن استلام
-    مرتبط تلقائياً في الخلفية بنفس بيانات الفاتورة، حتى يبقى المخزون
-    والتكلفة المتوسطة للأصناف والقيود المحاسبية اللاحقة صحيحة ومتتبَّعة
-    تماماً كما لو تم إدخالها يدوياً، ثم يُرحّل الفاتورة على هذا الإذن
-    فوراً في نفس العملية.
-    """
+
+def _direct_invoice_core(payload, db, actor, current_user, commit=True, existing_inv=None, existing_grn=None, skip_policy=False):
+    """منطق الفاتورة المباشرة: إذن استلام تلقائي + فاتورة + قيد. مع existing_* يُعدَّل نفس الإذن/الفاتورة (تعديل في المكان)."""
     _ps = pset.get_settings(db)
     if not _ps["directInvoiceEnabled"]:
         raise HTTPException(400, "الفاتورة المباشرة معطّلة في سياسة المشتريات")
-    pset.check_doc_date(_ps, payload.inv_date, "الفاتورة")
-    _check_supplier_invoice_policy(db, _ps, payload.supplier_code, payload.supplier_inv_number)
+    if not skip_policy:
+        pset.check_doc_date(_ps, payload.inv_date, "الفاتورة")
+    _check_supplier_invoice_policy(db, _ps, payload.supplier_code, payload.supplier_inv_number,
+                                   exclude_inv=(existing_inv.inv_number if existing_inv is not None else None))
     if not _ps["allowZeroCostLines"]:
         _z = [l.item_code for l in payload.lines if _to_float(getattr(l, "unit_cost", 0)) <= 0]
         if _z:
@@ -2121,7 +2154,7 @@ def create_direct_purchase_invoice(
     # اللحظة (بدون فجوة زمنية حقيقية)، فيُكتفى بقيد الفاتورة المباشر
     # بخطوة واحدة (مدين المخزون مباشرة / دائن المورد) بدل المرور بحساب
     # "بضاعة مستلمة غير مفوترة" الذي يُفتح ويُقفل بلا فائدة في نفس اللحظة.
-    grn = _create_grn_core(grn_payload, db, post_journal=False, commit=False)
+    grn = _create_grn_core(grn_payload, db, post_journal=False, commit=False, existing=existing_grn)
 
     inv_payload = PurchaseInvoiceIn(
         inv_date=payload.inv_date,
@@ -2137,10 +2170,126 @@ def create_direct_purchase_invoice(
         invoice_discount_pct=payload.invoice_discount_pct,
         invoice_discount_amount=payload.invoice_discount_amount,
     )
-    return _create_purchase_invoice_core(inv_payload, db, actor, current_user, line_meta, direct=True)
+    return _create_purchase_invoice_core(inv_payload, db, actor, current_user, line_meta, direct=True, existing=existing_inv, commit=commit)
 
 
-@pinv_router.post("/{inv_number}/direct-edit", response_model=PurchaseInvoiceOut, status_code=201)
+@pinv_router.post(
+    "/direct",
+    response_model=PurchaseInvoiceOut,
+    status_code=201,
+)
+def create_direct_purchase_invoice(
+    payload: DirectPurchaseInvoiceIn,
+    db: Session = Depends(get_db),
+    actor: Optional[str] = Query(None, description="اسم مستخدم النظام الذي نفّذ العملية (لسجل النشاط)"),
+    current_user=Depends(get_current_user),
+):
+    """
+    إنشاء فاتورة مشتريات مباشرة دون المرور يدوياً بدورة الشراء الكاملة
+    (طلب شراء ← عرض سعر ← أمر شراء ← استلام). يُنشئ الخادم إذن استلام
+    مرتبط تلقائياً في الخلفية بنفس بيانات الفاتورة، حتى يبقى المخزون
+    والتكلفة المتوسطة للأصناف والقيود المحاسبية اللاحقة صحيحة ومتتبَّعة
+    تماماً كما لو تم إدخالها يدوياً، ثم يُرحّل الفاتورة على هذا الإذن
+    فوراً في نفس العملية.
+    """
+    return _direct_invoice_core(payload, db, actor, current_user)
+
+
+def _inv_item_agg(db: Session, inv_number: str, item_id: int):
+    """تجميع أسطر الفاتورة لصنف واحد (قد يتكرر): (الكمية, متوسط التكلفة الصافية, نسبة الضريبة, كود الضريبة)."""
+    rows = db.query(PurchaseInvoiceLine).filter(
+        PurchaseInvoiceLine.inv_number == inv_number, PurchaseInvoiceLine.item_id == item_id).all()
+    if not rows:
+        return None
+    tq = sum(_to_float(r.qty) for r in rows)
+    tv = sum(_to_float(r.qty) * _to_float(r.unit_cost) for r in rows)
+    tt = sum(_to_float(getattr(r, "tax_amount", 0) or 0) for r in rows)
+    types = {r.tax_type_code for r in rows if getattr(r, "tax_type_code", None)}
+    return (tq, (tv / tq) if tq else 0.0, (tt / tv) if tv else 0.0, (next(iter(types)) if len(types) == 1 else None))
+
+
+def _recompute_return(db: Session, rt: PurchaseReturn, invoice: PurchaseInvoice):
+    """يعيد تسعير مرتجع قائم على سعر الفاتورة الجديد (الكميات كما هي): أسطر + حركة المخزون + الإجماليات + القيد (في مكانه)."""
+    rlines = db.query(PurchaseReturnLine).filter(PurchaseReturnLine.rt_number == rt.rt_number).all()
+    prepared = []
+    subtotal = 0.0
+    for rl in rlines:
+        agg = _inv_item_agg(db, invoice.inv_number, rl.item_id)
+        if not agg:
+            raise HTTPException(400, "صنف مرتجع غير موجود في الفاتورة المعدّلة")
+        _tq, cost, rate, tcode = agg
+        rl.unit_cost = cost
+        for mv in db.query(StockMove).filter(StockMove.item_id == rl.item_id,
+                                             StockMove.reference == f"PRT-{rt.rt_number}").all():
+            mv.unit_cost = cost
+        q = _to_float(rl.qty)
+        subtotal += q * cost
+        prepared.append((q, cost, rate, tcode))
+    tax_type, tax_amount, tax_parts = None, 0.0, None
+    if any(p[2] for p in prepared):
+        by = {}
+        for q, c, r, tc in prepared:
+            if r and tc:
+                by[tc] = by.get(tc, 0.0) + q * c * r
+        tmap = {t.code: t for t in db.query(TaxType).filter(TaxType.code.in_(list(by))).all()} if by else {}
+        tax_parts = [(tmap[c], round(a, 2)) for c, a in by.items() if c in tmap]
+        tax_amount = round(sum(a for _, a in tax_parts), 2)
+        tax_type = max(tax_parts, key=lambda x: x[1])[0] if tax_parts else None
+    elif invoice.tax_type_code and _to_float(invoice.subtotal) > 0:
+        tax_type = db.query(TaxType).filter(TaxType.code == invoice.tax_type_code).first()
+        tax_amount = round(subtotal * (_to_float(invoice.tax_amount) / _to_float(invoice.subtotal)), 2)
+    old_total = _to_float(rt.total)
+    rt.subtotal = round(subtotal, 2)
+    rt.tax_type_code = tax_type.code if tax_type else None
+    rt.tax_amount = tax_amount
+    rt.total = round(subtotal + tax_amount, 2)
+    _post_purchase_return_journal(db, rt, rt.subtotal, tax_amount, rt.total, tax_type, tax_parts,
+                                  reuse_entry_id=rt.journal_entry_id)
+    return old_total, _to_float(rt.total)
+
+
+def _upsert_settlement_entry(db: Session, inv: PurchaseInvoice, net: float, wanted_date, who: str):
+    """قيد تسوية تكلفة المبيعات الناتج عن تعديل الفاتورة: مدين تكلفة المبيعات / دائن المخزون (يُعكس إن كان الصافي سالباً).
+    قيد واحد لكل فاتورة يُحدَّث ولا يتراكم. تاريخه تاريخ الفاتورة، أو أول يوم مفتوح إن كانت الفترة مقفلة.
+    يعيد (entry, date, moved_by_lock)."""
+    entry = db.query(JournalEntry).filter(JournalEntry.id == inv.settlement_entry_id).first() if inv.settlement_entry_id else None
+    if abs(net) < 0.005:
+        if entry:
+            db.query(JournalEntryLine).filter(JournalEntryLine.entry_id == entry.id).delete()
+            db.delete(entry)
+            inv.settlement_entry_id = None
+        return None, None, False
+    lock = acclock.get_lock(db)
+    moved = False
+    if entry:
+        d = entry.entry_date            # التاريخ القائم يبقى (قد عدّله المستخدم يدوياً)
+    else:
+        d = wanted_date
+        if lock and d <= lock:
+            d, moved = acclock.first_open_day(lock), True
+    cogs_code = get_default_account(db, "cogs")
+    inv_code = get_default_account(db, "inventory", "123")
+    amt = round(abs(net), 2)
+    desc = f"تسوية تكلفة مبيعات — تعديل فاتورة المشتريات {inv.inv_number}"
+    if not entry:
+        entry = JournalEntry(entry_date=d, description=desc, source_type="purchase_edit", source_ref=inv.inv_number,
+                             invoice_number=inv.inv_number, supplier_code=inv.supplier_code, status="posted",
+                             total_amount=amt)
+        db.add(entry)
+        db.flush()
+        inv.settlement_entry_id = entry.id
+    else:
+        entry.total_amount = amt
+        entry.status = "posted"
+        db.query(JournalEntryLine).filter(JournalEntryLine.entry_id == entry.id).delete()
+    dr, cr = (cogs_code, inv_code) if net > 0 else (inv_code, cogs_code)
+    db.add(JournalEntryLine(entry_id=entry.id, line_no=1, account_code=dr, debit=amt, credit=0, line_description=desc))
+    db.add(JournalEntryLine(entry_id=entry.id, line_no=2, account_code=cr, debit=0, credit=amt, line_description=desc))
+    db.flush()
+    return entry, d, moved
+
+
+@pinv_router.post("/{inv_number}/direct-edit", response_model=PurchaseInvoiceOut, status_code=200)
 def edit_direct_purchase_invoice(
     inv_number: str,
     payload: DirectPurchaseInvoiceIn,
@@ -2148,10 +2297,10 @@ def edit_direct_purchase_invoice(
     actor: Optional[str] = Query(None),
     current_user=Depends(require_permission("purchasing", "delete")),
 ):
-    """تعديل كامل لفاتورة مباشرة (بدون أمر شراء) في عملية واحدة ذرّية:
-    تُلغى الفاتورة القديمة وإذنها التلقائي (يُعكس المخزون والتكلفة) ثم تُنشأ فاتورة جديدة بالبيانات المعدّلة
-    (بما فيها خصم/ضريبة السطر وخصم الفاتورة والتسوية). عند أي خطأ لا يتغير شيء.
-    مرفوض: ملغاة، عليها مدفوعات أو مرتجع فعّال، أو مبنية على أمر شراء."""
+    """تعديل كامل لفاتورة مباشرة (بدون أمر شراء) **في مكانها**: نفس رقم الفاتورة والإذن والقيد، بلا فواتير ملغاة.
+    المخزون يُعاد حسابه بالتاريخ: يُعاد تشغيل حركات كل صنف بترتيبها فيتغير المتوسط والأرصدة من تاريخ الفاتورة،
+    وتُسوّى تكلفة المبيعات اللاحقة بقيد تسوية واحد، والمرتجعات تُعاد على سعر الفاتورة الجديد.
+    السداد لا يمنع التعديل (الزيادة تبقى رصيداً للمورد). عند أي خطأ لا يتغير شيء."""
     old = db.query(PurchaseInvoice).filter(PurchaseInvoice.inv_number == inv_number).first()
     if not old:
         raise HTTPException(404, f"فاتورة المشتريات {inv_number} غير موجودة")
@@ -2161,43 +2310,154 @@ def edit_direct_purchase_invoice(
     if not grn:
         raise HTTPException(400, "تعذّر العثور على إذن الاستلام المرتبط")
     if grn.po_number:
-        raise HTTPException(400, f"الفاتورة مبنية على أمر الشراء {grn.po_number}: ألغِ الفاتورة ثم أعد فوترة الاستلام بالخصم الجديد")
+        raise HTTPException(400, f"الفاتورة مبنية على أمر الشراء {grn.po_number}: ألغِ الفاتورة ثم أعد الفوترة")
     others = db.query(PurchaseInvoice.inv_number).filter(
         PurchaseInvoice.grn_number == grn.grn_number, PurchaseInvoice.status != "cancelled",
         PurchaseInvoice.inv_number != old.inv_number).first()
     if others:
         raise HTTPException(400, f"إذن الاستلام مرتبط بفاتورة أخرى ({others[0]})")
-    paid = _invoice_paid_amount(db, old.inv_number)
-    if paid > 0.005:
-        raise HTTPException(400, f"لا يمكن التعديل: عليها مدفوعات بقيمة {paid:,.2f}. ألغِ الدفعات أولاً")
-    ret = db.query(PurchaseReturn.rt_number).filter(PurchaseReturn.inv_number == old.inv_number, PurchaseReturn.status != "cancelled").first()
-    if ret:
-        raise HTTPException(400, f"لا يمكن التعديل: عليها مرتجع فعّال ({ret[0]}). ألغِ المرتجع أولاً")
+
     who = _who(current_user, actor)
-    old_total = float(old.total or 0)
+    old_lines = db.query(GoodsReceiptLine).filter(GoodsReceiptLine.grn_number == grn.grn_number).all()
+    old_by_item = {}
+    for gl in old_lines:
+        old_by_item[gl.item_id] = old_by_item.get(gl.item_id, 0.0) + _to_float(gl.qty)
+    codes = [l.item_code for l in payload.lines]
+    new_items = {i.code: i for i in db.query(Item).filter(Item.code.in_(codes)).all()}
+    for c in codes:
+        if c not in new_items:
+            raise HTTPException(404, f"الصنف {c} غير موجود")
+    new_by_item = {}
+    for l in payload.lines:
+        iid = new_items[l.item_code].id
+        new_by_item[iid] = new_by_item.get(iid, 0.0) + _to_float(l.qty)
+    # المرتجعات الفعّالة: لا يجوز أن تقل كمية الفاتورة الجديدة عمّا رُجِّع فعلاً
+    active_returns = db.query(PurchaseReturn).filter(
+        PurchaseReturn.inv_number == old.inv_number, PurchaseReturn.status != "cancelled").all()
+    returned = {}
+    for rt in active_returns:
+        for rl in db.query(PurchaseReturnLine).filter(PurchaseReturnLine.rt_number == rt.rt_number).all():
+            returned[rl.item_id] = returned.get(rl.item_id, 0.0) + _to_float(rl.qty)
+    for iid, rq in returned.items():
+        if new_by_item.get(iid, 0.0) + 1e-6 < rq:
+            nm = db.query(Item.code).filter(Item.id == iid).scalar()
+            raise HTTPException(400, f"كمية الصنف {nm} في التعديل أقل من المرتجع فعلياً ({rq:g}). ألغِ المرتجع أولاً أو أبقِ الكمية ≥ {rq:g}")
+
+    affected_ids = set(old_by_item) | set(new_by_item)
+    old_sim = costreplay.simulate(db, affected_ids)
+    for iid in affected_ids:
+        it = db.query(Item).filter(Item.id == iid).first()
+        if abs(old_sim[iid]["final_qty"] - _to_float(it.qty)) > 0.0005:
+            raise HTTPException(400, (
+                f"تعذّر التعديل الآمن: حركات الصنف {it.code} لا تطابق رصيده الحالي "
+                f"(الحركات {old_sim[iid]['final_qty']:g} ≠ الرصيد {_to_float(it.qty):g}). "
+                "شغّل «فحص السلامة» وسوِّ الفرق أولاً."))
+
+    before = {
+        "تاريخ الفاتورة": str(old.inv_date), "الاستلام الفعلي": str(old.received_date),
+        "رقم فاتورة المورد": old.supplier_inv_number or "", "المورد": old.supplier_code,
+        "الإجمالي": _to_float(old.total),
+        "الأصناف": {db.query(Item.code).filter(Item.id == i).scalar(): q for i, q in old_by_item.items()},
+    }
+    old_total = _to_float(old.total)
+    old_subtotal = _to_float(old.subtotal)
+    stored_avg = {iid: _to_float(db.query(Item.avg_cost).filter(Item.id == iid).scalar()) for iid in affected_ids}
     try:
-        old.status = "cancelled"
-        old.updated_by = who
-        if old.journal_entry_id:
-            entry = db.query(JournalEntry).filter(JournalEntry.id == old.journal_entry_id).first()
-            if entry and entry.status == "posted":
-                entry.status = "cancelled"
+        # 1) إزالة أثر الاستلام القديم (كمية المخزن + حركاته + الأسطر) دون المساس بالمتوسط — يُعاد حسابه بالإعادة
+        for iid, q in old_by_item.items():
+            it = db.query(Item).filter(Item.id == iid).first()
+            it.qty = _to_float(it.qty) - q
+            if grn.warehouse_id:
+                _adjust_warehouse_stock(db, iid, grn.warehouse_id, grn.location_id, -q, _to_float(it.avg_cost), allow_negative=True)
+        db.query(StockMove).filter(StockMove.reference == f"GRN-{grn.grn_number}").delete(synchronize_session=False)
+        db.query(GoodsReceiptLine).filter(GoodsReceiptLine.grn_number == grn.grn_number).delete(synchronize_session=False)
+        db.query(PurchaseInvoiceLine).filter(PurchaseInvoiceLine.inv_number == old.inv_number).delete(synchronize_session=False)
         grn.invoice_status = "not_invoiced"
-        _cancel_grn_effects(db, grn, current_user)
         db.flush()
-        if not payload.reference:
-            payload.reference = f"تعديل كامل للفاتورة {old.inv_number}"
-        new_inv = create_direct_purchase_invoice(payload, db, actor, current_user)
-        _audit(db, "purchase_invoice", old.inv_number, "edited", current_user,
-               f"تعديل كامل: أُلغيت واستُبدلت بالفاتورة {new_inv.inv_number}",
-               before={"الحالة": "posted", "الإجمالي": old_total}, after={"الحالة": "cancelled", "الفاتورة البديلة": new_inv.inv_number, "الإجمالي الجديد": float(new_inv.total or 0)},
-               links=[{"type": "purchase_invoice", "ref": new_inv.inv_number}], fallback_actor=actor)
-        _audit(db, "purchase_invoice", new_inv.inv_number, "edited", current_user,
-               f"أُنشئت بالتعديل الكامل للفاتورة {old.inv_number}",
-               links=[{"type": "purchase_invoice", "ref": old.inv_number}], fallback_actor=actor)
+
+        # 2) إعادة الإنشاء بنفس الأرقام والقيد
+        same_date = (old.inv_date == payload.inv_date)
+        inv = _direct_invoice_core(payload, db, actor, current_user, commit=False, existing_inv=old,
+                                   existing_grn=grn, skip_policy=same_date)
+        db.flush()
+
+        # 3) إعادة تشغيل الحركات بالتاريخ
+        new_sim = costreplay.simulate(db, affected_ids)
+        cogs_delta = 0.0
+        affected = []
+        sales_hits = []
+        for iid in affected_ids:
+            it = db.query(Item).filter(Item.id == iid).first()
+            ns, os_ = new_sim[iid], old_sim[iid]
+            if abs(ns["final_qty"] - _to_float(it.qty)) > 0.0005:
+                raise HTTPException(400, f"تعذّرت إعادة حساب الصنف {it.code}: اختلاف في الكمية بعد التعديل — لم يُحفظ شيء")
+            old_avg = stored_avg[iid]
+            item_cogs = 0.0
+            for mv in db.query(StockMove).filter(StockMove.item_id == iid).all():
+                n = ns["moves"].get(mv.id)
+                if not n:
+                    continue
+                if n["type"] in costreplay.AT_AVG_OUT and mv.id in os_["moves"]:
+                    d = n["cost"] - os_["moves"][mv.id]["cost"]
+                    if abs(d) > 1e-9:
+                        mv.unit_cost = _to_float(mv.unit_cost) + d
+                        amt = abs(_to_float(mv.qty)) * d
+                        item_cogs += amt
+                        ref = mv.reference or ""
+                        if ref.startswith("SINV-"):
+                            for sl in db.query(SalesInvoiceLine).filter(SalesInvoiceLine.inv_number == ref[5:], SalesInvoiceLine.item_id == iid).all():
+                                sl.unit_cost = _to_float(sl.unit_cost) + d
+                        elif ref.startswith("DN-"):
+                            for dl in db.query(DeliveryNoteLine).filter(DeliveryNoteLine.dn_number == ref[3:], DeliveryNoteLine.item_id == iid).all():
+                                dl.unit_cost = _to_float(dl.unit_cost) + d
+                        sales_hits.append({"ref": ref, "item": it.code, "qty": abs(_to_float(mv.qty)),
+                                           "old_cost": round(_to_float(mv.unit_cost) - d, 4),
+                                           "new_cost": round(_to_float(mv.unit_cost), 4), "delta": round(amt, 2)})
+                mv.balance_after = n["balance"]
+            new_avg = max(0.0, old_avg + (ns["final_avg"] - os_["final_avg"]))
+            it.avg_cost = new_avg
+            db.query(WarehouseStock).filter(WarehouseStock.item_id == iid).update({WarehouseStock.avg_cost: new_avg}, synchronize_session=False)
+            cogs_delta += item_cogs
+            affected.append({"item": it.code, "qty": _to_float(it.qty), "old_avg": round(old_avg, 4),
+                             "new_avg": round(new_avg, 4), "cogs_delta": round(item_cogs, 2)})
+        cogs_delta = round(cogs_delta, 2)
+
+        # 4) المرتجعات الفعّالة على سعر الفاتورة الجديد
+        rt_changes = []
+        for rt in active_returns:
+            o, n = _recompute_return(db, rt, inv)
+            rt_changes.append({"rt": rt.rt_number, "old_total": round(o, 2), "new_total": round(n, 2)})
+
+        # 5) قيد التسوية (قيد واحد لكل فاتورة يُحدَّث)
+        prior = db.query(func.coalesce(func.sum(PurchaseEditLog.cogs_delta), 0)).filter(PurchaseEditLog.inv_number == inv.inv_number).scalar()
+        net = round(_to_float(prior) + cogs_delta, 2)
+        entry, sdate, moved = _upsert_settlement_entry(db, inv, net, inv.inv_date, who)
+
+        after = {
+            "تاريخ الفاتورة": str(inv.inv_date), "الاستلام الفعلي": str(inv.received_date),
+            "رقم فاتورة المورد": inv.supplier_inv_number or "", "المورد": inv.supplier_code,
+            "الإجمالي": _to_float(inv.total),
+            "الأصناف": {db.query(Item.code).filter(Item.id == i).scalar(): q for i, q in new_by_item.items()},
+        }
+        changes = {k: [before[k], after[k]] for k in after if str(before[k]) != str(after[k])}
+        log = PurchaseEditLog(
+            edited_by=who, inv_number=inv.inv_number, supplier_code=inv.supplier_code, inv_date=inv.inv_date,
+            changes=changes, old_total=old_total, new_total=_to_float(inv.total),
+            inventory_delta=round(_to_float(inv.subtotal) - old_subtotal, 2), cogs_delta=cogs_delta,
+            settlement_entry_id=(entry.id if entry else None), settlement_date=sdate,
+            requested_date=inv.inv_date, moved_by_lock=moved,
+            affected={"items": affected, "sales": sales_hits, "returns": rt_changes},
+        )
+        db.add(log)
+        links = [{"type": "journal_entry", "ref": str(inv.journal_entry_id)}]
+        if entry:
+            links.append({"type": "journal_entry", "ref": str(entry.id)})
+        _audit(db, "purchase_invoice", inv.inv_number, "edited", current_user,
+               "تعديل الفاتورة في مكانها" + (f" — أثر على تكلفة المبيعات {cogs_delta:+,.2f}" if abs(cogs_delta) >= 0.005 else ""),
+               before=before, after=after, links=links, fallback_actor=actor)
         db.commit()
-        db.refresh(new_inv)
-        return new_inv
+        db.refresh(inv)
+        return inv
     except HTTPException:
         db.rollback()
         raise
@@ -2395,6 +2655,7 @@ def _post_purchase_return_journal(
     total: float,
     tax_type,
     tax_parts=None,
+    reuse_entry_id=None,
 ):
     """يرحّل القيد المحاسبي التلقائي لمرتجع المشتريات — عكس تناسبي لقيد
     الفاتورة الأصلية: مدين حساب المورد (تخفيض ما هو مستحق له) / دائن
@@ -2441,8 +2702,7 @@ def _post_purchase_return_journal(
         status="posted",
         total_amount=total,
     )
-    db.add(entry)
-    db.flush()
+    entry = _adopt_entry(db, entry, reuse_entry_id)
 
     line_no = 1
     db.add(JournalEntryLine(

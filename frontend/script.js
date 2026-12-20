@@ -5119,7 +5119,7 @@ function resetDirectInvoiceForm(){
 window.resetDirectInvoiceForm = resetDirectInvoiceForm;
 
 // تعديل فاتورة مباشرة: يفتح نموذج الفاتورة المباشرة معبّأً بكل بياناتها (بما فيها خصم/ضريبة الأسطر والتسوية)
-// وعند الحفظ يُستبدل المستند في عملية واحدة على الخادم (إلغاء القديم + إنشاء الجديد) فلا يبقى شيء ناقص عند الفشل.
+// وعند الحفظ يُعدَّل المستند في مكانه بعملية واحدة على الخادم (نفس الأرقام، بلا فاتورة ملغاة) فلا يبقى شيء ناقص عند الفشل.
 function editDirectInvoice(invNumber){
   const inv=(invoices||[]).find(i=>i.inv_number===invNumber); if(!inv) return;
   copyPinvToNewInvoice(invNumber);
@@ -5132,7 +5132,7 @@ function editDirectInvoice(invNumber){
   if(!b && box){ b=document.createElement('div'); b.id='dinvEditBanner'; box.insertBefore(b, box.firstChild); }
   if(b){
     b.style.cssText='background:#fff6cc;border:1px solid #f0d56a;color:#6b4e00;border-radius:12px;padding:10px 14px;margin-bottom:12px;font-weight:700;font-size:13px;line-height:1.8';
-    b.innerHTML='✏️ تعديل الفاتورة <b>'+pinvEsc(invNumber)+'</b> — عند الحفظ تُلغى هذه الفاتورة وإذنها التلقائي (ويُعكس أثرهما على المخزون) وتُنشأ فاتورة جديدة بالقيم المعدّلة في عملية واحدة. السجل يحتفظ بالقديمة والجديدة.';
+    b.innerHTML='✏️ تعديل الفاتورة <b>'+pinvEsc(invNumber)+'</b> — يُحفظ التعديل في نفس الفاتورة (نفس الرقم والإذن والقيد) وتُعاد حسابات المخزون والمتوسط من تاريخ الفاتورة، وتُسوّى تكلفة المبيعات اللاحقة بقيد تسوية يظهر في «تعديلات المشتريات».';
   }
   const sv=document.getElementById('dvSaveBtn'); if(sv) sv.dataset.orig=sv.dataset.orig||sv.textContent, sv.textContent='💾 حفظ التعديل';
   if(typeof recalcDinvTotals==='function') recalcDinvTotals();
@@ -5180,7 +5180,7 @@ async function submitDirectPinv(){
     resetDirectInvoiceForm();
     toggleDirectInvoiceForm(false);
     await loadAll();
-    if(window.showSavedBanner) showSavedBanner(editOf ? ('تم تعديل الفاتورة '+editOf+' — الفاتورة الجديدة '+((created&&created.inv_number)||'')) : ('تم حفظ الفاتورة '+((created&&created.inv_number)||'')+' بنجاح'));
+    if(window.showSavedBanner) showSavedBanner(editOf ? ('تم تعديل الفاتورة '+editOf+' في مكانها وأُعيد حساب المخزون') : ('تم حفظ الفاتورة '+((created&&created.inv_number)||'')+' بنجاح'));
   }catch(e){ err.textContent = e.message; }
 }
 window.submitDirectPinv = submitDirectPinv;
