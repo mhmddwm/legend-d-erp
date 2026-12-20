@@ -2671,7 +2671,7 @@ html[dir="ltr"] .brand-center{direction:ltr;}
     <div class="po-trace formcard rfq-timeline" id="pinvTraceBar"><span onclick="window.goPoWorkflowStage('purchase_request')">طلب شراء</span><b>←</b><span onclick="window.goPoWorkflowStage('quotation_request')">طلب عرض سعر</span><b>←</b><span onclick="window.goPoWorkflowStage('compare')">مقارنة العروض</span><b>←</b><span onclick="window.goPoWorkflowStage('purchase_orders')">أمر شراء</span><b>←</b><span onclick="window.goPoWorkflowStage('goods_receipt')">استلام</span><b>←</b><span class="active" onclick="window.goPoWorkflowStage('purchase_invoices')">فاتورة</span><b>←</b><span onclick="window.goPoWorkflowStage('supplier_payments')">الدفع</span></div>
 
     <div class="formcard rfq-card pinv-list-main" style="margin-top:14px">
-      <div class="rfq-saved-toolbar"><div><h3 style="margin:0">فواتير المشتريات المسجّلة</h3><small id="pinvSavedCount">0 فاتورة</small></div><input id="pinvSearch" placeholder="بحث برقم الفاتورة أو المورد أو رقم فاتورة المورد" oninput="renderInvoices()"></div>
+      <div class="rfq-saved-toolbar"><div><h3 style="margin:0">فواتير المشتريات المسجّلة</h3><small id="pinvSavedCount">0 فاتورة</small></div><input id="pinvSearch" placeholder="بحث" oninput="renderInvoices()"></div>
       <div class="scrollx pinv-list-scroll"><table class="grid po-list-table"><thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>الاستلام الفعلي</th><th>المورد</th><th>الاستلام</th><th>فاتورة المورد</th><th>الإجمالي</th><th>تاريخ الاستحقاق</th><th>الحالة</th><th style="text-align:center">الإجراءات</th></tr></thead><tbody id="pinvBody"></tbody></table></div>
       <div id="pinvEmpty" class="pr-list-empty" style="display:none">لا توجد فواتير مشتريات مسجلة حتى الآن</div>
     </div>
@@ -4118,7 +4118,8 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="i18n.js?v=20260806"></script>
-<script src="script.js?v=20261304"></script>
+<script src="list_bar.js?v=20261306"></script>
+<script src="script.js?v=20261306"></script>
 <script src="users_roles.js?v=20260806"></script>
 <script>
 
@@ -7859,15 +7860,13 @@ input,select,textarea,button,table{font-family:inherit!important;}
     if(toolbar.dataset.v42Built==='1') return toolbar;
     toolbar.dataset.v42Built='1';
     toolbar.innerHTML=`<div><h3 style="margin:0">أوامر الشراء المحفوظة</h3><small id="poSavedCount">0 أمر</small></div>
-      <div class="pr-filters-row">
-        <div class="field"><label>رقم الأمر</label><input id="poFilterNumber" placeholder="بحث برقم الأمر" oninput="window.renderPurchaseOrders()" onkeydown="if(event.key==='Enter')window.renderPurchaseOrders()"></div>
-        <div class="field"><label>التاريخ</label><input id="poFilterDate" type="date" onchange="window.renderPurchaseOrders()"></div>
-        <div class="field"><label>المورد</label><input id="poFilterSupplier" list="poSupplierList" placeholder="بحث بالمورد" oninput="window.renderPurchaseOrders()" onkeydown="if(event.key==='Enter')window.renderPurchaseOrders()"><datalist id="poSupplierList"></datalist></div>
-        <div class="field"><label>الحالة</label><select id="poFilterStatus" onchange="window.renderPurchaseOrders()"><option value="">الكل</option></select></div>
-        <button class="btn" onclick="window.renderPurchaseOrders()">🔍 بحث</button>
-        <button class="btn secondary" onclick="window.clearPoFilters()">إعادة تعيين</button>
-      </div>
+      <input id="poFilterNumber" style="display:none" oninput="window.renderPurchaseOrders()">
       <div id="poBulkBar" class="pr-bulk-bar" style="display:none"></div>`;
+    if(window.LB) LB.mount({id:'po',search:'poFilterNumber',render:'renderPurchaseOrders',numLabel:'رقم الأمر / PR / RFQ',
+      refs:[],
+      num:d=>d.number,numText:d=>`${d.number||''} ${d.sourcePR||''} ${d.sourceRFQ||''}`,
+      sup:d=>d.supplierName||'',date:d=>d.date,status:d=>d.status||'مسودة',total:d=>d.total,
+      statuses:all=>Array.from(new Set(['مسودة',...all.map(r=>r.status||'مسودة')])).map(x=>[x,x])});
     return toolbar;
   }
   function populateStatusFilter(all){
@@ -7942,19 +7941,7 @@ input,select,textarea,button,table{font-family:inherit!important;}
     if(!buildFilterBar()){ if(typeof prevRender==='function') return prevRender(); return; }
     const body=document.getElementById('poSavedBody'); if(!body) return;
     const all=getPOs();
-    populateStatusFilter(all);
-    populateSupplierList(all);
-    const numQ=(document.getElementById('poFilterNumber')?.value||'').toLowerCase().trim();
-    const dateQ=document.getElementById('poFilterDate')?.value||'';
-    const supQ=(document.getElementById('poFilterSupplier')?.value||'').toLowerCase().trim();
-    const statusQ=document.getElementById('poFilterStatus')?.value||'';
-    let arr=all.filter(p=>{
-      if(numQ && !`${p.number||''} ${p.sourcePR||''} ${p.sourceRFQ||''}`.toLowerCase().includes(numQ)) return false;
-      if(dateQ && String(p.date||'')!==dateQ) return false;
-      if(supQ && !String(p.supplierName||'').toLowerCase().includes(supQ)) return false;
-      if(statusQ && String(p.status||'مسودة')!==statusQ) return false;
-      return true;
-    });
+    let arr=window.LB?LB.apply('po',all.slice()):all;
     const count=document.getElementById('poSavedCount'); if(count) count.textContent=`${arr.length} أمر من إجمالي ${all.length}`;
     const {empty}=ensureEmptyAndPagination();
     if(empty) empty.style.display=arr.length?'none':'block';

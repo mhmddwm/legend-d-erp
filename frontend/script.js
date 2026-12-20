@@ -3399,16 +3399,7 @@ function renderGRNs(){
   const grnCancelledCount=data.filter(g=>g.invoice_status==='cancelled').length;
   if(!window.__showCancelledDocs) data=data.filter(g=>g.invoice_status!=='cancelled');
 
-  if(q){
-    data=data.filter(g=>{
-      const sup=(suppliers||[]).find(s=>s.code===g.supplier_code);
-      return (g.grn_number||'').toLowerCase().includes(q) ||
-        (g.po_number||'').toLowerCase().includes(q) ||
-        (sup?.name||'').toLowerCase().includes(q);
-    });
-  }
-
-  data.sort((a,b)=> new Date(b.grn_date||0)-new Date(a.grn_date||0) || String(b.grn_number||'').localeCompare(String(a.grn_number||'')));
+  data=LB.apply('grn',data);
 
   body.innerHTML=data.map(g=>{
     const sup=(suppliers||[]).find(s=>s.code===g.supplier_code);
@@ -3576,23 +3567,10 @@ function renderInvoices(){
 
   refreshPinvGrnOptions();
 
-  const searchEl=document.getElementById('pinvSearch');
-  const q=(searchEl?.value||'').trim().toLowerCase();
   let data=Array.isArray(invoices)?[...invoices]:[];
   const invCancelledCount=data.filter(i=>i.status==='cancelled').length;
   if(!window.__showCancelledDocs) data=data.filter(i=>i.status!=='cancelled');
-
-  if(q){
-    data=data.filter(inv=>{
-      const sup=(suppliers||[]).find(s=>s.code===inv.supplier_code);
-      return (inv.inv_number||'').toLowerCase().includes(q) ||
-        (inv.supplier_inv_number||'').toLowerCase().includes(q) ||
-        (inv.grn_number||'').toLowerCase().includes(q) ||
-        (sup?.name||'').toLowerCase().includes(q);
-    });
-  }
-
-  data.sort((a,b)=> new Date(b.inv_date||0)-new Date(a.inv_date||0) || String(b.inv_number||'').localeCompare(String(a.inv_number||'')));
+  data=LB.apply('inv',data);
 
   body.innerHTML=data.map(inv=>{
     const sup=(suppliers||[]).find(s=>s.code===inv.supplier_code);
@@ -5383,16 +5361,7 @@ function renderPurchaseReturns(){
   const q=(searchEl?.value||'').trim().toLowerCase();
   let data=Array.isArray(returns_)?[...returns_]:[];
 
-  if(q){
-    data=data.filter(r=>{
-      const sup=(suppliers||[]).find(s=>s.code===r.supplier_code);
-      return (r.rt_number||'').toLowerCase().includes(q) ||
-        (r.inv_number||'').toLowerCase().includes(q) ||
-        (sup?.name||'').toLowerCase().includes(q);
-    });
-  }
-
-  data.sort((a,b)=> new Date(b.rt_date||0)-new Date(a.rt_date||0) || String(b.rt_number||'').localeCompare(String(a.rt_number||'')));
+  data=LB.apply('prt',data);
 
   body.innerHTML=data.map(r=>{
     const sup=(suppliers||[]).find(s=>s.code===r.supplier_code);
@@ -5790,16 +5759,7 @@ function renderSupplierPayments(){
   const q=(searchEl?.value||'').trim().toLowerCase();
   let data=Array.isArray(supplierPayments)?[...supplierPayments]:[];
 
-  if(q){
-    data=data.filter(p=>{
-      const sup=(suppliers||[]).find(s=>s.code===p.supplier_code);
-      return (p.payment_number||'').toLowerCase().includes(q) ||
-        (p.reference||'').toLowerCase().includes(q) ||
-        (sup?.name||'').toLowerCase().includes(q);
-    });
-  }
-
-  data.sort((a,b)=> new Date(b.payment_date||0)-new Date(a.payment_date||0) || String(b.payment_number||'').localeCompare(String(a.payment_number||'')));
+  data=LB.apply('spay',data);
 
   body.innerHTML=data.map(p=>{
     const sup=(suppliers||[]).find(s=>s.code===p.supplier_code);
@@ -10244,3 +10204,32 @@ async function migrateSuppliersCache(){
   }
   if(!failed){ try{ localStorage.removeItem('suppliers_cache'); }catch(e){} }
 }
+
+
+// ===== شريط الفلاتر الموحّد لدورة المشتريات (list_bar.js) =====
+(function(){
+  const supOf=(code)=>{ const sp=(window.suppliers||suppliers||[]).find(x=>x.code===code); return (sp?sp.name:'')+' '+(code||''); };
+  const STATUS_AR={posted:'مرحّلة',cancelled:'ملغاة',draft:'مسودة',paid:'مسدّدة'};
+  function mountAll(){
+    if(!window.LB) return;
+    LB.mount({id:'inv',search:'pinvSearch',render:'renderInvoices',numLabel:'رقم الفاتورة',
+      refs:[{label:'رقم فاتورة المورد',get:d=>d.supplier_inv_number},{label:'رقم الاستلام',get:d=>d.grn_number}],
+      num:d=>d.inv_number,sup:d=>supOf(d.supplier_code),date:d=>d.inv_date,status:d=>d.status,total:d=>d.total,
+      statuses:[['posted','مرحّلة'],['cancelled','ملغاة']],
+      extraSorts:[['recv_desc','الاستلام الفعلي (الأحدث)',(a,b)=>String(b.received_date||'').localeCompare(String(a.received_date||''))]]});
+    LB.mount({id:'grn',search:'grnSearch',render:'renderGRNs',numLabel:'رقم الاستلام',
+      refs:[{label:'رقم أمر الشراء',get:d=>d.po_number},{label:'المرجع',get:d=>d.reference}],
+      num:d=>d.grn_number,sup:d=>supOf(d.supplier_code),date:d=>d.grn_date,status:d=>d.invoice_status,total:d=>d.total,
+      statuses:[['not_invoiced','غير مفوتر'],['invoiced','مفوتر'],['opening','رصيد افتتاحي'],['cancelled','ملغى']]});
+    LB.mount({id:'prt',search:'prtSearch',render:'renderPurchaseReturns',numLabel:'رقم المرتجع',
+      refs:[{label:'رقم الفاتورة',get:d=>d.inv_number}],
+      num:d=>d.rt_number,sup:d=>supOf(d.supplier_code),date:d=>d.rt_date,status:d=>d.status,total:d=>d.total,
+      statuses:[['posted','مرحّل'],['cancelled','ملغى']]});
+    LB.mount({id:'spay',search:'spaySearch',render:'renderSupplierPayments',numLabel:'رقم الدفعة',
+      refs:[{label:'المرجع',get:d=>d.reference}],
+      num:d=>d.payment_number,sup:d=>supOf(d.supplier_code),date:d=>d.payment_date,status:d=>d.status,total:d=>d.amount,
+      statuses:[['posted','مرحّلة'],['cancelled','ملغاة']]});
+  }
+  window.mountPurchaseListBars=mountAll;
+  if(document.readyState!=='loading') mountAll(); else document.addEventListener('DOMContentLoaded',mountAll);
+})();
