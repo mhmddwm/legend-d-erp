@@ -5160,6 +5160,7 @@ function editDirectInvoice(invNumber){
   const set=(id,v)=>{const e=document.getElementById(id); if(e) e.value=v;};
   set('dinvDate',inv.inv_date||''); set('dinvRecvDate',inv.received_date||inv.inv_date||''); set('dinvSupNum',inv.supplier_inv_number||''); set('dinvRef','');
   const tcm=document.getElementById('dinvTaxCalcMethod'); if(tcm) tcm.value=inv.tax_calc_method||'exclusive';
+  showDinvTaxMethod(inv);
   const box=document.getElementById('dinvFormBox');
   let b=document.getElementById('dinvEditBanner');
   if(!b && box){ b=document.createElement('div'); b.id='dinvEditBanner'; box.insertBefore(b, box.firstChild); }
@@ -5171,8 +5172,25 @@ function editDirectInvoice(invNumber){
   if(typeof recalcDinvTotals==='function') recalcDinvTotals();
 }
 window.editDirectInvoice=editDirectInvoice;
+// طريقة احتساب الضريبة محفوظة مع كل فاتورة؛ عند التعديل تظهر ليراها المستخدم ويغيّرها (وتبقى مخفية في الفاتورة الجديدة لأنها تتبع إعدادات المشتريات)
+function showDinvTaxMethod(inv){
+  const tcm=document.getElementById('dinvTaxCalcMethod'); if(!tcm) return;
+  const f=tcm.closest('.field'); if(!f) return;
+  f.style.display='';
+  let h=document.getElementById('dinvTaxMethodHint');
+  if(!h){ h=document.createElement('small'); h.id='dinvTaxMethodHint'; h.className='dv-hint'; f.appendChild(h); }
+  const L={exclusive:'تُضاف فوق السعر (غير شاملة)', inclusive:'السعر شامل الضريبة'};
+  const cur=(typeof loadPurchaseSettings==='function'?loadPurchaseSettings().taxCalcMethod:'')||'exclusive';
+  const saved=inv.tax_calc_method||'exclusive';
+  h.style.cssText='display:block;margin-top:4px;line-height:1.7;color:'+(saved!==cur?'#b45f00':'#667789');
+  h.textContent = saved!==cur
+    ? 'هذه الفاتورة محفوظة بطريقة «'+L[saved]+'» بينما إعداد المشتريات الحالي «'+L[cur]+'». إن كان سعر المورد شاملاً الضريبة فغيّر الطريقة هنا وسيُعاد حساب الإجمالي فوراً.'
+    : 'تتبع إعداد المشتريات الحالي.';
+}
 function clearDinvEditMode(){
   window.__dinvEditOf=null;
+  const _t=document.getElementById('dinvTaxCalcMethod'); if(_t&&_t.closest('.field')) _t.closest('.field').style.display='none';
+  const _h=document.getElementById('dinvTaxMethodHint'); if(_h) _h.remove();
   const b=document.getElementById('dinvEditBanner'); if(b) b.remove();
   const sv=document.getElementById('dvSaveBtn'); if(sv && sv.dataset.orig) sv.textContent=sv.dataset.orig;
 }
