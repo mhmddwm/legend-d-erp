@@ -3903,7 +3903,7 @@ function buildPinvDetailPageHtml(inv){
     <button class="tb-btn" onclick="pdAction('copy')">⧉ نسخ</button>
     <button class="tb-btn" onclick="pdAction('return')" ${isCancelled?'disabled':''}>↩️ مرتجع</button>
     <button class="tb-btn danger" onclick="pdAction('delete')" ${isCancelled?'disabled':''}>🗑️ حذف</button>
-    <a class="tb-btn" href="${pinvEsc(location.href.split('#')[0].split('?')[0])}?nav=1#/home" title="الشاشة الرئيسية">🏠 الرئيسية</a>
+    <a class="tb-btn" href="${pinvEsc(location.href.split('#')[0].split('?')[0])}?nav=1#/home" onclick="return pdHome(event)" title="الشاشة الرئيسية">🏠 الرئيسية</a>
     <a class="tb-btn" href="${pinvEsc(location.href.split('#')[0].split('?')[0])}?nav=1#/purchase_invoices" onclick="return pdBackToList(event)" title="العودة لقائمة الفواتير">📋 قائمة الفواتير</a>
     <span class="tb-title">فاتورة مشتريات ${pinvEsc(inv.inv_number)}</span>
   </div>
@@ -4007,8 +4007,11 @@ function buildPinvDetailPageHtml(inv){
 (function(){
   const API_BASE = ${JSON.stringify(API)};
   const INV_NUMBER = ${JSON.stringify(inv.inv_number)};
+  const PD_OPN = (window.opener && !window.opener.closed) ? window.opener : (window.parent!==window ? window.parent : null);
+  const PD_EMB = !!(PD_OPN && PD_OPN===window.parent && PD_OPN.NavExt);
+  const pdLeave = ()=>{ try{ if(PD_EMB) PD_OPN.NavExt.closeView(); }catch(_){} };
   const PD_BASE = ${JSON.stringify(location.href.split('#')[0].split('?')[0] + '?nav=1')};
-  const pdGo = (act)=>{ location.href = PD_BASE + '#/act/' + act + '/' + encodeURIComponent(INV_NUMBER); };
+  const pdGo = (act)=>{ if(PD_EMB){ PD_OPN.NavExt.act(act, INV_NUMBER); return; } location.href = PD_BASE + '#/act/' + act + '/' + encodeURIComponent(INV_NUMBER); };
   const actor = localStorage.getItem('legend_current_user') || 'مدير النظام';
 
   function toast(msg, isError){
@@ -4052,7 +4055,7 @@ function buildPinvDetailPageHtml(inv){
       '<div><small>الرصيد الحالي</small><b class="'+(low?'low':'')+'">'+(it.qty==null?'—':fm(it.qty))+(low?' ⚠ تحت حد الطلب':'')+'</b></div>'+
       f('متوسط التكلفة الحالي',it.avg_cost==null?null:fm(it.avg_cost))+f('سعر البيع',it.price==null?null:fm(it.price))+f('حد إعادة الطلب',it.reorder==null?null:fm(it.reorder))+
       '</div><div style="margin-top:8px;font-size:12px">'+
-      '<a class="dl" href="#" onclick="window.opener&&window.opener.openItemStockCard&&window.opener.openItemStockCard('+JSON.stringify(L.code)+');window.opener&&window.opener.focus();return false">فتح كارت الصنف وحركاته ↗</a></div>';
+      '<a class="dl" href="#" onclick="pdLeave();PD_OPN&&PD_OPN.openItemStockCard&&PD_OPN.openItemStockCard('+JSON.stringify(L.code)+');PD_OPN&&PD_OPN.focus();return false">فتح كارت الصنف وحركاته ↗</a></div>';
     panel.style.display='';
   }
   document.addEventListener('click',function(e){
@@ -4113,7 +4116,7 @@ function buildPinvDetailPageHtml(inv){
     try{
       const r=await apiCall('POST','/api/purchase-returns',{rt_date:d,inv_number:INV_NUMBER,lines});
       pdCloseModal('pdReturnModal'); toast('✅ تم حفظ المرتجع '+(r&&r.rt_number?r.rt_number:'')+' بنجاح');
-      if(window.opener&&!window.opener.closed&&window.opener.loadAll){ try{ window.opener.loadAll(); }catch(_){} }
+      if(PD_OPN&&!PD_OPN.closed&&PD_OPN.loadAll){ try{ PD_OPN.loadAll(); }catch(_){} }
       loadActivity(); loadLinks();
     }catch(e){ err.textContent=e.message; }
     btn.disabled=false;
@@ -4122,9 +4125,21 @@ function buildPinvDetailPageHtml(inv){
 
   window.pdBackToList = function(e){
     if(e && (e.ctrlKey||e.metaKey||e.shiftKey)) return true;
-    try{ if(window.opener && !window.opener.closed){ window.opener.focus(); window.close(); return false; } }catch(_){}
+    if(PD_EMB){ PD_OPN.NavExt.go('purchase_invoices'); return false; }
+    try{ if(PD_OPN && !PD_OPN.closed){ PD_OPN.focus(); window.close(); return false; } }catch(_){}
     return true;
   };
+  window.pdHome = function(e){
+    if(e && (e.ctrlKey||e.metaKey||e.shiftKey)) return true;
+    if(PD_EMB){ PD_OPN.NavExt.go('home'); return false; }
+    return true;
+  };
+  document.addEventListener('keydown', function(e){
+    if(!PD_EMB) return;
+    if((e.ctrlKey||e.metaKey) && (e.key==='k'||e.key==='K')){ e.preventDefault(); PD_OPN.NavExt.palette(); }
+    else if(e.altKey && (e.key==='h'||e.key==='H')){ e.preventDefault(); PD_OPN.NavExt.go('home'); }
+    else if(e.key==='Escape' && !document.querySelector('.inline-modal-backdrop.show,.show')){ PD_OPN.NavExt.closeView(); }
+  });
   window.pdCloseModal = function(id){ document.getElementById(id).classList.remove('show'); };
 
   window.pdAction = function(action){
@@ -4150,7 +4165,7 @@ function buildPinvDetailPageHtml(inv){
       apiCall('POST', '/api/purchase-invoices/'+encodeURIComponent(INV_NUMBER)+'/cancel?actor='+encodeURIComponent(actor))
         .then(()=>{
           toast('تم إلغاء الفاتورة');
-          if(window.opener && !window.opener.closed && typeof window.opener.loadAll==='function') window.opener.loadAll();
+          if(PD_OPN && !PD_OPN.closed && typeof PD_OPN.loadAll==='function') PD_OPN.loadAll();
           setTimeout(()=>location.reload(), 900);
         })
         .catch(e=>toast(e.message, true));
@@ -4168,7 +4183,7 @@ function buildPinvDetailPageHtml(inv){
         pdCloseModal('pdNoteModal');
         toast('تم حفظ الملاحظة');
         loadActivity();
-        if(window.opener && !window.opener.closed && typeof window.opener.loadAll==='function') window.opener.loadAll();
+        if(PD_OPN && !PD_OPN.closed && typeof PD_OPN.loadAll==='function') PD_OPN.loadAll();
       })
       .catch(e=>toast(e.message, true));
   };
@@ -4182,7 +4197,7 @@ function buildPinvDetailPageHtml(inv){
         pdCloseModal('pdCostCenterModal');
         toast('تم تحديث مركز التكلفة');
         loadActivity();
-        if(window.opener && !window.opener.closed && typeof window.opener.loadAll==='function') window.opener.loadAll();
+        if(PD_OPN && !PD_OPN.closed && typeof PD_OPN.loadAll==='function') PD_OPN.loadAll();
       })
       .catch(e=>toast(e.message, true));
   };
@@ -4213,8 +4228,8 @@ function buildPinvDetailPageHtml(inv){
   }
   document.addEventListener('click', function(e){
     const a=e.target.closest && e.target.closest('a.dl'); if(!a) return;
-    if(window.opener && !window.opener.closed && window.opener.DocLinks){
-      e.preventDefault(); window.opener.DocLinks.open(a.dataset.t, a.dataset.r); window.opener.focus();
+    if(PD_OPN && !PD_OPN.closed && PD_OPN.DocLinks){
+      e.preventDefault(); pdLeave(); PD_OPN.DocLinks.open(a.dataset.t, a.dataset.r); PD_OPN.focus();
     } else { a.target='_blank'; }
   });
 
@@ -4272,16 +4287,13 @@ function buildPinvDetailPageHtml(inv){
 function openPinvPrintTab(invNumber, opts){
   const inv=(invoices||[]).find(i=>i.inv_number===invNumber);
   if(!inv){ alert('تعذر العثور على الفاتورة'); return; }
-  const w=window.open('', '_blank');
-  if(!w){ alert('يرجى السماح بفتح النوافذ المنبثقة لعرض الفاتورة'); return; }
-  w.document.open();
-  w.document.write(buildPinvDetailPageHtml(inv));
-  w.document.close();
-  if(opts && opts.autoPrint){
-    w.onload=()=>{ setTimeout(()=>{ try{ w.print(); }catch(err){} }, 300); };
-  }
+  // رابط حقيقي للفاتورة: يمكن نسخه وتحديث الصفحة والرجوع بزر المتصفح
+  const url=location.href.split('#')[0].split('?')[0]+'#/view/pinv/'+encodeURIComponent(invNumber)+((opts&&opts.autoPrint)?'/print':'');
+  const w=window.open(url,'_blank');
+  if(!w){ alert('يرجى السماح بفتح النوافذ المنبثقة لعرض الفاتورة'); }
 }
 window.openPinvPrintTab = openPinvPrintTab;
+window.buildPinvDetailPageHtml = buildPinvDetailPageHtml;
 
 // بدء مرتجع (أو "إشعار دائن") من فاتورة محدَّدة مباشرة: يفتح شاشة
 // المرتجعات ويطوي/يفتح نموذج مرتجع جديد بمورد وفاتورة هذه الفاتورة

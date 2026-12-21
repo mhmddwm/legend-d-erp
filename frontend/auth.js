@@ -28,7 +28,7 @@
     } catch (e) { /* ignore */ }
   }
   function toLogin() {
-    var next = location.pathname.split('/').pop() + location.search + (/^#\/([\w\-]+|act\/[\w\-]+\/[\w\-.%]+)$/.test(location.hash) ? location.hash : '');
+    var next = location.pathname.split('/').pop() + location.search + (/^#\/([\w\-]+|(?:act|view)\/[\w\-]+\/[\w\-.%]+(?:\/print)?)$/.test(location.hash) ? location.hash : '');
     location.replace('login.html?next=' + encodeURIComponent(next));
   }
   function can(module, action) {
