@@ -3809,6 +3809,7 @@ function buildPinvDetailPageHtml(inv){
   .toolbar{position:sticky;top:0;z-index:20;background:#0f2744;border-radius:0 0 16px 16px;padding:12px 18px;
     display:flex;align-items:center;gap:8px;flex-wrap:wrap;box-shadow:0 6px 18px rgba(15,39,68,.25);margin-bottom:22px;}
   .toolbar .tb-title{color:#fff;font-weight:800;font-size:14px;margin-left:auto;padding-right:6px;white-space:nowrap;opacity:.9}
+  a.tb-btn{text-decoration:none}
   .tb-btn{display:flex;align-items:center;gap:6px;background:rgba(255,255,255,.08);color:#eaf1fb;border:1px solid rgba(255,255,255,.14);
     border-radius:10px;padding:8px 13px;font-family:inherit;font-size:12.5px;font-weight:700;cursor:pointer;transition:.15s;white-space:nowrap;}
   .tb-btn:hover{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.3);transform:translateY(-1px);}
@@ -3902,6 +3903,8 @@ function buildPinvDetailPageHtml(inv){
     <button class="tb-btn" onclick="pdAction('copy')">⧉ نسخ</button>
     <button class="tb-btn" onclick="pdAction('return')" ${isCancelled?'disabled':''}>↩️ مرتجع</button>
     <button class="tb-btn danger" onclick="pdAction('delete')" ${isCancelled?'disabled':''}>🗑️ حذف</button>
+    <a class="tb-btn" href="${pinvEsc(location.href.split('#')[0].split('?')[0])}?nav=1#/home" title="الشاشة الرئيسية">🏠 الرئيسية</a>
+    <a class="tb-btn" href="${pinvEsc(location.href.split('#')[0].split('?')[0])}?nav=1#/purchase_invoices" onclick="return pdBackToList(event)" title="العودة لقائمة الفواتير">📋 قائمة الفواتير</a>
     <span class="tb-title">فاتورة مشتريات ${pinvEsc(inv.inv_number)}</span>
   </div>
 
@@ -4004,6 +4007,8 @@ function buildPinvDetailPageHtml(inv){
 (function(){
   const API_BASE = ${JSON.stringify(API)};
   const INV_NUMBER = ${JSON.stringify(inv.inv_number)};
+  const PD_BASE = ${JSON.stringify(location.href.split('#')[0].split('?')[0] + '?nav=1')};
+  const pdGo = (act)=>{ location.href = PD_BASE + '#/act/' + act + '/' + encodeURIComponent(INV_NUMBER); };
   const actor = localStorage.getItem('legend_current_user') || 'مدير النظام';
 
   function toast(msg, isError){
@@ -4115,41 +4120,22 @@ function buildPinvDetailPageHtml(inv){
   };
   window.pdAction_return = pdRtOpen;
 
+  window.pdBackToList = function(e){
+    if(e && (e.ctrlKey||e.metaKey||e.shiftKey)) return true;
+    try{ if(window.opener && !window.opener.closed){ window.opener.focus(); window.close(); return false; } }catch(_){}
+    return true;
+  };
   window.pdCloseModal = function(id){ document.getElementById(id).classList.remove('show'); };
 
   window.pdAction = function(action){
     if(action==='print'){ window.print(); return; }
     if(action==='pdf'){ window.print(); return; }
 
-    if(action==='edit'){
-      if(window.opener && !window.opener.closed && typeof window.opener.openPinvFullEditDialog==='function'){
-        window.opener.openPinvFullEditDialog(INV_NUMBER);
-        window.opener.focus();
-      } else { toast('افتح الشاشة الرئيسية أولاً لاستخدام التعديل الكامل', true); }
-      return;
-    }
-    if(action==='copy'){
-      if(window.opener && !window.opener.closed && typeof window.opener.copyPinvToNewInvoice==='function'){
-        window.opener.copyPinvToNewInvoice(INV_NUMBER);
-        window.opener.focus();
-      } else { toast('افتح الشاشة الرئيسية أولاً لاستخدام النسخ', true); }
-      return;
-    }
+    if(action==='edit'){ pdGo('pinv-edit'); return; }
+    if(action==='copy'){ pdGo('pinv-copy'); return; }
     if(action==='return'){ pdRtOpen(); return; }
-    if(action==='creditnote'){
-      if(window.opener && !window.opener.closed && typeof window.opener.startReturnFromInvoice==='function'){
-        window.opener.startReturnFromInvoice(INV_NUMBER);
-        window.opener.focus();
-      } else { toast('افتح الشاشة الرئيسية أولاً — إشعار الدائن يُصدَر عبر شاشة مرتجعات المشتريات', true); }
-      return;
-    }
-    if(action==='payment'){
-      if(window.opener && !window.opener.closed && typeof window.opener.startPaymentFromInvoice==='function'){
-        window.opener.startPaymentFromInvoice(INV_NUMBER);
-        window.opener.focus();
-      } else { toast('افتح الشاشة الرئيسية أولاً لتسجيل عملية دفع', true); }
-      return;
-    }
+    if(action==='creditnote'){ pdGo('pinv-credit'); return; }
+    if(action==='payment'){ pdGo('pinv-pay'); return; }
     if(action==='note'){
       document.getElementById('pdNoteInput').value = document.getElementById('pdNotesBox').textContent.trim();
       document.getElementById('pdNoteModal').classList.add('show');
@@ -5543,7 +5529,7 @@ function buildPrtPrintHtml(prt){
   @media print{ .pinv-print-toolbar{display:none;} body{padding:0;} }
 </style></head>
 <body>
-  <div class="pinv-print-toolbar"><button onclick="window.print()">🖨️ طباعة</button></div>
+  <div class="pinv-print-toolbar"><button onclick="window.print()">🖨️ طباعة</button> <button onclick="location.href=\'${location.href.split('#')[0].split('?')[0]}?nav=1#/home\'">🏠 الرئيسية</button></div>
   <div class="pinv-print-head">
     <div>
       <h1>LEGEND D — مرتجع مشتريات</h1>
