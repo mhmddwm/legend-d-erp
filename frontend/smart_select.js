@@ -61,7 +61,7 @@
     function close() { list.style.display = 'none'; typing = false; syncView(); }
     function move(d) { var r = list.querySelectorAll('.ss-o'); if (!r.length) return; active = (active + d + r.length) % r.length; r.forEach(function (e, i) { e.classList.toggle('on', i === active); }); r[active].scrollIntoView({ block: 'nearest' }); }
 
-    inp.addEventListener('focus', function () { typing = true; inp.select(); render(''); });
+    inp.addEventListener('focus', function () { typing = false; inp.select(); render(''); });   // typing يصبح true عند الكتابة فقط، كي لا تُحجب مزامنة القيمة المحمّلة برمجياً
     inp.addEventListener('input', function () { typing = true; dirty = true; render(inp.value); });
     inp.addEventListener('keydown', function (e) {
       if (e.key === 'ArrowDown') { e.preventDefault(); move(1); } else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }

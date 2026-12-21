@@ -4641,7 +4641,14 @@ function copyPinvToNewInvoice(invNumber){
   });
   if(!dinvLines.length) addDinvLine();
   toggleDirectInvoiceForm(true);
-  const supEl=document.getElementById('dinvSupplier'); if(supEl) supEl.value=inv.supplier_code||'';
+  const supEl=document.getElementById('dinvSupplier');
+  if(supEl){
+    // مورد غير موجود في القائمة (موقوف/محذوف من القائمة): أضفه كخيار حتى لا يختفي اسمه من الفاتورة
+    if(inv.supplier_code && ![...supEl.options].some(o=>o.value===inv.supplier_code)){
+      const op=document.createElement('option'); op.value=inv.supplier_code; op.textContent=inv.supplier_code+(inv.supplier_name?' — '+inv.supplier_name:''); supEl.appendChild(op);
+    }
+    supEl.value=inv.supplier_code||''; if(supEl.__ss) supEl.__ss.refresh();
+  }
   const dateEl=document.getElementById('dinvDate'); if(dateEl) dateEl.value=new Date().toISOString().slice(0,10);
   const numEl=document.getElementById('dinvSupNum'); if(numEl) numEl.value='';
   const refEl=document.getElementById('dinvRef'); if(refEl) refEl.value=`نسخة من الفاتورة ${inv.inv_number}`;
@@ -5169,8 +5176,8 @@ function editDirectInvoice(invNumber){
   window.__dinvEditOf=invNumber;
   const set=(id,v)=>{const e=document.getElementById(id); if(e) e.value=v;};
   set('dinvDate',inv.inv_date||''); set('dinvRecvDate',inv.received_date||inv.inv_date||''); set('dinvSupNum',inv.supplier_inv_number||''); set('dinvRef','');
-  const tcm=document.getElementById('dinvTaxCalcMethod'); if(tcm) tcm.value=inv.tax_calc_method||'exclusive';
-  showDinvTaxMethod(inv);
+  // طريقة احتساب الضريبة تتبع إعدادات المشتريات الحالية (لا حقل مستقل في النموذج)
+  const tcm=document.getElementById('dinvTaxCalcMethod'); if(tcm){ let m='exclusive'; try{ m=(loadPurchaseSettings().taxCalcMethod)||'exclusive'; }catch(_){} tcm.value=m; }
   if(window.PCF) PCF.set('dinv', inv.custom_fields||{}, {edit:true});
   const box=document.getElementById('dinvFormBox');
   let b=document.getElementById('dinvEditBanner');
@@ -5183,25 +5190,9 @@ function editDirectInvoice(invNumber){
   if(typeof recalcDinvTotals==='function') recalcDinvTotals();
 }
 window.editDirectInvoice=editDirectInvoice;
-// طريقة احتساب الضريبة محفوظة مع كل فاتورة؛ عند التعديل تظهر ليراها المستخدم ويغيّرها (وتبقى مخفية في الفاتورة الجديدة لأنها تتبع إعدادات المشتريات)
-function showDinvTaxMethod(inv){
-  const tcm=document.getElementById('dinvTaxCalcMethod'); if(!tcm) return;
-  const f=tcm.closest('.field'); if(!f) return;
-  f.style.display='';
-  let h=document.getElementById('dinvTaxMethodHint');
-  if(!h){ h=document.createElement('small'); h.id='dinvTaxMethodHint'; h.className='dv-hint'; f.appendChild(h); }
-  const L={exclusive:'تُضاف فوق السعر (غير شاملة)', inclusive:'السعر شامل الضريبة'};
-  const cur=(typeof loadPurchaseSettings==='function'?loadPurchaseSettings().taxCalcMethod:'')||'exclusive';
-  const saved=inv.tax_calc_method||'exclusive';
-  h.style.cssText='display:block;margin-top:4px;line-height:1.7;color:'+(saved!==cur?'#b45f00':'#667789');
-  h.textContent = saved!==cur
-    ? 'هذه الفاتورة محفوظة بطريقة «'+L[saved]+'» بينما إعداد المشتريات الحالي «'+L[cur]+'». إن كان سعر المورد شاملاً الضريبة فغيّر الطريقة هنا وسيُعاد حساب الإجمالي فوراً.'
-    : 'تتبع إعداد المشتريات الحالي.';
-}
 function clearDinvEditMode(){
   window.__dinvEditOf=null;
-  const _t=document.getElementById('dinvTaxCalcMethod'); if(_t&&_t.closest('.field')) _t.closest('.field').style.display='none';
-  const _h=document.getElementById('dinvTaxMethodHint'); if(_h) _h.remove();
+
   const b=document.getElementById('dinvEditBanner'); if(b) b.remove();
   const sv=document.getElementById('dvSaveBtn'); if(sv && sv.dataset.orig) sv.textContent=sv.dataset.orig;
 }
