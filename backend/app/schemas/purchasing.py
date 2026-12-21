@@ -146,6 +146,7 @@ class PurchaseInvoiceIn(BaseModel):
     invoice_discount_amount: float = Field(default=0, ge=0)
     adjustment_amount: float = 0
     adjustment_note: Optional[str] = Field(default=None, max_length=200)
+    custom_fields: Optional[Dict[str, Any]] = None
 
 
 class DirectPurchaseInvoiceIn(BaseModel):
@@ -168,6 +169,7 @@ class DirectPurchaseInvoiceIn(BaseModel):
     invoice_discount_amount: float = Field(default=0, ge=0)
     adjustment_amount: float = 0
     adjustment_note: Optional[str] = Field(default=None, max_length=200)
+    custom_fields: Optional[Dict[str, Any]] = None
     lines: List[DirectLineIn]
 
 
@@ -217,6 +219,7 @@ class PurchaseInvoiceOut(BaseModel):
     invoice_discount_amount: Optional[float] = 0
     adjustment_amount: Optional[float] = 0
     adjustment_note: Optional[str] = None
+    custom_fields: Optional[Dict[str, Any]] = None
     created_by: Optional[str] = None
     updated_by: Optional[str] = None
     total: float

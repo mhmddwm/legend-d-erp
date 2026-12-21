@@ -8,6 +8,12 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.account_defaults import get_default_account
+
+
+def _tax_acct(db, t):
+    """حساب ضريبة المشتريات (مدخلات): حساب نوع الضريبة نفسه، وإلا الحساب الافتراضي من إعدادات الحسابات (دور input_vat)، وإلا None (تُدمج في المخزون)."""
+    code = (getattr(t, "account_code", None) or get_default_account(db, "input_vat", "") or "").strip()
+    return db.query(Account).filter(Account.code == code).first() if code else None
 from app.core.grn_rules import (
     evaluate_invoice_match, evaluate_receipt, invoice_match_tolerance_pct, over_receipt_cap_pct, po_status,
 )
@@ -1597,7 +1603,7 @@ def _post_purchase_invoice_journal(
     tax_parts = [(t, round(a, 2)) for t, a in tax_parts if a]
     tax_rows, folded, folded_type = [], 0.0, None
     for t, a in tax_parts:
-        acc = db.query(Account).filter(Account.code == t.account_code).first() if t.account_code else None
+        acc = _tax_acct(db, t)
         if acc:
             tax_rows.append((t, a, acc))
         else:
@@ -1927,6 +1933,9 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
         adjustment = round(_to_float(getattr(payload, "adjustment_amount", 0)), 2)
         invoice.adjustment_amount = adjustment
         invoice.adjustment_note = (getattr(payload, "adjustment_note", None) or None)
+        if existing is None or getattr(payload, "custom_fields", None) is not None:
+            from app.core import custom_fields as _cfm
+            invoice.custom_fields = _cfm.validate_values(db, getattr(payload, "custom_fields", None) or {}, exclude_inv=invoice.inv_number)
         grn_value = round(sum(_to_float(l.qty) * _to_float(l.unit_cost) for l in grn_lines), 2)
         grn_inv_disc, grn_allocs = 0.0, {}
         if line_meta is None:
@@ -2219,6 +2228,7 @@ def _direct_invoice_core(payload, db, actor, current_user, commit=True, existing
         tax_calc_method=payload.tax_calc_method,
         adjustment_amount=payload.adjustment_amount,
         adjustment_note=payload.adjustment_note,
+        custom_fields=payload.custom_fields,
         invoice_discount_pct=payload.invoice_discount_pct,
         invoice_discount_amount=payload.invoice_discount_amount,
     )
@@ -2731,8 +2741,8 @@ def _post_purchase_return_journal(
         )
 
     tax_account = None
-    if tax_type and tax_type.account_code:
-        tax_account = db.query(Account).filter(Account.code == tax_type.account_code).first()
+    if tax_type:
+        tax_account = _tax_acct(db, tax_type)
 
     _multi = None
     if tax_parts:
@@ -2741,7 +2751,7 @@ def _post_purchase_return_journal(
             _multi = _parts
         elif _parts:
             tax_type, tax_amount = _parts[0]
-            tax_account = db.query(Account).filter(Account.code == tax_type.account_code).first() if tax_type.account_code else None
+            tax_account = _tax_acct(db, tax_type)
         else:
             tax_amount = 0
 
@@ -2768,7 +2778,7 @@ def _post_purchase_return_journal(
         _folded = 0.0
         _rows = []
         for _t, _a in _multi:
-            _acc = db.query(Account).filter(Account.code == _t.account_code).first() if _t.account_code else None
+            _acc = _tax_acct(db, _t)
             if _acc:
                 _rows.append((_t, _a, _acc))
             else:

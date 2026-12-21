@@ -43,12 +43,52 @@
     if (orig && orig.value) $('lb-' + cfg.id + '-num').value = orig.value;
   }
 
+  /* فلاتر الحقول المخصصة: cfg.custom = {defs: function()->defs, get: function(d)->{key:value}} */
+  function cfBlock(id) {
+    var c = REG[id]; if (!c || !c.custom) return;
+    var bar = $('lb-' + id); if (!bar) return;
+    var defs = c.custom.defs() || [], sig = JSON.stringify(defs.map(function (d) { return [d.key, d.type, d.label, d.options]; }));
+    var box = $('lb-' + id + '-cf');
+    if (box && box.dataset.sig === sig) return;
+    var keep = {}; if (box) { box.querySelectorAll('[data-k]').forEach(function (e) { keep[e.id] = e.value; }); box.remove(); }
+    if (!defs.length) return;
+    var h = function (cls) { return ' oninput="LB.go(\'' + id + '\')" onchange="LB.go(\'' + id + '\')"'; };
+    var html = defs.map(function (d) {
+      var b = 'lb-' + id + '-cf-' + d.key, L = esc(d.label);
+      if (d.type === 'select') return '<div class="field"><label>' + L + '</label><select id="' + b + '" data-k="' + d.key + '" data-t="select"' + h() + '><option value="">الكل</option>' + (d.options || []).map(function (o) { return '<option value="' + esc(o) + '">' + esc(o) + '</option>'; }).join('') + '</select></div>';
+      if (d.type === 'boolean') return '<div class="field"><label>' + L + '</label><select id="' + b + '" data-k="' + d.key + '" data-t="boolean"' + h() + '><option value="">الكل</option><option value="1">نعم</option><option value="0">لا</option></select></div>';
+      if (d.type === 'date') return '<div class="field"><label>' + L + ' — من</label><input type="date" id="' + b + '-a" data-k="' + d.key + '" data-t="dfrom"' + h() + '></div><div class="field"><label>' + L + ' — إلى</label><input type="date" id="' + b + '-b" data-k="' + d.key + '" data-t="dto"' + h() + '></div>';
+      if (d.type === 'number' || d.type === 'amount') return '<div class="field" style="min-width:90px"><label>' + L + ' — من</label><input type="number" step="any" id="' + b + '-a" data-k="' + d.key + '" data-t="nfrom"' + h() + '></div><div class="field" style="min-width:90px"><label>' + L + ' — إلى</label><input type="number" step="any" id="' + b + '-b" data-k="' + d.key + '" data-t="nto"' + h() + '></div>';
+      return '<div class="field"><label>' + L + '</label><input id="' + b + '" data-k="' + d.key + '" data-t="text" placeholder="' + L + '"' + h() + '></div>';
+    }).join('');
+    box = document.createElement('div'); box.id = 'lb-' + id + '-cf'; box.dataset.sig = sig; box.style.cssText = 'display:contents'; box.innerHTML = html;
+    var rst = bar.querySelector('button.lb-btn'); bar.insertBefore(box, rst);
+    Object.keys(keep).forEach(function (k) { var e = $(k); if (e) e.value = keep[k]; });
+  }
+  function cfPass(id, d) {
+    var c = REG[id], box = $('lb-' + id + '-cf'); if (!c.custom || !box) return true;
+    var vals = c.custom.get(d) || {}, ok = true;
+    box.querySelectorAll('[data-k]').forEach(function (e) {
+      if (!ok || e.value === '') return;
+      var v = vals[e.dataset.k], t = e.dataset.t;
+      if (t === 'text') ok = lc(v).indexOf(lc(e.value)) >= 0;
+      else if (t === 'select') ok = String(v == null ? '' : v) === e.value;
+      else if (t === 'boolean') ok = (v === true || v === 1 || v === '1' || v === 'true') === (e.value === '1') && v != null;
+      else if (t === 'dfrom') ok = !!v && String(v) >= e.value;
+      else if (t === 'dto') ok = !!v && String(v) <= e.value;
+      else if (t === 'nfrom') ok = v != null && v !== '' && Number(v) >= Number(e.value);
+      else if (t === 'nto') ok = v != null && v !== '' && Number(v) <= Number(e.value);
+    });
+    return ok;
+  }
+
   function go(id) { var c = REG[id]; if (c && typeof window[c.render] === 'function') window[c.render](); }
   function num(id) { var c = REG[id], o = c.search ? $(c.search) : null; if (o) o.value = $('lb-' + id + '-num').value; go(id); }
   function reset(id) {
     var c = REG[id];
     ['num', 'sup', 'from', 'to', 'st'].concat((c.refs || []).map(function (_, i) { return 'r' + i; })).forEach(function (k) { var e = $('lb-' + id + '-' + k); if (e) e.value = ''; });
     $('lb-' + id + '-sort').value = 'num_desc';
+    var cb = $('lb-' + id + '-cf'); if (cb) cb.querySelectorAll('[data-k]').forEach(function (e) { e.value = ''; });
     var o = c.search ? $(c.search) : null; if (o) o.value = '';
     go(id);
   }
@@ -68,7 +108,9 @@
       var sig = JSON.stringify(opts);
       if (stSel.dataset.sig !== sig) { var cur = stSel.value; stSel.innerHTML = '<option value="">الكل</option>' + opts.map(function (o) { return '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>'; }).join(''); stSel.value = cur; stSel.dataset.sig = sig; }
     }
+    cfBlock(id);
     var out = data.filter(function (d) {
+      if (!cfPass(id, d)) return false;
       if (qn && lc(c.numText ? c.numText(d) : c.num(d)).indexOf(qn) < 0) return false;
       if (qs && lc(c.sup(d)).indexOf(qs) < 0) return false;
       for (var i = 0; i < refQ.length; i++) if (refQ[i] && lc(c.refs[i].get(d)).indexOf(refQ[i]) < 0) return false;
@@ -89,5 +131,5 @@
     return out.sort(cmp || function (a, b) { return numOf(c.num(b)) - numOf(c.num(a)); });
   }
 
-  window.LB = { mount: mount, apply: apply, go: go, num: num, reset: reset, reg: REG };
+  window.LB = { cfBlock: cfBlock, mount: mount, apply: apply, go: go, num: num, reset: reset, reg: REG };
 })();

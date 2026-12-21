@@ -55,3 +55,33 @@ def put_purchase_settings(payload: SettingsIn, db: Session = Depends(get_db),
                         details=json.dumps(changed, ensure_ascii=False)[:2000]))
     db.commit()
     return {"settings": merged, "changed": list(changed.keys())}
+
+
+# ---------------- الحقول المخصصة لفاتورة المشتريات ----------------
+from app.core import custom_fields as cfm  # noqa: E402
+
+
+class FieldsIn(BaseModel):
+    fields: list
+
+
+@router.get("/purchase-fields")
+def get_purchase_fields(db: Session = Depends(get_db)):
+    return {"fields": cfm.get_defs(db), "types": cfm.TYPES, "positions": list(cfm.POSITIONS)}
+
+
+@router.put("/purchase-fields")
+def put_purchase_fields(payload: FieldsIn, db: Session = Depends(get_db),
+                        user=Depends(require_permission("purchasing", "approve"))):
+    fields = cfm.sanitize_defs(payload.fields)
+    who = getattr(user, "full_name", None) or getattr(user, "username", None) or "مستخدم النظام"
+    val = json.dumps({"fields": fields}, ensure_ascii=False)
+    row = db.query(AppSetting).filter(AppSetting.key == cfm.KEY).first()
+    if row:
+        row.value, row.updated_by = val, who
+    else:
+        db.add(AppSetting(key=cfm.KEY, value=val, updated_by=who))
+    db.add(AuditLog(entity_type="purchase_settings", entity_id="custom_fields", action="update", actor=who,
+                    details=json.dumps([f["label"] for f in fields], ensure_ascii=False)[:2000]))
+    db.commit()
+    return {"fields": fields}

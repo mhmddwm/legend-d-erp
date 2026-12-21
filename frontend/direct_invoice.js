@@ -284,6 +284,10 @@
     s('dinvTaxLabel', ks.length === 1 ? 'الضريبة (' + (used[ks[0]].name_ar || ks[0]) + ' ' + used[ks[0]].rate + '%)' : (ks.length > 1 ? 'الضريبة (' + ks.length + ' أنواع)' : 'الضريبة'));
     var dg = $('dinvDiscount'); if (dg && dg.parentNode) dg.parentNode.style.display = T.d > 0 ? '' : 'none';
     var gg = $('dinvGross'); if (gg && gg.parentNode) gg.parentNode.style.display = T.d > 0 ? '' : 'none';
+    /* تنبيه: ضريبة غير مربوطة بحساب → لن تظهر كسطر مستقل في القيد (تُدمج في المخزون) */
+    if (window.__inputVatSet === undefined) { window.__inputVatSet = null; try { api('GET', '/api/account-settings').then(function (r) { var ro = (r.roles || []).filter(function (x) { return x.key === 'input_vat'; })[0]; window.__inputVatSet = !!(ro && ro.source === 'custom'); recalc(); }).catch(function () { window.__inputVatSet = true; }); } catch (e) { window.__inputVatSet = true; } }
+    var w = $('dvTaxWarn'); if (!w && ie && ie.parentNode) { w = document.createElement('div'); w.id = 'dvTaxWarn'; w.style.cssText = 'background:#fff6cc;border:1px solid #f0d56a;color:#6b4e00;border-radius:10px;padding:8px 12px;margin:8px 0;font-size:12.5px;font-weight:700;line-height:1.8;display:none'; ie.parentNode.insertBefore(w, ie); }
+    if (w) { var na = ks.filter(function (k) { return !used[k].account_code; }); var show = na.length && X.tax > 0 && window.__inputVatSet === false; w.style.display = show ? '' : 'none'; if (show) w.textContent = '⚠ الضريبة (' + na.join('، ') + ') غير مربوطة بحساب، لذلك لن تظهر كسطر مستقل في القيد بل تُضاف إلى المخزون. اربط حساب ضريبة المدخلات بنوع الضريبة (إعدادات الضرائب) أو حدّد «ضريبة المشتريات (مدخلات) — الافتراضية» في إعدادات الحسابات.'; }
     s('dvCount', valid.length); s('dvSumItems', valid.length); s('dvSumQty', qfmt(valid.reduce(function (a, l) { return a + num(l.qty); }, 0)));
     var d = $('dinvDate') && $('dinvDate').value ? new Date($('dinvDate').value) : new Date(), terms = parseInt(($('dinvTerms') || {}).value) || 0;
     if (!isNaN(d)) { d.setDate(d.getDate() + terms); s('dvDue', terms > 0 ? 'يستحق السداد في ' + d.toISOString().slice(0, 10) : 'الدفع فوري'); }

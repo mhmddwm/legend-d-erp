@@ -46,6 +46,11 @@ ROLES = [
          include_ar=["تسويات المشتريات", "فروقات المشتريات", "فروقات تسويه"],
          include_en=["purchase adjustment", "purchase variance", "rounding difference"],
          exclude=["جرد", "مخزون"]),
+    dict(key="input_vat", label="ضريبة المشتريات (مدخلات) — الافتراضية", type="assets", legacy="", optional=True,
+         used_by="فواتير ومرتجعات المشتريات: تظهر الضريبة كسطر مستقل بالقيد لأي نوع ضريبة غير مربوط بحساب خاص",
+         include_ar=["ضريبه المدخلات", "ضريبه القيمه المضافه مدخلات", "ضريبه المشتريات", "ضريبه قيمه مضافه مدخلات"],
+         include_en=["input vat", "vat input", "input tax", "vat receivable"],
+         exclude=["مخرجات", "output", "مبيعات", "sales", "payable"]),
     dict(key="payable", label="حساب الموردين الافتراضي", type="liabilities", legacy="211",
          legacy_new_supplier="2111",
          used_by="المورد الجديد، فواتير المشتريات، مدفوعات الموردين",
@@ -257,6 +262,8 @@ def audit_chart(accounts, settings=None):
     used = defaultdict(list)
     for role in ROLES:
         code, source = resolve_role_code(role, settings)
+        if role.get("optional") and source == "default":
+            continue                      # دور اختياري غير مضبوط: لا يُعدّ خللاً
         acc = by_code.get(code)
         if acc is None:
             add("error", "role_missing",

@@ -3440,6 +3440,7 @@ function togglePinvNewForm(forceOpen){
   const open = forceOpen===true ? true : (forceOpen===false ? false : isHidden);
   box.style.display = open ? 'block' : 'none';
   if(open){
+    if(window.PCF) PCF.set('pinv', null);
     if(typeof populatePinvTaxTypeSelects === 'function') populatePinvTaxTypeSelects();
     // تطبيق نوع الضريبة وطريقة الاحتساب الافتراضيين من إعدادات المشتريات
     if(typeof loadPurchaseSettings === 'function'){
@@ -3493,7 +3494,7 @@ async function submitPinv(){
   err.textContent='';
   try{
     const _st=document.getElementById('pinvSupplierTotal')?.value; const supplier_total=(_st!==undefined&&_st!=='')?Number(_st):null; const match_reason=(document.getElementById('pinvMatchReason')?.value||'').trim()||null;
-    await api('POST','/api/purchase-invoices',{grn_number,inv_date,received_date,supplier_inv_number,payment_terms_days,cost_center_code,tax_type_code,tax_calc_method,supplier_total,match_reason,...(window.InvoiceAdjust?InvoiceAdjust.payload('pinv'):{})});
+    await api('POST','/api/purchase-invoices',{grn_number,inv_date,received_date,supplier_inv_number,payment_terms_days,cost_center_code,tax_type_code,tax_calc_method,supplier_total,match_reason,custom_fields:(window.PCF?PCF.payload('pinv'):undefined),...(window.InvoiceAdjust?InvoiceAdjust.payload('pinv'):{})});
     if(window.InvoiceAdjust) InvoiceAdjust.reset('pinv');
     ['pinvSupplierTotal','pinvMatchReason'].forEach(id=>{const e=document.getElementById(id); if(e) e.value='';});
     document.getElementById('pinvGrn').value='';
@@ -3570,6 +3571,7 @@ function renderInvoices(){
   let data=Array.isArray(invoices)?[...invoices]:[];
   const invCancelledCount=data.filter(i=>i.status==='cancelled').length;
   if(!window.__showCancelledDocs) data=data.filter(i=>i.status!=='cancelled');
+  if(window.PCF) PCF.syncListHead();
   data=LB.apply('inv',data);
 
   body.innerHTML=data.map(inv=>{
@@ -3584,6 +3586,7 @@ function renderInvoices(){
       <td>${fmt(inv.total)}${(inv.tax_amount && Number(inv.tax_amount)>0) ? `<div style="font-size:10.5px;color:#0b67c2;margin-top:2px">شامل ضريبة ${fmt(inv.tax_amount)}</div>` : ''}${(Number(inv.returned_total)>0) ? `<div style="font-size:10.5px;color:#b45309;margin-top:2px">↩️ مرتجع −${fmt(inv.returned_total)}</div><div style="font-size:11px;color:#15803d;font-weight:700;margin-top:1px">الصافي ${fmt(inv.net_total)}</div>` : ''}</td>
       <td>${pinvEsc(inv.due_date||'-')}</td>
       <td>${getPinvBadge(inv)}</td>
+      ${window.PCF?PCF.listCells(inv):''}
       <td style="text-align:center" onclick="event.stopPropagation()">
         <button type="button" class="pinv-actions-btn" onclick="togglePinvActionsMenu(event,'${pinvEsc(inv.inv_number)}')" title="الإجراءات">⋮</button>
       </td>
@@ -3886,6 +3889,7 @@ function buildPinvDetailPageHtml(inv){
   .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#0f2744;color:#fff;padding:10px 20px;border-radius:10px;font-size:13px;font-weight:700;z-index:60;box-shadow:0 8px 20px rgba(0,0,0,.25);display:none;}
 
   @media print{
+    .no-print{display:none!important}
     body{background:#fff;}
     .toolbar, .inline-modal-backdrop, .toast{display:none !important;}
     .page{padding:0;max-width:none;}
@@ -3919,7 +3923,9 @@ function buildPinvDetailPageHtml(inv){
         </div>
         <div>${badge}</div>
       </div>
+      ${window.PCF&&PCF.viewHtml(inv,'top')?`<div class="pinv-info-grid" style="margin-bottom:14px">${PCF.viewHtml(inv,'top')}</div>`:''}
       <div class="pinv-info-grid">
+        ${window.PCF?PCF.viewHtml(inv,'right'):''}
         <div><label>المورد</label>${pinvEsc(sup?sup.name:inv.supplier_code)}</div>
         <div><label>تاريخ الفاتورة</label>${pinvEsc(inv.inv_date)}</div>
         <div><label>تاريخ الاستحقاق</label>${pinvEsc(inv.due_date||'-')}</div>
@@ -3929,6 +3935,7 @@ function buildPinvDetailPageHtml(inv){
         <div><label>تاريخ الاستلام الفعلي</label>${pinvEsc(inv.received_date||'—')}</div>
         <div><label>أنشأها</label>${pinvEsc(inv.created_by||'—')}</div>
         <div><label>آخر تعديل بواسطة</label>${pinvEsc(inv.updated_by||'—')}</div>
+        ${window.PCF?PCF.viewHtml(inv,'left'):''}
       </div>
     </div>
 
@@ -3941,6 +3948,7 @@ function buildPinvDetailPageHtml(inv){
         <div class="grand"><span>الإجمالي الكلي</span><span>${fmt(inv.total)}</span></div>
       </div></div>
     </div>
+    ${window.PCF&&PCF.viewHtml(inv,'bottom')?`<div class="card"><div class="pinv-info-grid">${PCF.viewHtml(inv,'bottom')}</div></div>`:''}
 
     <div class="card">
       <div class="section-title">📝 ملاحظات</div>
@@ -4641,6 +4649,7 @@ function copyPinvToNewInvoice(invNumber){
   const ccEl=document.getElementById('dinvCostCenter'); if(ccEl) ccEl.value=inv.cost_center_code||'';
   const ttEl=document.getElementById('dinvTaxType'); if(ttEl) ttEl.value=inv.tax_type_code||'';
   if(window.InvoiceAdjust){ const pc=Number(inv.invoice_discount_pct)||0, am=Number(inv.invoice_discount_amount)||0; InvoiceAdjust.restore('dinv',{ v: pc>0?String(pc):(am>0?String(am):''), t: pc>0?'pct':'amt', a: Number(inv.adjustment_amount)?String(inv.adjustment_amount):'', n: inv.adjustment_note||'' }); if(typeof recalcDinvTotals==='function') recalcDinvTotals(); }
+  if(window.PCF) PCF.set('dinv', inv.custom_fields||{}, {copy:true});
   renderDinvLines();
 }
 window.copyPinvToNewInvoice = copyPinvToNewInvoice;
@@ -5147,6 +5156,7 @@ function resetDirectInvoiceForm(){
     if(tt) tt.value='';
     if(tcm) tcm.value='exclusive';
   }
+  if(window.PCF) PCF.set('dinv', null);
   if(typeof recalcDinvTotals === 'function') recalcDinvTotals();
 }
 window.resetDirectInvoiceForm = resetDirectInvoiceForm;
@@ -5161,6 +5171,7 @@ function editDirectInvoice(invNumber){
   set('dinvDate',inv.inv_date||''); set('dinvRecvDate',inv.received_date||inv.inv_date||''); set('dinvSupNum',inv.supplier_inv_number||''); set('dinvRef','');
   const tcm=document.getElementById('dinvTaxCalcMethod'); if(tcm) tcm.value=inv.tax_calc_method||'exclusive';
   showDinvTaxMethod(inv);
+  if(window.PCF) PCF.set('dinv', inv.custom_fields||{}, {edit:true});
   const box=document.getElementById('dinvFormBox');
   let b=document.getElementById('dinvEditBanner');
   if(!b && box){ b=document.createElement('div'); b.id='dinvEditBanner'; box.insertBefore(b, box.firstChild); }
@@ -5218,7 +5229,7 @@ async function submitDirectPinv(){
     const editOf=window.__dinvEditOf||null;
     const created=await api('POST', editOf ? `/api/purchase-invoices/${encodeURIComponent(editOf)}/direct-edit` : '/api/purchase-invoices/direct',{
       supplier_code, inv_date, received_date, supplier_inv_number, reference, payment_terms_days, cost_center_code,
-      tax_type_code, tax_calc_method, warehouse_id, ...(window.InvoiceAdjust?InvoiceAdjust.payload('dinv'):{}),
+      tax_type_code, tax_calc_method, warehouse_id, custom_fields:(window.PCF?PCF.payload('dinv'):undefined), ...(window.InvoiceAdjust?InvoiceAdjust.payload('dinv'):{}),
       lines: valid.map(l=>{
         const it=(items||[]).find(i=>i.code===l.itemCode);
         const factor = it ? (getItemUnitFactor(it, l.unit)||1) : 1;
@@ -10248,7 +10259,8 @@ async function migrateSuppliersCache(){
       refs:[{label:'رقم فاتورة المورد',get:d=>d.supplier_inv_number},{label:'رقم الاستلام',get:d=>d.grn_number}],
       num:d=>d.inv_number,sup:d=>supOf(d.supplier_code),date:d=>d.inv_date,status:d=>d.status,total:d=>d.total,
       statuses:[['posted','مرحّلة'],['cancelled','ملغاة']],
-      extraSorts:[['recv_desc','الاستلام الفعلي (الأحدث)',(a,b)=>String(b.received_date||'').localeCompare(String(a.received_date||''))]]});
+      extraSorts:[['recv_desc','الاستلام الفعلي (الأحدث)',(a,b)=>String(b.received_date||'').localeCompare(String(a.received_date||''))]],
+      custom:{defs:()=>window.PCF?PCF.filterDefs():[],get:d=>d.custom_fields||{}}});
     LB.mount({id:'grn',search:'grnSearch',render:'renderGRNs',numLabel:'رقم الاستلام',
       refs:[{label:'رقم أمر الشراء',get:d=>d.po_number},{label:'المرجع',get:d=>d.reference}],
       num:d=>d.grn_number,sup:d=>supOf(d.supplier_code),date:d=>d.grn_date,status:d=>d.invoice_status,total:d=>d.total,

@@ -640,6 +640,7 @@ class PurchaseInvoice(Base):
     invoice_discount_amount = Column(Numeric(18, 2), nullable=True, default=0) # أو مبلغ (المحتسَب فعلياً)
     adjustment_amount = Column(Numeric(18, 2), nullable=True, default=0)       # تسوية بعد الضريبة (+ زيادة / − نقص)
     adjustment_note = Column(String(200), nullable=True)
+    custom_fields = Column(JSON, nullable=True)       # قيم الحقول المخصصة {key: value}
     created_by = Column(String(120), nullable=True)
     updated_by = Column(String(120), nullable=True)
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
