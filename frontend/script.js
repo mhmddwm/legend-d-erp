@@ -3810,6 +3810,7 @@ function buildPinvDetailPageHtml(inv){
     display:flex;align-items:center;gap:8px;flex-wrap:wrap;box-shadow:0 6px 18px rgba(15,39,68,.25);margin-bottom:22px;}
   .toolbar .tb-title{color:#fff;font-weight:800;font-size:14px;margin-left:auto;padding-right:6px;white-space:nowrap;opacity:.9}
   a.tb-btn{text-decoration:none}
+  .crumb{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px;font-weight:600;color:#7a8898;margin-bottom:10px}.crumb a{color:#1f5fbf;text-decoration:none}.crumb b{color:#0f2744}.crumb .sep{opacity:.6}
   .tb-btn{display:flex;align-items:center;gap:6px;background:rgba(255,255,255,.08);color:#eaf1fb;border:1px solid rgba(255,255,255,.14);
     border-radius:10px;padding:8px 13px;font-family:inherit;font-size:12.5px;font-weight:700;cursor:pointer;transition:.15s;white-space:nowrap;}
   .tb-btn:hover{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.3);transform:translateY(-1px);}
@@ -3909,6 +3910,7 @@ function buildPinvDetailPageHtml(inv){
   </div>
 
   <div class="page">
+    <div id="pdCrumb" class="crumb"></div>
     <div class="card">
       <div class="doc-head">
         <div>
@@ -4140,6 +4142,20 @@ function buildPinvDetailPageHtml(inv){
     else if(e.altKey && (e.key==='h'||e.key==='H')){ e.preventDefault(); PD_OPN.NavExt.go('home'); }
     else if(e.key==='Escape' && !document.querySelector('.inline-modal-backdrop.show,.show')){ PD_OPN.NavExt.closeView(); }
   });
+  (function(){
+    const bar=document.getElementById('pdCrumb'); if(!bar) return;
+    let t=null; try{ t=PD_EMB?PD_OPN.NavExt.trail('purchase_invoices'):null; }catch(_){}
+    const L=(c,x)=>'<a href="#" data-c="'+c+'">'+x+'</a>';
+    bar.innerHTML=[L('home','🏠 الرئيسية')].concat(t&&t.section?[L('sec',esc2(t.section))]:[]).concat([L('tab',esc2(t?t.label:'فواتير الشراء')),'<b>'+esc2(INV_NUMBER)+'</b>']).join(' <span class="sep">‹</span> ');
+    bar.addEventListener('click',function(e){
+      const a=e.target.closest('a[data-c]'); if(!a) return; e.preventDefault();
+      if(!PD_EMB) return;
+      const c=a.dataset.c;
+      if(c==='home') PD_OPN.NavExt.go('home');
+      else if(c==='tab') PD_OPN.NavExt.go('purchase_invoices');
+      else { PD_OPN.NavExt.closeView(); PD_OPN.NavExt.go('purchase_invoices'); if(t) PD_OPN.NavExt.openSection(t.secEl); }
+    });
+  })();
   window.pdCloseModal = function(id){ document.getElementById(id).classList.remove('show'); };
 
   window.pdAction = function(action){

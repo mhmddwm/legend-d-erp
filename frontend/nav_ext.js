@@ -24,6 +24,7 @@
     if (f) f.remove();
     document.body.style.overflow = '';
     if (!keepHash && /^#\/view\//.test(location.hash)) setHash('#/' + TAB);
+    setTimeout(function () { crumb(); }, 0);
   }
   function openView(ref, print) {
     var inv = invs().find(function (i) { return i.inv_number === ref; });
@@ -38,7 +39,7 @@
     document.body.style.overflow = 'hidden';
     var h = '#/view/pinv/' + encodeURIComponent(ref) + (print ? '/print' : '');
     if (location.hash !== h) pushHash(h);
-    document.title = 'فاتورة ' + ref + ' — LEGEND D ERP';
+    document.title = 'فاتورة ' + ref + ' — LEGEND D ERP'; crumb(TAB);
   }
   function go(tab) {
     closeView();
@@ -102,6 +103,54 @@
   window.addEventListener('popstate', route);
   if (document.readyState === 'complete') setTimeout(route, 500); else window.addEventListener('load', function () { setTimeout(route, 700); });
 
+
+  /* ---------- مسار التنقّل (breadcrumb) أعلى كل شاشة ---------- */
+  function trail(tab) {
+    var it = document.querySelector('.sb-item[data-tab="' + tab + '"]') || document.querySelector('[data-tab="' + tab + '"]'); if (!it) return null;
+    var sec = it.closest ? it.closest('.sb-section') : null, sb = sec && sec.querySelector('.sb-section-btn span');
+    var label = (it.textContent || '').trim();
+    return { section: sb ? sb.textContent.trim() : '', secEl: sec, label: label };
+  }
+  function openSection(sec) { if (sec) { sec.classList.add('open'); try { sec.scrollIntoView({ block: 'nearest' }); } catch (e) { } } }
+  var curTab = '';
+  function crumb(tab) {
+    if (tab) curTab = tab;
+    var wrap = document.querySelector('.wrap'); if (!wrap) return;
+    var bar = document.getElementById('navCrumb');
+    if (!bar) {
+      bar = document.createElement('div'); bar.id = 'navCrumb';
+      bar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;font:600 12.5px Cairo,sans-serif;color:#7a8898;margin:0 0 10px;direction:rtl';
+      wrap.insertBefore(bar, wrap.firstChild);
+      bar.addEventListener('click', function (e) {
+        var a = e.target.closest('[data-c]'); if (!a) return; e.preventDefault();
+        var c = a.dataset.c;
+        if (c === 'home') go('home');
+        else if (c === 'sec') { var t = trail(curTab); if (t) openSection(t.secEl); }
+        else if (c === 'tab') go(curTab);
+      });
+    }
+    var t = curTab && curTab !== 'home' ? trail(curTab) : null;
+    if (!t || !t.label) { bar.style.display = 'none'; return; }
+    var m = /^#\/view\/pinv\/([\w\-.%]+)/.exec(location.hash || ''), last = m ? decodeURIComponent(m[1]) : '';
+    var lk = function (c, txt) { return '<a href="#" data-c="' + c + '" style="color:#1f5fbf;text-decoration:none">' + esc(txt) + '</a>'; };
+    var parts = [lk('home', '🏠 الرئيسية')];
+    if (t.section) parts.push(lk('sec', t.section));
+    parts.push(last ? lk('tab', t.label) : '<b style="color:#0f2744">' + esc(t.label) + '</b>');
+    if (last) parts.push('<b style="color:#0f2744">' + esc(last) + '</b>');
+    bar.innerHTML = parts.join(' <span style="opacity:.6">‹</span> ');
+    bar.style.display = 'flex';
+  }
+  function hookCrumb() {
+    var f = window.activateTab;
+    if (typeof f !== 'function') return setTimeout(hookCrumb, 400);
+    if (!f.__crumb) {
+      var g = function (t) { var r = f.apply(this, arguments); if (typeof t === 'string') crumb(t); return r; };
+      g.__crumb = true; for (var k in f) { try { g[k] = f[k]; } catch (e) { } } window.activateTab = g;
+    }
+    var m = /^#\/([\w\-]+)$/.exec(location.hash || ''); if (m) crumb(m[1]);
+  }
+  setTimeout(hookCrumb, 900);
+
   /* ---------- البحث السريع Ctrl+K ---------- */
   function sources() {
     var out = [], seen = {};
@@ -160,5 +209,5 @@
     }
   }
   document.addEventListener('keydown', onKey);
-  window.NavExt = { openView: openView, closeView: closeView, act: act, go: go, palette: palette };
+  window.NavExt = { trail: trail, openSection: openSection, crumb: crumb, openView: openView, closeView: closeView, act: act, go: go, palette: palette };
 })();
