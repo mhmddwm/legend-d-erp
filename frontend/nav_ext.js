@@ -78,11 +78,21 @@
     if (!localStorage.getItem('legend_token') || routed === h) return;
     routed = h;
     var ref = decodeURIComponent((mv || ma)[ma ? 2 : 1]);
+    var cover = null;
+    if (mv) {                                   // شاشة انتظار بدل ظهور الصفحة الرئيسية أثناء تحميل الخادم المجاني
+      cover = document.createElement('div');
+      cover.id = 'navLoading';
+      cover.style.cssText = 'position:fixed;inset:0;z-index:9995;background:#f4f7fb;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;font:700 16px Cairo,sans-serif;color:#0f2744;direction:rtl';
+      cover.innerHTML = '<div>⏳ جارٍ فتح الفاتورة <b>' + esc(ref) + '</b>…</div><div style="font-size:12px;color:#7a8898;font-weight:600">قد يستغرق التحميل دقيقة عند أول فتح (الخادم المجاني)</div>';
+      document.body.appendChild(cover);
+    }
     var tries = 0, t = setInterval(function () {
       tries++;
-      var ready = !window.__erpLoading && typeof window.buildPinvDetailPageHtml === 'function' && invs().some(function (i) { return i.inv_number === ref; });
-      if (!ready && tries < 100) return;
-      clearInterval(t);
+      var have = typeof window.buildPinvDetailPageHtml === 'function' && invs().some(function (i) { return i.inv_number === ref; });
+      // العرض يكفيه وصول قائمة الفواتير والموردين؛ الإجراءات تنتظر اكتمال التحميل
+      var ready = have && (mv ? (!window.__erpLoading || tries > 40) : !window.__erpLoading);
+      if (!ready && tries < 450) return;
+      clearInterval(t); if (cover) cover.remove();
       if (!ready) { setHash('#/' + TAB); if (window.toast) window.toast('تعذّر العثور على الفاتورة ' + ref, true); return; }
       if (mv) { if (window.activateTab) window.activateTab(TAB); openView(ref, !!mv[2]); }
       else act(ma[1], ref);
