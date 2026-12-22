@@ -5506,7 +5506,7 @@ function openPurchaseReturnView(rtNumber){
     ? `<div class="row"><span>الصافي</span><span>${fmt(prt.subtotal)}</span></div>
        <div class="row"><span>الضريبة${taxType?` (نصيب من ${prtEsc(taxType.name_ar||taxType.code)} ${fmt(taxType.rate)}%)`:''}</span><span>${fmt(prt.tax_amount)}</span></div>`
     : '';
-  const html=`<div class="po-decision-dialog" id="prtViewDialog"><div class="box">
+  const html=`<div class="po-decision-dialog" id="prtViewDialog"><div class="box" style="max-width:980px;width:96%;max-height:92vh;overflow:auto">
     <div class="rfq-section-head">
       <h3>مرتجع مشتريات ${prtEsc(prt.rt_number)}</h3>
       <button class="btn secondary" onclick="document.getElementById('prtViewDialog').remove()">إغلاق</button>
@@ -5525,10 +5525,45 @@ function openPurchaseReturnView(rtNumber){
       <span>✅ تم ترحيل القيد المحاسبي رقم <b>#${prt.journal_entry_id}</b> تلقائياً (مدين حساب المورد / دائن المخزون${prt.tax_amount>0?' وضريبة المشتريات':''}).</span>
       <button class="btn secondary" onclick="document.getElementById('prtViewDialog')?.remove(); openEntryDetail(${prt.journal_entry_id})">📒 فتح القيد المحاسبي</button>
     </div>` : ''}
+    <div id="prtVLinks"></div>
+    <div id="prtVJournal"></div>
+    <div class="dl-sec">🕘 سجل النشاط (من فعل ماذا ومتى)</div>
+    <div id="prtVAudit"><div class="dl-empty">جارٍ تحميل سجل النشاط…</div></div>
   </div></div>`;
   document.body.insertAdjacentHTML('beforeend', html);
+  loadPrtViewExtras(prt);
 }
 window.openPurchaseReturnView = openPurchaseReturnView;
+
+// المستندات المرتبطة + القيد المحاسبي (بنوده) + سجل النشاط — نفس معلومات صفحة فاتورة المشتريات
+function loadPrtViewExtras(prt){
+  const DL=window.DocLinks; if(!DL) return;
+  DL.css();
+  const dlg=document.getElementById('prtViewDialog');
+  if(dlg) dlg.addEventListener('click',e=>{ if(e.target.closest('a.doclink')) dlg.remove(); });
+  const T={purchase_invoice:'فاتورة مشتريات',journal_entry:'قيد محاسبي',supplier:'مورد',goods_receipt:'إذن استلام',purchase_return:'مرتجع'};
+  api('GET','/api/doc-links/purchase_return/'+encodeURIComponent(prt.rt_number)).then(c=>{
+    const links=(c.links||[]);
+    const box=document.getElementById('prtVLinks'); if(!box) return;
+    const grp={},order=[]; links.forEach(l=>{const g=l.group||'مرتبطة'; if(!grp[g]){grp[g]=[];order.push(g);} grp[g].push(l);});
+    box.innerHTML = order.length ? '<div class="dl-sec">🔗 المستندات المرتبطة</div>'+order.map(g=>'<div class="dl-grp"><b>'+prtEsc(g)+'</b>'+grp[g].map(l=>
+      '<div class="dl-lk"><span class="rel">'+prtEsc(l.relation)+'</span>'+DL.link(l.type,l.ref,prtEsc(l.label))+'<span class="meta">'+[l.date, l.status?'<span class="dl-st'+(l.status_raw==='cancelled'?' bad':'')+'">'+prtEsc(l.status)+'</span>':'', l.amount!=null?DL.money(l.amount):''].filter(Boolean).join(' · ')+'</span></div>').join('')+'</div>').join('') : '';
+    const js=links.filter(l=>l.type==='journal_entry');
+    return Promise.all(js.map(l=>api('GET','/api/doc-links/journal_entry/'+l.ref).then(j=>({l,j})).catch(()=>null))).then(list=>{
+      list=list.filter(Boolean); const jb=document.getElementById('prtVJournal'); if(!jb||!list.length) return;
+      jb.innerHTML='<div class="dl-sec">📒 القيود المحاسبية</div>'+list.map(x=>{
+        let d=0,cr=0;
+        return '<div class="dl-grp"><b>'+DL.link('journal_entry',x.l.ref,prtEsc(x.l.label))+(x.l.status?' <span class="dl-st'+(x.l.status_raw==='cancelled'?' bad':'')+'">'+prtEsc(x.l.status)+'</span>':'')+'</b></div>'+
+          '<table class="dl-t"><thead><tr><th>الحساب</th><th>البيان</th><th>مدين</th><th>دائن</th></tr></thead><tbody>'+
+          (x.j.lines||[]).map(r=>{d+=r.debit;cr+=r.credit;return '<tr><td>'+prtEsc(r.account)+' — '+prtEsc(r.account_name)+'</td><td>'+prtEsc(r.description||'')+'</td><td class="n">'+(r.debit?DL.money(r.debit):'')+'</td><td class="n">'+(r.credit?DL.money(r.credit):'')+'</td></tr>';}).join('')+
+          '<tr><th colspan="2">الإجمالي</th><th class="n">'+DL.money(d)+'</th><th class="n">'+DL.money(cr)+'</th></tr></tbody></table>';
+      }).join('<div style="height:10px"></div>');
+    });
+  }).catch(()=>{});
+  api('GET','/api/audit/purchase_return/'+encodeURIComponent(prt.rt_number)).then(a=>{
+    const b=document.getElementById('prtVAudit'); if(b) b.innerHTML=DL.auditHtml(a);
+  }).catch(()=>{ const b=document.getElementById('prtVAudit'); if(b) b.innerHTML='<div class="dl-empty">تعذّر تحميل سجل النشاط.</div>'; });
+}
 
 // بناء صفحة طباعة/عرض للمرتجع في تبويب جديد
 function buildPrtPrintHtml(prt){

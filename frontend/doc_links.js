@@ -11,7 +11,7 @@
   };
   var ACT = {
     created: ['✅', 'إنشاء'], edited: ['✏️', 'تعديل'], cancelled: ['🗑️', 'إلغاء'], approved: ['👍', 'اعتماد'], deleted: ['❌', 'حذف'],
-    purged: ['🧹', 'مسح نهائي'], return_created: ['↩️', 'مرتجع'], return_cancelled: ['↩️', 'إلغاء مرتجع'], payment_received: ['💳', 'سداد'], payment_cancelled: ['💳', 'إلغاء سداد']
+    purged: ['🧹', 'مسح نهائي'], return_created: ['↩️', 'مرتجع'], return_cancelled: ['↩️', 'إلغاء مرتجع'], payment_received: ['💳', 'سداد'], payment_cancelled: ['💳', 'إلغاء سداد'], repriced: ['💲', 'إعادة تسعير']
   };
 
   function href(type, ref) { return location.origin + location.pathname + '#/doc/' + type + '/' + encodeURIComponent(ref); }
@@ -136,5 +136,5 @@
   window.addEventListener('hashchange', route);
   if (document.readyState === 'complete') setTimeout(route, 600); else window.addEventListener('load', function () { setTimeout(route, 900); });
 
-  window.DocLinks = { href: href, link: link, open: open, card: card, auditHtml: auditHtml, fmtTime: fmtTime };
+  window.DocLinks = { css: css, money: money, href: href, link: link, open: open, card: card, auditHtml: auditHtml, fmtTime: fmtTime };
 })();

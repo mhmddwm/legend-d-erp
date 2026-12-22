@@ -211,6 +211,33 @@ def entity_audit(entity_type: str, entity_id: str, db: Session = Depends(get_db)
         out.append({"id": r.id, "action": r.action, "actor": r.actor, "created_at": r.created_at.isoformat() if r.created_at else None,
                     "summary": (d or {}).get("summary") if d else r.details, "before": (d or {}).get("before"),
                     "after": (d or {}).get("after"), "links": (d or {}).get("links")})
+    if entity_type == "purchase_return":
+        out = _return_legacy_audit(db, entity_id, out)
+    return out
+
+
+def _return_legacy_audit(db, rt_number, out):
+    """مرتجعات قديمة (قبل تسجيل نشاطها المستقل): يُستخرج إنشاؤها/إلغاؤها من سجل الفاتورة ومن بيانات المرتجع نفسه."""
+    rt = db.query(PurchaseReturn).filter(PurchaseReturn.rt_number == rt_number).first()
+    if not rt:
+        return out
+    have = {o["action"] for o in out}
+    legacy = (db.query(AuditLog).filter(AuditLog.entity_type == "purchase_invoice", AuditLog.entity_id == rt.inv_number,
+                                        AuditLog.action.in_(["return_created", "return_cancelled"])).all())
+    for r in legacy:
+        if rt_number not in (r.details or ""):
+            continue
+        act = "created" if r.action == "return_created" else "cancelled"
+        if act in have:
+            continue
+        have.add(act)
+        out.append({"id": -r.id, "action": act, "actor": r.actor, "created_at": r.created_at.isoformat() if r.created_at else None,
+                    "summary": r.details, "before": None, "after": None, "links": [{"type": "purchase_invoice", "ref": rt.inv_number}]})
+    if "created" not in have:
+        out.append({"id": -1, "action": "created", "actor": None, "created_at": rt.created_at.isoformat() if rt.created_at else None,
+                    "summary": f"إنشاء المرتجع على الفاتورة {rt.inv_number} — الإجمالي {float(rt.total or 0):,.2f}", "before": None, "after": None,
+                    "links": [{"type": "purchase_invoice", "ref": rt.inv_number}]})
+    out.sort(key=lambda o: (o["created_at"] or "", o["id"]), reverse=True)
     return out
 
 

@@ -2489,6 +2489,10 @@ def edit_direct_purchase_invoice(
         for rt in active_returns:
             o, n = _recompute_return(db, rt, inv)
             rt_changes.append({"rt": rt.rt_number, "old_total": round(o, 2), "new_total": round(n, 2)})
+            _audit(db, "purchase_return", rt.rt_number, "repriced", current_user,
+                   f"إعادة تسعير المرتجع بعد تعديل الفاتورة {inv.inv_number}",
+                   before={"الإجمالي": round(o, 2)}, after={"الإجمالي": round(n, 2)},
+                   links=[{"type": "purchase_invoice", "ref": inv.inv_number}])
 
         # 5) قيد التسوية (قيد واحد لكل فاتورة يُحدَّث)
         prior = db.query(func.coalesce(func.sum(PurchaseEditLog.cogs_delta), 0)).filter(PurchaseEditLog.inv_number == inv.inv_number).scalar()
@@ -2844,6 +2848,7 @@ def create_purchase_return(
     payload: PurchaseReturnIn,
     db: Session = Depends(get_db),
     actor: Optional[str] = Query(None, description="اسم مستخدم النظام الذي نفّذ العملية (لسجل النشاط)"),
+    current_user=Depends(get_current_user),
 ):
     _validate_lines(payload.lines, "مرتجع الشراء")
 
@@ -3029,6 +3034,15 @@ def create_purchase_return(
             db, "purchase_invoice", invoice.inv_number, "return_created", actor,
             f"مرتجع {purchase_return.rt_number} بإجمالي {total} (خُصم من رصيد المورد)",
         )
+        _audit(
+            db, "purchase_return", purchase_return.rt_number, "created", current_user,
+            f"إنشاء مرتجع على الفاتورة {invoice.inv_number} — الإجمالي {total:,.2f}",
+            after={"المورد": invoice.supplier_code, "تاريخ المرتجع": str(payload.rt_date), "عدد الأصناف": len(prepared_lines),
+                   "الصافي": round(subtotal, 2), "الضريبة": tax_amount, "الإجمالي": total},
+            links=[{"type": "purchase_invoice", "ref": invoice.inv_number}] +
+                  ([{"type": "journal_entry", "ref": str(purchase_return.journal_entry_id)}] if purchase_return.journal_entry_id else []),
+            fallback_actor=actor,
+        )
 
         db.commit()
         db.refresh(purchase_return)
@@ -3047,6 +3061,7 @@ def cancel_purchase_return(
     rt_number: str,
     db: Session = Depends(get_db),
     actor: Optional[str] = Query(None, description="اسم مستخدم النظام الذي نفّذ العملية (لسجل النشاط)"),
+    current_user=Depends(get_current_user),
 ):
     """إلغاء مرتجع مشتريات: يعيد الكمية المرتجعة إلى المخزون (بمزج
     آمن ضمن التكلفة المتوسطة الحالية، تماماً كاستلام جديد — لا يتطلب
@@ -3105,6 +3120,14 @@ def cancel_purchase_return(
         _log_activity(
             db, "purchase_invoice", purchase_return.inv_number, "return_cancelled", actor,
             f"إلغاء مرتجع {purchase_return.rt_number} — أُعيدت الكمية للمخزون",
+        )
+        _audit(
+            db, "purchase_return", purchase_return.rt_number, "cancelled", current_user,
+            f"إلغاء المرتجع — أُعيدت الكميات للمخزون وأُلغي القيد #{purchase_return.journal_entry_id or '—'}",
+            before={"الحالة": "مرحّل", "الإجمالي": _to_float(purchase_return.total)}, after={"الحالة": "ملغى"},
+            links=[{"type": "purchase_invoice", "ref": purchase_return.inv_number}] +
+                  ([{"type": "journal_entry", "ref": str(purchase_return.journal_entry_id)}] if purchase_return.journal_entry_id else []),
+            fallback_actor=actor,
         )
 
         db.commit()
