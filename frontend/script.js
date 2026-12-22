@@ -5192,7 +5192,7 @@ function resetDirectInvoiceForm(){
     const pset = loadPurchaseSettings();
     if(tm) tm.value = pset.defaultPaymentTerms || 0;
     if(cc) cc.value = pset.defaultCostCenter || '';
-    if(tt) tt.value = pset.defaultTaxType || '';
+    if(tt){ const dtv=pset.defaultTaxType||''; if(dtv && ![...tt.options].some(o=>o.value===dtv)){ const op=document.createElement('option'); op.value=dtv; op.textContent=dtv; tt.appendChild(op); } tt.value=dtv; }
     if(tcm) tcm.value = pset.taxCalcMethod || 'exclusive';
   } else {
     if(tm) tm.value='0';

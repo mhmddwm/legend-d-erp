@@ -237,7 +237,12 @@
   /* ================= عرض الأسطر ================= */
   /* خصم وضريبة لكل سطر (نفس منطق الخادم) */
   function taxList() { return (typeof taxTypes !== 'undefined' && taxTypes) ? taxTypes.filter(function (t) { return t.is_active !== false; }) : []; }
-  function defTax() { return ($('dinvTaxType') || {}).value || ''; }
+  function defTax() {
+    var v = ($('dinvTaxType') || {}).value || '';
+    // فاتورة جديدة: الافتراضي من إعدادات المشتريات (حتى لو لم تُحمَّل قائمة الضرائب وقت فتح النموذج)
+    if (!v && !window.__dinvEditOf) { try { v = loadPurchaseSettings().defaultTaxType || ''; } catch (e) { } }
+    return v;
+  }
   function lineTax(l) { return l.tax === undefined ? defTax() : (l.tax || ''); }
   function calc(l) {
     var g = +(num(l.qty) * num(l.cost)).toFixed(2), d = l.dtype === 'amt' ? num(l.disc) : +(g * Math.min(num(l.disc), 100) / 100).toFixed(2);
