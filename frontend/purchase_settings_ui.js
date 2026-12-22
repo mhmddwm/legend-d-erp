@@ -74,7 +74,7 @@ body.vertical-layout .ps-bar{right:var(--sidebar-w,0)}body.vertical-layout .ps-b
     if (name === 'branches') return g('branches').map(function (b) { return [b.code, b.name_ar || b.name || b.code]; });
     if (name === 'warehouses') return g('warehouses').filter(function (w) { return w.is_active !== false; }).map(function (w) { return [String(w.id), (w.code ? w.code + ' — ' : '') + w.name]; });
     if (name === 'costCenters') return g('costCenters').map(function (c) { return [c.code, c.code + ' — ' + (c.name_ar || c.name || '')]; });
-    if (name === 'taxTypes') return g('taxTypes').map(function (t) { return [t.code, (t.name_ar || t.code) + ' (' + t.rate + '%)']; });
+    if (name === 'taxTypes') return g('taxTypes').map(function (t) { return [t.code, window.taxLbl ? taxLbl(t) : (t.name_ar || t.code) + ' (' + t.rate + '%)']; });
     return [];
   }
   function ctl(f) {

@@ -1837,7 +1837,7 @@ function renderTaxTypeOptionsHtml(selected, lineId){
   return '<option value="">— بدون ضريبة —</option>' +
     list.map(t=>{
       const disabled = usedElsewhere.has(t.code) && t.code!==selected;
-      return `<option value="${t.code}" ${t.code===selected?'selected':''} ${disabled?'disabled':''}>${t.name_ar} (${parseFloat(t.rate)}%)${disabled?' — مستخدمة بسطر آخر':''}</option>`;
+      return `<option value="${t.code}" ${t.code===selected?'selected':''} ${disabled?'disabled':''}>${taxLbl(t)}${disabled?' — مستخدمة بسطر آخر':''}</option>`;
     }).join('');
 }
 
@@ -2031,7 +2031,7 @@ function refreshSelects(){
   if(grnSup){ const cur=grnSup.value; grnSup.innerHTML=options; grnSup.value=cur; }
   if(dinvSup){ const cur=dinvSup.value; dinvSup.innerHTML=options; dinvSup.value=cur; }
   const poTax=document.getElementById('poTaxType');
-  if(poTax){ const cur=poTax.value; poTax.innerHTML='<option value="">— بدون ضريبة —</option>'+(typeof taxTypes!=='undefined'?taxTypes:[]).filter(t=>t.is_active!==false).map(t=>`<option value="${t.code}">${t.name_ar||t.code} — ${fmt(t.rate)}%</option>`).join(''); poTax.value=cur; if(typeof renderPoLines==='function') renderPoLines(); }
+  if(poTax){ const cur=poTax.value; poTax.innerHTML='<option value="">— بدون ضريبة —</option>'+(typeof taxTypes!=='undefined'?taxTypes:[]).filter(t=>t.is_active!==false).map(t=>`<option value="${t.code}">${taxLbl(t)}</option>`).join(''); poTax.value=cur; if(typeof renderPoLines==='function') renderPoLines(); }
   try{ const ps=(typeof loadPurchaseSettings==='function')?loadPurchaseSettings():null; if(ps && poTax && !poTax.dataset.set){ poTax.value=ps.defaultTaxType||''; const pm=document.getElementById('poTaxMethod'); if(pm) pm.value=ps.taxCalcMethod||'exclusive'; poTax.dataset.set='1'; renderPoLines(); } }catch(e){}
 }
 
@@ -3184,7 +3184,7 @@ function renderPoLines(){
   const itemOpts='<option value="">— اختر صنف —</option>'+items.map(i=>`<option value="${i.code}">${i.code} — ${i.name}</option>`).join('');
   const T=poCalc();
   const taxOpts=l=>`<option value="__d" ${l.tax==='__d'?'selected':''}>الافتراضي</option><option value="" ${l.tax===''?'selected':''}>معفى</option>`+
-    (taxTypes||[]).filter(t=>t.is_active!==false).map(t=>`<option value="${t.code}" ${l.tax===t.code?'selected':''}>${t.name_ar||t.code} ${fmt(t.rate)}%</option>`).join('');
+    (taxTypes||[]).filter(t=>t.is_active!==false).map(t=>`<option value="${t.code}" ${l.tax===t.code?'selected':''}>${taxLbl(t)}</option>`).join('');
   body.innerHTML=poLines.map((l,i)=>`<tr>
     <td><select onchange="onPoLineChange(${l.id},'itemCode',this.value)">${itemOpts.replace(`value="${l.itemCode}"`,`value="${l.itemCode}" selected`)}</select></td>
     <td><input type="text" inputmode="decimal" data-num="1" value="${l.qty}" onchange="onPoLineChange(${l.id},'qty',this.value)"></td>
@@ -3658,7 +3658,7 @@ function openPurchaseInvoiceView(invNumber){
     : '';
   const taxRowsHtml = (inv.tax_amount && Number(inv.tax_amount)>0)
     ? `<div class="row"><span>الصافي قبل الضريبة</span><span>${fmt(inv.subtotal)}</span></div>
-       <div class="row"><span>الضريبة${taxType?` (${pinvEsc(taxType.name_ar||taxType.code)} ${fmt(taxType.rate)}%)`:''}</span><span>${fmt(inv.tax_amount)}</span></div>`
+       <div class="row"><span>الضريبة${taxType?` (${pinvEsc(taxLbl(taxType))})`:''}</span><span>${fmt(inv.tax_amount)}</span></div>`
     : '';
   const html=`<div class="po-decision-dialog" id="pinvViewDialog"><div class="box">
     <div class="rfq-section-head">
@@ -4478,7 +4478,7 @@ function openPinvFullEditDialog(invNumber){
     `<option value="${pinvEsc(c.code)}" ${c.code===inv.cost_center_code?'selected':''}>${pinvEsc(c.code)} — ${pinvEsc(c.name_ar)}</option>`
   ).join('');
   const taxOptions = '<option value="">— بدون ضريبة —</option>' + (taxTypes||[]).map(t=>
-    `<option value="${pinvEsc(t.code)}" ${t.code===inv.tax_type_code?'selected':''}>${pinvEsc(t.name_ar||t.code)} (${fmt(t.rate)}%)</option>`
+    `<option value="${pinvEsc(t.code)}" ${t.code===inv.tax_type_code?'selected':''}>${pinvEsc(taxLbl(t))}</option>`
   ).join('');
 
   const html=`<div class="po-decision-dialog" id="pinvFullEditDialog"><div class="box" style="max-width:960px">
@@ -4596,7 +4596,7 @@ function recalcPinvFullEditTotals(){
   const r = pinvTaxPreview(linesTotal, taxTypeCode, calcMethod);
   const subEl=document.getElementById('pfeSubtotal'); if(subEl) subEl.textContent=fmt(r.subtotal);
   const taxEl=document.getElementById('pfeTaxAmount'); if(taxEl) taxEl.textContent=fmt(r.tax);
-  const taxLabel=document.getElementById('pfeTaxLabel'); if(taxLabel) taxLabel.textContent = r.taxType ? `الضريبة (${r.taxType.name_ar||r.taxType.code} ${fmt(r.taxType.rate)}%)` : 'الضريبة';
+  const taxLabel=document.getElementById('pfeTaxLabel'); if(taxLabel) taxLabel.textContent = r.taxType ? `الضريبة (${taxLbl(r.taxType)})` : 'الضريبة';
   const totalEl=document.getElementById('pfeTotal'); if(totalEl) totalEl.textContent=fmt(r.total);
 }
 window.recalcPinvFullEditTotals = recalcPinvFullEditTotals;
@@ -4798,6 +4798,14 @@ const PSET_DEFAULTS = {
   priceVarianceConfirm: false,
 };
 
+// اسم نوع الضريبة للعرض: لا تُكرَّر النسبة إن كانت موجودة في الاسم (مثل «ضريبة القيمة المضافة 15%»)
+function taxLbl(t){
+  const nm=String((t&&(t.name_ar||t.code))||''); const r=Number(t&&t.rate);
+  if(!isFinite(r)) return nm;
+  const rs=String(+r.toFixed(2));
+  return new RegExp('(^|[^0-9.])'+rs.replace('.','\\.')+'(\\.0+)?\\s*%|%\\s*'+rs.replace('.','\\.')+'(?![0-9])').test(nm) ? nm : nm+' ('+rs+'%)';
+}
+window.taxLbl=taxLbl;
 function loadPurchaseSettings(){
   try{
     const saved = JSON.parse(localStorage.getItem(PSET_STORAGE_KEY) || '{}');
@@ -4849,7 +4857,7 @@ function populatePurchaseSettingsForm(){
   const taxSel = document.getElementById('psetDefaultTaxType');
   if(taxSel){
     taxSel.innerHTML = '<option value="">— بدون ضريبة —</option>' +
-      (taxTypes||[]).map(t=>`<option value="${pinvSettingsEsc(t.code)}">${pinvSettingsEsc(t.name_ar||t.code)} (${fmt(t.rate)}%)</option>`).join('');
+      (taxTypes||[]).map(t=>`<option value="${pinvSettingsEsc(t.code)}">${pinvSettingsEsc(taxLbl(t))}</option>`).join('');
     taxSel.value = s.defaultTaxType || '';
   }
 
@@ -5029,6 +5037,9 @@ function toggleDirectInvoiceForm(forceOpen){
   box.style.display = open ? 'block' : 'none';
   if(!open && typeof clearDinvEditMode==='function') clearDinvEditMode();
   if(open){
+    if(isHidden && !window.__dinvEditOf){            // فتح فاتورة جديدة: طريقة الضريبة والنوع الافتراضيان من إعدادات المشتريات
+      try{ const ps=loadPurchaseSettings(); const m=document.getElementById('dinvTaxCalcMethod'); if(m) m.value=ps.taxCalcMethod||'exclusive'; }catch(_){}
+    }
     if(!dinvLines.length) addDinvLine();
     if(typeof populatePinvTaxTypeSelects === 'function') populatePinvTaxTypeSelects();
     refreshDinvWarehouseOptions();
@@ -5124,7 +5135,7 @@ function pinvTaxPreview(linesTotal, taxTypeCode, calcMethod){
 
 // تعبئة قوائم "نوع الضريبة" بنموذجي الفاتورة (من استلام / مباشرة) مع الحفاظ على الاختيار الحالي
 function populatePinvTaxTypeSelects(){
-  const opts = '<option value="">— بدون ضريبة —</option>' + (taxTypes||[]).map(t=>`<option value="${pinvEsc(t.code)}">${pinvEsc(t.name_ar||t.code)} (${fmt(t.rate)}%)</option>`).join('');
+  const opts = '<option value="">— بدون ضريبة —</option>' + (taxTypes||[]).map(t=>`<option value="${pinvEsc(t.code)}">${pinvEsc(taxLbl(t))}</option>`).join('');
   ['dinvTaxType','pinvTaxType'].forEach(id=>{
     const el=document.getElementById(id);
     if(!el) return;
@@ -5142,7 +5153,7 @@ function recalcDinvTotals(){
   const r = pinvTaxPreview(linesTotal, taxTypeCode, calcMethod);
   const subEl=document.getElementById('dinvSubtotal'); if(subEl) subEl.textContent=fmt(r.subtotal);
   const taxEl=document.getElementById('dinvTaxAmount'); if(taxEl) taxEl.textContent=fmt(r.tax);
-  const taxLabel=document.getElementById('dinvTaxLabel'); if(taxLabel) taxLabel.textContent = r.taxType ? `الضريبة (${r.taxType.name_ar||r.taxType.code} ${fmt(r.taxType.rate)}%)` : 'الضريبة';
+  const taxLabel=document.getElementById('dinvTaxLabel'); if(taxLabel) taxLabel.textContent = r.taxType ? `الضريبة (${taxLbl(r.taxType)})` : 'الضريبة';
   const totalEl=document.getElementById('dinvTotal'); if(totalEl) totalEl.textContent=fmt(r.total);
 }
 window.recalcDinvTotals = recalcDinvTotals;
@@ -5161,7 +5172,7 @@ function recalcPinvTotals(){
   set('pinvSubtotal', fmt(r.subtotal)); set('pinvTaxAmount', fmt(r.tax));
   set('pinvDiscount', fmt(discEx)); const rd=document.getElementById('pinvRowDisc'); if(rd) rd.style.display = D>0 ? '' : 'none';
   set('pinvAdj', (A.adj>0?'+':'')+fmt(A.adj)); const ra=document.getElementById('pinvRowAdj'); if(ra) ra.style.display = A.adj ? '' : 'none';
-  const taxLabel=document.getElementById('pinvTaxLabel'); if(taxLabel) taxLabel.textContent = r.taxType ? `الضريبة (${r.taxType.name_ar||r.taxType.code} ${fmt(r.taxType.rate)}%)` : 'الضريبة';
+  const taxLabel=document.getElementById('pinvTaxLabel'); if(taxLabel) taxLabel.textContent = r.taxType ? `الضريبة (${taxLbl(r.taxType)})` : 'الضريبة';
   set('pinvTotal', fmt(r.total + (A.adj||0)));
 }
 window.recalcPinvTotals = recalcPinvTotals;
@@ -6163,7 +6174,7 @@ function toggleSalesInvoiceNewForm(forceOpen){
     const taxSel=document.getElementById('siTaxType');
     if(taxSel){
       const current=taxSel.value;
-      taxSel.innerHTML='<option value="">— بدون ضريبة —</option>'+(taxTypes||[]).map(t=>`<option value="${siEsc(t.code)}">${siEsc(t.name_ar||t.code)} (${fmt(t.rate)}%)</option>`).join('');
+      taxSel.innerHTML='<option value="">— بدون ضريبة —</option>'+(taxTypes||[]).map(t=>`<option value="${siEsc(t.code)}">${siEsc(taxLbl(t))}</option>`).join('');
       taxSel.value=current;
     }
     const dt=document.getElementById('siDate');
@@ -6297,7 +6308,7 @@ function recalcSiTotals(){
   const r=(typeof pinvTaxPreview==='function') ? pinvTaxPreview(linesTotal, taxTypeCode, calcMethod) : {subtotal:linesTotal, tax:0, total:linesTotal, taxType:null};
   const subEl=document.getElementById('siSubtotal'); if(subEl) subEl.textContent=fmt(r.subtotal);
   const taxEl=document.getElementById('siTaxAmount'); if(taxEl) taxEl.textContent=fmt(r.tax);
-  const taxLabel=document.getElementById('siTaxLabel'); if(taxLabel) taxLabel.textContent = r.taxType ? `الضريبة (${r.taxType.name_ar||r.taxType.code} ${fmt(r.taxType.rate)}%)` : 'الضريبة';
+  const taxLabel=document.getElementById('siTaxLabel'); if(taxLabel) taxLabel.textContent = r.taxType ? `الضريبة (${taxLbl(r.taxType)})` : 'الضريبة';
   const totalEl=document.getElementById('siTotal'); if(totalEl) totalEl.textContent=fmt(r.total);
 }
 window.recalcSiTotals = recalcSiTotals;

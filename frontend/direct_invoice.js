@@ -260,7 +260,7 @@
       '<td><input class="dv-qty" type="text" data-num="1" inputmode="decimal" autocomplete="off" value="' + esc(l.qty) + '"></td>' +
       '<td><input class="dv-cost" type="text" data-num="1" inputmode="decimal" autocomplete="off" value="' + esc(l.cost) + '"><div class="dv-cinfo">' + costNote(l, it, last) + '</div></td>' +
       '<td><div class="dv-dc"><input class="dv-disc" type="text" data-num="1" inputmode="decimal" autocomplete="off" placeholder="0" value="' + (num(l.disc) ? esc(l.disc) : '') + '"><button type="button" class="dv-dt" tabindex="-1" title="تبديل نوع الخصم: نسبة % / مبلغ">' + (l.dtype === 'amt' ? 'ر.س' : '%') + '</button></div></td>' +
-      '<td><select class="dv-tax" tabindex="-1" title="الضريبة على هذا الصنف"><option value="">معفى</option>' + taxList().map(function (t) { return '<option value="' + esc(t.code) + '"' + (t.code === lineTax(l) ? ' selected' : '') + '>' + esc((t.name_ar || t.code) + ' ' + t.rate + '%') + '</option>'; }).join('') + '</select></td>' +
+      '<td><select class="dv-tax" tabindex="-1" title="الضريبة على هذا الصنف"><option value="">معفى</option>' + taxList().map(function (t) { return '<option value="' + esc(t.code) + '"' + (t.code === lineTax(l) ? ' selected' : '') + '>' + esc(window.taxLbl ? taxLbl(t) : (t.name_ar || t.code) + ' ' + t.rate + '%') + '</option>'; }).join('') + '</select></td>' +
       '<td class="tot">' + money(calc(l).n) + '</td><td><div class="acts">' + (allowDup() && !l.freeText ? '<button type="button" class="fr" tabindex="-1" title="إضافة سطر آخر لنفس الصنف بكمية مجانية وتكلفة صفر">＋ مجاني</button>' : '') + '<button type="button" class="rm" tabindex="-1" title="حذف السطر">✕</button></div></td></tr>';
   }
   function costNote(l, it, last) {
@@ -319,7 +319,7 @@
     s('dinvGross', money(T.g)); s('dinvDiscount', money(T.d)); s('dinvSubtotal', money(T.sub)); s('dinvTaxAmount', money(T.tax)); s('dinvAdj', (X.adj > 0 ? '+' : '') + money(X.adj)); s('dinvTotal', money(X.total));
     var ad = $('dinvAdj'); if (ad && ad.parentNode) ad.parentNode.style.display = X.adj ? '' : 'none';
     var ie = $('dinvErr'); if (ie && X.over) ie.textContent = 'خصم الفاتورة أكبر من قيمة الأصناف'; else if (ie && /خصم الفاتورة أكبر/.test(ie.textContent)) ie.textContent = '';
-    s('dinvTaxLabel', ks.length === 1 ? 'الضريبة (' + (used[ks[0]].name_ar || ks[0]) + ' ' + used[ks[0]].rate + '%)' : (ks.length > 1 ? 'الضريبة (' + ks.length + ' أنواع)' : 'الضريبة'));
+    s('dinvTaxLabel', ks.length === 1 ? 'الضريبة (' + (window.taxLbl ? taxLbl(used[ks[0]]) : (used[ks[0]].name_ar || ks[0]) + ' ' + used[ks[0]].rate + '%') + ')' : (ks.length > 1 ? 'الضريبة (' + ks.length + ' أنواع)' : 'الضريبة'));
     var dg = $('dinvDiscount'); if (dg && dg.parentNode) dg.parentNode.style.display = T.d > 0 ? '' : 'none';
     var gg = $('dinvGross'); if (gg && gg.parentNode) gg.parentNode.style.display = T.d > 0 ? '' : 'none';
     /* تنبيه: ضريبة غير مربوطة بحساب → لن تظهر كسطر مستقل في القيد (تُدمج في المخزون) */

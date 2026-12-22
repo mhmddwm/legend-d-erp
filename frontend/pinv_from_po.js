@@ -145,7 +145,7 @@
     if (selT && selT.options.length <= 1 && typeof window.populatePinvTaxTypeSelects === 'function') window.populatePinvTaxTypeSelects();
     if (ti.type && selT && lastTaxGrn !== grn.grn_number) { selT.value = ti.type.code; if (selM) selM.value = 'exclusive'; }
     lastTaxGrn = grn.grn_number;
-    var taxNote = ti.type ? '🧮 الضريبة: <b>' + esc(ti.type.name_ar || ti.type.code) + ' ' + fmt(ti.rate) + '%</b> — من أمر الشراء، وتُحسب فوق إجمالي الاستلام قبل الضريبة'
+    var taxNote = ti.type ? '🧮 الضريبة: <b>' + esc(window.taxLbl ? taxLbl(ti.type) : (ti.type.name_ar || ti.type.code) + ' ' + fmt(ti.rate) + '%') + '</b> — من أمر الشراء، وتُحسب فوق إجمالي الاستلام قبل الضريبة'
       : (ti.rate ? '<span class="pf-exc" style="display:inline-block;margin:0">⚠ ضريبة الأمر ' + fmt(ti.rate) + '% ولا يوجد نوع ضريبة مطابق في إعدادات الضرائب — اختر نوع الضريبة يدويًا</span>' : 'أمر الشراء بدون ضريبة');
     var meta = [];
     meta.push('<b>المورد:</b> ' + esc(sup ? sup.name : grn.supplier_code) + ' <small>(' + esc(grn.supplier_code) + ')</small>');
