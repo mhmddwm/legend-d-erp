@@ -2278,18 +2278,38 @@ def _price_direct_lines(db: Session, payload):
         r["alloc"] = a
         left = round(left - a, 2)
 
-    meta, grn_lines = [], []
+    # ضريبة كل نوع تُحسب على إجمالي أصنافه، ويُحمَّل فرق التقريب على آخر سطر من نفس النوع
     for r in rows:
         net2 = round(r["net"] - r["alloc"], 2)
+        r["net2"] = net2
+        if r["t"] and inclusive and r["rate"]:
+            r["sub"] = round(net2 / (1 + r["rate"] / 100), 2)
+            r["tax"] = round(net2 - r["sub"], 2)
+        else:
+            r["sub"] = net2
+            r["tax"] = round(net2 * r["rate"] / 100, 2) if r["t"] else 0.0
+    groups = {}
+    for r in rows:
+        if r["t"] and r["rate"]:
+            g = groups.setdefault(r["t"].code, dict(n=0.0, tax=0.0, rate=r["rate"], last=None))
+            g["n"] += r["net2"]; g["tax"] += r["tax"]; g["last"] = r
+    for g in groups.values():
+        n = round(g["n"], 2)
+        target = round(n - round(n / (1 + g["rate"] / 100), 2), 2) if inclusive else round(n * g["rate"] / 100, 2)
+        diff = round(target - g["tax"], 2)
+        if diff:
+            g["last"]["tax"] = round(g["last"]["tax"] + diff, 2)
+            if inclusive:
+                g["last"]["sub"] = round(g["last"]["sub"] - diff, 2)
+
+    meta, grn_lines = [], []
+    for r in rows:
+        net2, sub, tax = r["net2"], r["sub"], r["tax"]
         t, rate = r["t"], r["rate"]
         if t and inclusive and rate:
-            sub = round(net2 / (1 + rate / 100), 2)
-            tax = round(net2 - sub, 2)
             gross_ex = round(r["gross"] / (1 + rate / 100), 2)
             net_ex = round(r["net"] / (1 + rate / 100), 2)
         else:
-            sub = net2
-            tax = round(net2 * rate / 100, 2) if t else 0.0
             gross_ex, net_ex = r["gross"], r["net"]
         meta.append(dict(gross_unit_cost=r["cost"], discount_pct=r["pct"], discount_amount=r["disc"], tax_type=t,
                          tax_rate=rate, tax_amount=tax, subtotal=sub, alloc=r["alloc"], gross_ex=gross_ex,

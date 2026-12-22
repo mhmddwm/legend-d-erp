@@ -2666,6 +2666,7 @@ html[dir="ltr"] .brand-center{direction:ltr;}
         <button class="btn secondary" onclick="printPurchaseInvoice()">طباعة</button>
         <button class="btn secondary" onclick="window.togglePinvNewForm()">+ فاتورة من استلام</button>
         <button class="btn" onclick="window.toggleDirectInvoiceForm()">+ إنشاء فاتورة مباشرة</button>
+        <button class="btn secondary" onclick="DirectInvoice.listDrafts()">📂 المسودات<span class="dv-draftcount"></span></button>
       </div>
     </div>
     <div class="po-trace formcard rfq-timeline" id="pinvTraceBar"><span onclick="window.goPoWorkflowStage('purchase_request')">طلب شراء</span><b>←</b><span onclick="window.goPoWorkflowStage('quotation_request')">طلب عرض سعر</span><b>←</b><span onclick="window.goPoWorkflowStage('compare')">مقارنة العروض</span><b>←</b><span onclick="window.goPoWorkflowStage('purchase_orders')">أمر شراء</span><b>←</b><span onclick="window.goPoWorkflowStage('goods_receipt')">استلام</span><b>←</b><span class="active" onclick="window.goPoWorkflowStage('purchase_invoices')">فاتورة</span><b>←</b><span onclick="window.goPoWorkflowStage('supplier_payments')">الدفع</span></div>
@@ -2741,6 +2742,8 @@ html[dir="ltr"] .brand-center{direction:ltr;}
         <div class="dv-act">
           <button type="button" class="btn" id="dvSaveBtn" onclick="submitDirectPinv()">ترحيل الفاتورة</button>
           <button type="button" class="btn secondary" onclick="DirectInvoice.saveAndNew()">ترحيل وفاتورة جديدة</button>
+          <button type="button" class="btn secondary" onclick="DirectInvoice.saveNamed()">💾 حفظ كمسودة</button>
+          <button type="button" class="btn secondary" onclick="DirectInvoice.listDrafts()">📂 المسودات<span class="dv-draftcount"></span></button>
           <button type="button" class="btn secondary" onclick="toggleDirectInvoiceForm(false)">إلغاء</button>
         </div>
       </div>
@@ -4119,7 +4122,7 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="i18n.js?v=20260806"></script>
 <script src="list_bar.js?v=20261316"></script>
-<script src="script.js?v=20261319"></script>
+<script src="script.js?v=20261320"></script>
 <script src="users_roles.js?v=20260806"></script>
 <script>
 
@@ -7444,7 +7447,7 @@ body.vertical-layout #apiStatusBar .api-status{margin:0;padding:3px 12px}
 body.vertical-layout .po-page{padding-top:4px !important}
 body.vertical-layout #dinvFormBox{margin-top:6px}
 @media(max-width:900px){body.vertical-layout #apiStatusBar{position:static;margin-bottom:6px}}
-.dv-tools{display:inline-flex;gap:14px;align-items:center}#dvNewProdBtn{font-weight:800}
+.dv-title>span.dv-tools{display:inline-flex;gap:14px;align-items:center;width:auto;height:auto;border-radius:0;background:none;padding:0;margin-inline-start:auto}#dvNewProdBtn{font-weight:800}
 </style>
 
 <script>
@@ -8037,7 +8040,7 @@ body.vertical-layout #dinvFormBox{margin-top:6px}
 <script src="numeric_fix.js?v=20261234"></script>
 <script src="smart_select.js?v=20261317"></script>
 <script src="items_export.js?v=20261233"></script>
-<script src="direct_invoice.js?v=20261319"></script>
+<script src="direct_invoice.js?v=20261320"></script>
 <script src="lines_enhance.js?v=20261235"></script>
 <script src="invoice_adjust.js?v=20261237"></script>
 <script src="doc_links.js?v=20261315"></script>

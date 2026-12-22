@@ -5174,6 +5174,7 @@ function onDinvSupplierChange(){
 window.onDinvSupplierChange = onDinvSupplierChange;
 
 function resetDirectInvoiceForm(){
+  window.__dinvDraftId=null;
   if(typeof clearDinvEditMode==='function') clearDinvEditMode();
   dinvLines=[];
   addDinvLine();
@@ -5243,7 +5244,7 @@ async function submitDirectPinv(){
   const reference=document.getElementById('dinvRef').value.trim()||null;
   const payment_terms_days=parseInt(document.getElementById('dinvTerms').value)||0;
   const cost_center_code=document.getElementById('dinvCostCenter').value||null;
-  const tax_type_code=document.getElementById('dinvTaxType')?.value||null;
+  const tax_type_code=((window.DirectInvoice&&DirectInvoice.defTax)?DirectInvoice.defTax():document.getElementById('dinvTaxType')?.value)||null;
   const tax_calc_method=document.getElementById('dinvTaxCalcMethod')?.value||'exclusive';
   const warehouse_id=document.getElementById('dinvWarehouse')?.value ? parseInt(document.getElementById('dinvWarehouse').value) : null;
   const err=document.getElementById('dinvErr');
@@ -5267,6 +5268,7 @@ async function submitDirectPinv(){
           tax_type_code: (l.tax===undefined ? (tax_type_code||'') : (l.tax||''))};
       })
     });
+    try{ if(window.DirectInvoice&&DirectInvoice.dropDraft) DirectInvoice.dropDraft(); }catch(e){}
     resetDirectInvoiceForm();
     toggleDirectInvoiceForm(false);
     await loadAll();
