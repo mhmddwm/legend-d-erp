@@ -17,7 +17,9 @@
   function enhanceParties() {
     if (!window.SmartSelect) return;
     Object.keys(PARTY).forEach(function (id) {
-      var el = $(id); if (el && el.tagName === 'SELECT' && !el.__ss) SmartSelect.enhance(el, { placeholder: PARTY[id] === 'S' ? 'ابحث عن مورد بالاسم أو الكود أو الهاتف…' : 'ابحث عن عميل بالاسم أو الكود أو الهاتف…', extra: partyExtra(PARTY[id]) });
+      var el = $(id); if (el && el.tagName === 'SELECT' && !el.__ss) { var o = { placeholder: PARTY[id] === 'S' ? 'ابحث عن مورد بالاسم أو الكود أو الهاتف…' : 'ابحث عن عميل بالاسم أو الكود أو الهاتف…', extra: partyExtra(PARTY[id]) };
+      if (PARTY[id] === 'C' && typeof window.customerActions === 'function') { var ca = window.customerActions(); o.actions = ca.actions; o.alwaysActions = true; }
+      SmartSelect.enhance(el, o); }
     });
   }
 

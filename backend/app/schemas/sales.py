@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional, List
-from datetime import date
+from datetime import date, datetime
 
 
 class CustomerIn(BaseModel):
@@ -107,6 +107,7 @@ class SalesInvoiceOut(BaseModel):
     due_date: Optional[date] = None
     journal_entry_id: Optional[int] = None
     notes: Optional[str] = None
+    created_at: Optional[datetime] = None
     lines: List[SILineOut] = []
 
     class Config:

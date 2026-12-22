@@ -20,7 +20,8 @@ router = APIRouter(prefix="/api", tags=["Document Links"])
 TYPE_LABELS = {
     "purchase_invoice": "فاتورة مشتريات", "goods_receipt": "إذن استلام", "purchase_order": "أمر شراء",
     "purchase_return": "مرتجع مشتريات", "supplier_payment": "سداد مورد", "journal_entry": "قيد محاسبي",
-    "supplier": "مورد",
+    "supplier": "مورد", "sales_invoice": "فاتورة مبيعات", "sales_return": "مرتجع مبيعات", "customer_receipt": "سند قبض",
+    "delivery_note": "إذن تسليم", "customer": "عميل",
 }
 STATUS_LABELS = {"posted": "مرحّل", "cancelled": "ملغى", "draft": "مسودة", "approved": "معتمد", "not_invoiced": "غير مفوتر",
                  "invoiced": "مفوتر", "opening": "رصيد افتتاحي", "partial": "مستلم جزئياً", "received": "مستلم بالكامل"}
@@ -92,6 +93,47 @@ def doc_card(doc_type: str, ref: str, db: Session = Depends(get_db)):
                 lk = _entry_link(db, p.journal_entry_id, f"قيد السداد {p.payment_number}")
                 if lk:
                     links.append(lk)
+
+    elif doc_type == "sales_invoice":
+        from app.models.models import Customer, DeliveryNote, SalesInvoice, SalesReturn
+        from app.models.receipts import CustomerReceipt, CustomerReceiptAllocation
+        inv = db.query(SalesInvoice).filter(SalesInvoice.inv_number == ref).first()
+        if not inv:
+            raise HTTPException(404, "فاتورة المبيعات غير موجودة")
+        status = inv.status
+        cu = db.query(Customer).filter(Customer.code == inv.customer_code).first()
+        summary = [("العميل", cu.name if cu else inv.customer_code), ("التاريخ", str(inv.inv_date)), ("الإجمالي", _f(inv.total)),
+                   ("الضريبة", _f(inv.tax_amount))]
+        links.append(_lk("customer", inv.customer_code, "العميل", group="العميل", label=f"العميل {cu.name if cu else inv.customer_code}"))
+        lk = _entry_link(db, inv.journal_entry_id, "قيد المبيعات")
+        if lk:
+            links.insert(0, lk)
+        if inv.delivery_number:
+            dn = db.query(DeliveryNote).filter(DeliveryNote.dn_number == inv.delivery_number).first()
+            links.append(_lk("delivery_note", inv.delivery_number, "إذن التسليم", dn.dn_date if dn else None, None, None, group="المستندات"))
+        for r in db.query(SalesReturn).filter(SalesReturn.inv_number == ref).order_by(SalesReturn.rt_date).all():
+            links.append(_lk("sales_return", r.rt_number, "مرتجع", r.rt_date, r.status, _f(r.total), group="المرتجعات"))
+            lk = _entry_link(db, r.journal_entry_id, f"قيد المرتجع {r.rt_number}")
+            if lk:
+                links.append(lk)
+        for a in db.query(CustomerReceiptAllocation).filter(CustomerReceiptAllocation.inv_number == ref).all():
+            rc = db.query(CustomerReceipt).filter(CustomerReceipt.receipt_number == a.receipt_number).first()
+            if rc:
+                links.append(_lk("customer_receipt", rc.receipt_number, "سند قبض", rc.receipt_date, rc.status, _f(a.amount), group="التحصيل"))
+
+    elif doc_type == "sales_return":
+        from app.models.models import SalesReturn, SalesInvoice
+        r = db.query(SalesReturn).filter(SalesReturn.rt_number == ref).first()
+        if not r:
+            raise HTTPException(404, "مرتجع المبيعات غير موجود")
+        status = r.status
+        summary = [("العميل", r.customer_code), ("التاريخ", str(r.rt_date)), ("الإجمالي", _f(r.total)), ("الفاتورة", r.inv_number)]
+        si = db.query(SalesInvoice).filter(SalesInvoice.inv_number == r.inv_number).first()
+        links.append(_lk("sales_invoice", r.inv_number, "الفاتورة الأصلية", si.inv_date if si else None, si.status if si else None,
+                         _f(si.total) if si else None, group="المستندات"))
+        lk = _entry_link(db, r.journal_entry_id, "قيد المرتجع")
+        if lk:
+            links.insert(0, lk)
 
     elif doc_type == "goods_receipt":
         g = db.query(GoodsReceipt).filter(GoodsReceipt.grn_number == ref).first()
@@ -166,7 +208,7 @@ def doc_card(doc_type: str, ref: str, db: Session = Depends(get_db)):
         lines = [{"account": l.account_code, "account_name": names.get(l.account_code, ""), "description": l.line_description,
                   "debit": _f(l.debit), "credit": _f(l.credit)} for l in ls]
         src = {"purchase_invoice": "purchase_invoice", "goods_receipt": "goods_receipt", "purchase_return": "purchase_return",
-               "supplier_payment": "supplier_payment"}.get(e.source_type or "")
+               "supplier_payment": "supplier_payment", "sales_invoice": "sales_invoice", "sales_return": "sales_return"}.get(e.source_type or "")
         if src and e.source_ref:
             links.append(_lk(src, e.source_ref, "المستند المصدر", group="المستندات"))
         if e.supplier_code:
@@ -213,6 +255,14 @@ def entity_audit(entity_type: str, entity_id: str, db: Session = Depends(get_db)
                     "after": (d or {}).get("after"), "links": (d or {}).get("links")})
     if entity_type == "purchase_return":
         out = _return_legacy_audit(db, entity_id, out)
+    if entity_type in ("sales_invoice", "sales_return") and not any(o["action"] == "created" for o in out):
+        from app.models.models import SalesInvoice, SalesReturn
+        M, col = (SalesInvoice, SalesInvoice.inv_number) if entity_type == "sales_invoice" else (SalesReturn, SalesReturn.rt_number)
+        d = db.query(M).filter(col == entity_id).first()
+        if d:
+            out.append({"id": -1, "action": "created", "actor": None, "created_at": d.created_at.isoformat() if d.created_at else None,
+                        "summary": f"إنشاء المستند — الإجمالي {float(d.total or 0):,.2f} (قبل تفعيل سجل النشاط)", "before": None, "after": None, "links": None})
+            out.sort(key=lambda o: (o["created_at"] or "", o["id"]), reverse=True)
     return out
 
 

@@ -85,3 +85,53 @@ def put_purchase_fields(payload: FieldsIn, db: Session = Depends(get_db),
                     details=json.dumps([f["label"] for f in fields], ensure_ascii=False)[:2000]))
     db.commit()
     return {"fields": fields}
+
+
+# ---------------- بيانات المنشأة (للفاتورة المطبوعة ورمز QR الزكاة والضريبة) ----------------
+COMPANY_KEY = "company_profile"
+COMPANY_FIELDS = ["name_ar", "name_en", "vat_number", "cr_number", "address", "city", "postal_code", "phone", "email"]
+
+
+def _vat_ok(v: str) -> bool:
+    """الرقم الضريبي السعودي: 15 رقماً يبدأ بـ 3 وينتهي بـ 3."""
+    return len(v) == 15 and v.isdigit() and v[0] == "3" and v[-1] == "3"
+
+
+@router.get("/company")
+def get_company(db: Session = Depends(get_db)):
+    row = db.query(AppSetting).filter(AppSetting.key == COMPANY_KEY).first()
+    data = {}
+    if row and row.value:
+        try:
+            data = json.loads(row.value)
+        except ValueError:
+            data = {}
+    return {k: data.get(k, "") for k in COMPANY_FIELDS}
+
+
+@router.put("/company")
+def put_company(payload: SettingsIn, db: Session = Depends(get_db), user=Depends(require_permission("sales", "approve"))):
+    from fastapi import HTTPException
+    clean = {k: str(payload.settings.get(k) or "").strip()[:200] for k in COMPANY_FIELDS}
+    if clean["vat_number"] and not _vat_ok(clean["vat_number"]):
+        raise HTTPException(400, "الرقم الضريبي غير صحيح — يجب أن يكون 15 رقماً يبدأ بالرقم 3 وينتهي بالرقم 3")
+    if not clean["name_ar"]:
+        raise HTTPException(400, "اسم المنشأة إجباري")
+    who = getattr(user, "full_name", None) or getattr(user, "username", None) or "مستخدم النظام"
+    row = db.query(AppSetting).filter(AppSetting.key == COMPANY_KEY).first()
+    before = {}
+    if row:
+        try:
+            before = json.loads(row.value or "{}")
+        except ValueError:
+            before = {}
+        row.value = json.dumps(clean, ensure_ascii=False)
+        row.updated_by = who
+    else:
+        db.add(AppSetting(key=COMPANY_KEY, value=json.dumps(clean, ensure_ascii=False), updated_by=who))
+    changed = {k: [before.get(k, ""), clean[k]] for k in clean if before.get(k, "") != clean[k]}
+    if changed:
+        db.add(AuditLog(entity_type="company_profile", entity_id="company", action="update", actor=who,
+                        details=json.dumps(changed, ensure_ascii=False)[:2000]))
+    db.commit()
+    return clean

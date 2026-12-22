@@ -7,7 +7,8 @@
   var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
   var T = {
     purchase_invoice: ['فاتورة مشتريات', '🧾'], goods_receipt: ['إذن استلام', '📦'], purchase_order: ['أمر شراء', '📋'],
-    purchase_return: ['مرتجع مشتريات', '↩️'], supplier_payment: ['سداد مورد', '💳'], journal_entry: ['قيد محاسبي', '📒'], supplier: ['مورد', '🏢']
+    purchase_return: ['مرتجع مشتريات', '↩️'], supplier_payment: ['سداد مورد', '💳'], journal_entry: ['قيد محاسبي', '📒'], supplier: ['مورد', '🏢'],
+    sales_invoice: ['فاتورة مبيعات', '🧾'], sales_return: ['مرتجع مبيعات', '↩️'], customer_receipt: ['سند قبض', '💵'], delivery_note: ['إذن تسليم', '🚚'], customer: ['عميل', '👤']
   };
   var ACT = {
     created: ['✅', 'إنشاء'], edited: ['✏️', 'تعديل'], cancelled: ['🗑️', 'إلغاء'], approved: ['👍', 'اعتماد'], deleted: ['❌', 'حذف'],
@@ -88,7 +89,7 @@
         return '<tr><td>' + esc(l.account) + ' — ' + esc(l.account_name) + '</td><td>' + esc(l.description || '') + '</td><td class="n">' + (l.debit ? money(l.debit) : '') + '</td><td class="n">' + (l.credit ? money(l.credit) : '') + '</td></tr>';
       }).join('') + '<tr><th colspan="2">الإجمالي</th><th class="n">' + money(d) + '</th><th class="n">' + money(c) + '</th></tr></tbody></table>';
     }
-    var hasOpen = { supplier_payment: 'openSupplierPaymentView', purchase_return: 'openPurchaseReturnView', purchase_invoice: 'openPinvPrintTab' }[card.type];
+    var hasOpen = { supplier_payment: 'openSupplierPaymentView', purchase_return: 'openPurchaseReturnView', purchase_invoice: 'openPinvPrintTab', sales_invoice: 'openSalesInvoiceView' }[card.type];
     var h = '<div class="dl-ov" id="dlOverlay"><div class="dl-box"><div class="dl-hd"><h3>' + t[1] + ' ' + esc(card.title) +
       (card.status ? '<span class="dl-st' + (card.status_raw === 'cancelled' ? ' bad' : '') + '">' + esc(card.status) + '</span>' : '') + '</h3>' +
       (stack.length > 1 ? '<button type="button" id="dlBack">← رجوع</button>' : '') +

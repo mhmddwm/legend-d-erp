@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.account_defaults import get_default_account
 from app.inventory_policy import allow_negative
+from app.core.security import get_current_user
 from app.database import get_db
 from app.models.models import (
     Account,
@@ -663,7 +664,20 @@ def create_sales_invoice(
     payload: SalesInvoiceIn,
     db: Session = Depends(get_db),
     actor: Optional[str] = Query(None),
+    current_user=Depends(get_current_user),
 ):
+    inv = _create_sales_invoice_core(payload, db, actor)
+    from app.routers.purchasing import _audit
+    _audit(db, "sales_invoice", inv.inv_number, "created", current_user,
+           f"إنشاء فاتورة مبيعات — الإجمالي {float(inv.total or 0):,.2f}" + (f" (من إذن التسليم {inv.delivery_number})" if inv.delivery_number else ""),
+           after={"العميل": inv.customer_code, "التاريخ": str(inv.inv_date), "الصافي": float(inv.subtotal or 0),
+                  "الضريبة": float(inv.tax_amount or 0), "الإجمالي": float(inv.total or 0), "عدد الأصناف": len(inv.lines or [])},
+           links=([{"type": "journal_entry", "ref": str(inv.journal_entry_id)}] if inv.journal_entry_id else []), fallback_actor=actor)
+    db.commit()
+    return inv
+
+
+def _create_sales_invoice_core(payload, db, actor=None):
     customer = db.query(Customer).filter(Customer.code == payload.customer_code, Customer.is_active.is_(True)).first()
     if not customer:
         raise HTTPException(404, "العميل غير موجود أو غير نشط")
@@ -813,7 +827,18 @@ def create_sales_invoice(
 
 
 @si_router.post("/{inv_number}/cancel", response_model=SalesInvoiceOut)
-def cancel_sales_invoice(inv_number: str, db: Session = Depends(get_db)):
+def cancel_sales_invoice(inv_number: str, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    inv = _cancel_sales_invoice_core(inv_number, db)
+    from app.routers.purchasing import _audit
+    _audit(db, "sales_invoice", inv.inv_number, "cancelled", current_user,
+           f"إلغاء فاتورة المبيعات — أُلغي القيد #{inv.journal_entry_id or '—'}" + ("" if inv.delivery_number else " وأُعيدت الكميات للمخزون"),
+           before={"الحالة": "مرحّلة", "الإجمالي": float(inv.total or 0)}, after={"الحالة": "ملغاة"},
+           links=([{"type": "journal_entry", "ref": str(inv.journal_entry_id)}] if inv.journal_entry_id else []))
+    db.commit()
+    return inv
+
+
+def _cancel_sales_invoice_core(inv_number: str, db: Session):
     """إلغاء فاتورة مبيعات:
     - فاتورة مباشرة (بلا إذن تسليم): تعيد الكمية المباعة للمخزون
       وتُلغي قيدها المزدوج (إيراد + تكلفة بضاعة معاً).
@@ -968,7 +993,22 @@ def create_sales_return(
     payload: SalesReturnIn,
     db: Session = Depends(get_db),
     actor: Optional[str] = Query(None),
+    current_user=Depends(get_current_user),
 ):
+    rt = _create_sales_return_core(payload, db, actor)
+    from app.routers.purchasing import _audit
+    links = [{"type": "sales_invoice", "ref": rt.inv_number}] + ([{"type": "journal_entry", "ref": str(rt.journal_entry_id)}] if rt.journal_entry_id else [])
+    _audit(db, "sales_return", rt.rt_number, "created", current_user,
+           f"إنشاء مرتجع على الفاتورة {rt.inv_number} — الإجمالي {float(rt.total or 0):,.2f}",
+           after={"العميل": rt.customer_code, "التاريخ": str(rt.rt_date), "الصافي": float(rt.subtotal or 0),
+                  "الضريبة": float(rt.tax_amount or 0), "الإجمالي": float(rt.total or 0)}, links=links, fallback_actor=actor)
+    _audit(db, "sales_invoice", rt.inv_number, "return_created", current_user,
+           f"مرتجع {rt.rt_number} بإجمالي {float(rt.total or 0):,.2f}", links=[{"type": "sales_return", "ref": rt.rt_number}], fallback_actor=actor)
+    db.commit()
+    return rt
+
+
+def _create_sales_return_core(payload, db, actor=None):
     if not payload.lines:
         raise HTTPException(400, "يجب إضافة صنف واحد على الأقل للمرتجع")
 
@@ -1098,7 +1138,19 @@ def create_sales_return(
 
 
 @sr_router.post("/{rt_number}/cancel", response_model=SalesReturnOut)
-def cancel_sales_return(rt_number: str, db: Session = Depends(get_db)):
+def cancel_sales_return(rt_number: str, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    rt = _cancel_sales_return_core(rt_number, db)
+    from app.routers.purchasing import _audit
+    links = [{"type": "sales_invoice", "ref": rt.inv_number}] + ([{"type": "journal_entry", "ref": str(rt.journal_entry_id)}] if rt.journal_entry_id else [])
+    _audit(db, "sales_return", rt.rt_number, "cancelled", current_user, "إلغاء المرتجع — خُصمت الكميات من المخزون وأُلغي قيده",
+           before={"الحالة": "مرحّل", "الإجمالي": float(rt.total or 0)}, after={"الحالة": "ملغى"}, links=links)
+    _audit(db, "sales_invoice", rt.inv_number, "return_cancelled", current_user, f"إلغاء مرتجع {rt.rt_number}",
+           links=[{"type": "sales_return", "ref": rt.rt_number}])
+    db.commit()
+    return rt
+
+
+def _cancel_sales_return_core(rt_number: str, db: Session):
     """إلغاء مرتجع مبيعات: يخصم الكمية المرتجعة من المخزون مرة أخرى
     (بأمان — تماماً كبيع جديد، لا يخاطر برصيد سالب طالما البضاعة لم
     تُستهلك أو تُبَع بعد)، ويُلغي قيده المزدوج."""
