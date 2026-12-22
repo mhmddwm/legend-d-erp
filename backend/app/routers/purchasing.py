@@ -2998,7 +2998,55 @@ def create_purchase_return(
     actor: Optional[str] = Query(None, description="اسم مستخدم النظام الذي نفّذ العملية (لسجل النشاط)"),
     current_user=Depends(get_current_user),
 ):
+    return _create_purchase_return_core(payload, db, actor, current_user)
+
+
+@prt_router.put("/{rt_number}", response_model=PurchaseReturnOut)
+def edit_purchase_return(
+    rt_number: str,
+    payload: PurchaseReturnIn,
+    db: Session = Depends(get_db),
+    actor: Optional[str] = Query(None, description="اسم مستخدم النظام الذي نفّذ العملية (لسجل النشاط)"),
+    current_user=Depends(get_current_user),
+):
+    """تعديل مرتجع مشتريات في مكانه (نفس الرقم ونفس القيد): يُعاد المخزون القديم ثم تُطبَّق الكميات الجديدة وتُعاد حسابات الضريبة والقيد."""
+    rt = db.query(PurchaseReturn).filter(PurchaseReturn.rt_number == rt_number).first()
+    if not rt:
+        raise HTTPException(status_code=404, detail="مرتجع المشتريات غير موجود")
+    if rt.status == "cancelled":
+        raise HTTPException(status_code=400, detail="لا يمكن تعديل مرتجع ملغى")
+    if payload.inv_number != rt.inv_number:
+        raise HTTPException(status_code=400, detail="لا يمكن تغيير فاتورة المرتجع — ألغِه وأنشئ مرتجعاً جديداً على الفاتورة الأخرى")
+    try:
+        return _create_purchase_return_core(payload, db, actor, current_user, existing=rt)
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _create_purchase_return_core(payload, db, actor, current_user, existing=None):
     _validate_lines(payload.lines, "مرتجع الشراء")
+    before_snap = None
+    if existing is not None:
+        # عكس أثر المرتجع القديم على المخزون ليُحتسب التعديل على الرصيد الأصلي
+        before_snap = {"الإجمالي": _to_float(existing.total), "تاريخ المرتجع": str(existing.rt_date),
+                       "عدد الأصناف": len(existing.lines or [])}
+        _src = (db.query(GoodsReceipt).join(PurchaseInvoice, PurchaseInvoice.grn_number == GoodsReceipt.grn_number)
+                .filter(PurchaseInvoice.inv_number == existing.inv_number).first())
+        for ol in db.query(PurchaseReturnLine).filter(PurchaseReturnLine.rt_number == existing.rt_number).all():
+            it = db.query(Item).filter(Item.id == ol.item_id).first()
+            if it:
+                oq, oa, lq, lc = _to_float(it.qty), _to_float(it.avg_cost), _to_float(ol.qty), _to_float(ol.unit_cost)
+                nq = oq + lq
+                na = ((oa * oq) + (lc * lq)) / nq if nq > 0 else 0
+                it.qty = nq; it.avg_cost = na
+                db.add(StockMove(move_date=date.today(), item_id=it.id, move_type="تعديل مرتجع مشتريات",
+                                 reference=f"PRT-{existing.rt_number}-EDIT", warehouse_id=_src.warehouse_id if _src else None,
+                                 qty=lq, unit_cost=lc, balance_after=nq))
+                if _src and _src.warehouse_id:
+                    _adjust_warehouse_stock(db, it.id, _src.warehouse_id, _src.location_id, lq, na)
+            db.delete(ol)
+        db.flush()
 
     invoice = (
         db.query(PurchaseInvoice)
@@ -3101,14 +3149,18 @@ def create_purchase_return(
         prepared_lines.append((item, qty, unit_cost, _to_float(getattr(invoice_line, "rate", 0)), getattr(invoice_line, "tax_code", None)))
 
     try:
-        purchase_return = PurchaseReturn(
-            rt_number=_next_document_number(db, PurchaseReturn, "rt_number", "PRT"),
-            rt_date=payload.rt_date,
-            inv_number=invoice.inv_number,
-            supplier_code=invoice.supplier_code,
-            total=0,
-        )
-        db.add(purchase_return)
+        if existing is not None:
+            purchase_return = existing
+            purchase_return.rt_date = payload.rt_date
+        else:
+            purchase_return = PurchaseReturn(
+                rt_number=_next_document_number(db, PurchaseReturn, "rt_number", "PRT"),
+                rt_date=payload.rt_date,
+                inv_number=invoice.inv_number,
+                supplier_code=invoice.supplier_code,
+                total=0,
+            )
+            db.add(purchase_return)
         db.flush()
 
         source_grn = db.query(GoodsReceipt).filter(GoodsReceipt.grn_number == invoice.grn_number).first()
@@ -3178,15 +3230,17 @@ def create_purchase_return(
         purchase_return.tax_amount = tax_amount
         purchase_return.total = total
 
-        _post_purchase_return_journal(db, purchase_return, purchase_return.subtotal, tax_amount, total, tax_type, tax_parts)
+        _post_purchase_return_journal(db, purchase_return, purchase_return.subtotal, tax_amount, total, tax_type, tax_parts,
+                                      reuse_entry_id=(purchase_return.journal_entry_id if existing is not None else None))
 
         _log_activity(
-            db, "purchase_invoice", invoice.inv_number, "return_created", actor,
-            f"مرتجع {purchase_return.rt_number} بإجمالي {total} (خُصم من رصيد المورد)",
+            db, "purchase_invoice", invoice.inv_number, "return_edited" if existing is not None else "return_created", actor,
+            f"{'تعديل' if existing is not None else 'مرتجع'} {purchase_return.rt_number} بإجمالي {total} (خُصم من رصيد المورد)",
         )
         _audit(
-            db, "purchase_return", purchase_return.rt_number, "created", current_user,
-            f"إنشاء مرتجع على الفاتورة {invoice.inv_number} — الإجمالي {total:,.2f}",
+            db, "purchase_return", purchase_return.rt_number, "edited" if existing is not None else "created", current_user,
+            f"{'تعديل المرتجع' if existing is not None else 'إنشاء مرتجع'} على الفاتورة {invoice.inv_number} — الإجمالي {total:,.2f}",
+            before=before_snap,
             after={"المورد": invoice.supplier_code, "تاريخ المرتجع": str(payload.rt_date), "عدد الأصناف": len(prepared_lines),
                    "الصافي": round(subtotal, 2), "الضريبة": tax_amount, "الإجمالي": total},
             links=[{"type": "purchase_invoice", "ref": invoice.inv_number}] +

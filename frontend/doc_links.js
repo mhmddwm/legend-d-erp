@@ -11,7 +11,7 @@
   };
   var ACT = {
     created: ['✅', 'إنشاء'], edited: ['✏️', 'تعديل'], cancelled: ['🗑️', 'إلغاء'], approved: ['👍', 'اعتماد'], deleted: ['❌', 'حذف'],
-    purged: ['🧹', 'مسح نهائي'], return_created: ['↩️', 'مرتجع'], return_cancelled: ['↩️', 'إلغاء مرتجع'], payment_received: ['💳', 'سداد'], payment_cancelled: ['💳', 'إلغاء سداد'], repriced: ['💲', 'إعادة تسعير']
+    purged: ['🧹', 'مسح نهائي'], return_created: ['↩️', 'مرتجع'], return_edited: ['↩️', 'تعديل مرتجع'], return_cancelled: ['↩️', 'إلغاء مرتجع'], payment_received: ['💳', 'سداد'], payment_cancelled: ['💳', 'إلغاء سداد'], repriced: ['💲', 'إعادة تسعير']
   };
 
   function href(type, ref) { return location.origin + location.pathname + '#/doc/' + type + '/' + encodeURIComponent(ref); }

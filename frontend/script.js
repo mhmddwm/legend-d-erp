@@ -4257,6 +4257,7 @@ function buildPinvDetailPageHtml(inv){
     created: {icon:'✅', text:'إنشاء الفاتورة', cls:''},
     edited: {icon:'✏️', text:'تعديل بيانات الفاتورة', cls:''},
     cancelled: {icon:'🗑️', text:'إلغاء الفاتورة', cls:'cancel'},
+    return_edited: {icon:'↩️', text:'تعديل مرتجع مرتبط', cls:'return'},
     return_created: {icon:'↩️', text:'إنشاء مرتجع مرتبط', cls:'return'},
     return_cancelled: {icon:'↩️', text:'إلغاء مرتجع مرتبط', cls:'return'},
     payment_received: {icon:'💳', text:'سداد مستلم', cls:''},
@@ -5486,6 +5487,7 @@ function ensurePrtActionsMenu(){
       <button onclick="prtMenuRun('email')">✉️ إرسال عبر البريد</button>
       <button onclick="prtMenuRun('whatsapp')">💬 إرسال عبر واتساب</button>
       <hr>
+      <button onclick="prtMenuRun('edit')">✏️ تعديل المرتجع</button>
       <button class="danger" onclick="prtMenuRun('cancel')">🗑️ إلغاء المرتجع</button>
     `;
     document.body.appendChild(menu);
@@ -5533,6 +5535,7 @@ function prtMenuRun(action){
   else if(action==='print') openPrtPrintTab(rtNumber);
   else if(action==='email') sendPrtByEmail(rtNumber);
   else if(action==='whatsapp') sendPrtByWhatsapp(rtNumber);
+  else if(action==='edit') editPurchaseReturn(rtNumber);
   else if(action==='cancel') cancelPurchaseReturnAction(rtNumber);
 }
 window.prtMenuRun = prtMenuRun;
@@ -5559,7 +5562,7 @@ function openPurchaseReturnView(rtNumber){
   const html=`<div class="po-decision-dialog" id="prtViewDialog"><div class="box" style="max-width:980px;width:96%;max-height:92vh;overflow:auto">
     <div class="rfq-section-head">
       <h3>مرتجع مشتريات ${prtEsc(prt.rt_number)}</h3>
-      <button class="btn secondary" onclick="document.getElementById('prtViewDialog').remove()">إغلاق</button>
+      <span>${prt.status!=='cancelled'?`<button class="btn" onclick="document.getElementById('prtViewDialog').remove();editPurchaseReturn('${prtEsc(prt.rt_number)}')">✏️ تعديل</button> `:''}<button class="btn secondary" onclick="document.getElementById('prtViewDialog').remove()">إغلاق</button></span>
     </div>
     <div class="po-info-grid" style="margin-bottom:14px">
       <div class="field"><label>المورد</label><input disabled value="${prtEsc(sup?sup.name:prt.supplier_code)}"></div>
@@ -10392,3 +10395,53 @@ async function migrateSuppliersCache(){
   window.mountPurchaseListBars=mountAll;
   if(document.readyState!=='loading') mountAll(); else document.addEventListener('DOMContentLoaded',mountAll);
 })();
+
+
+// ===== تعديل مرتجع مشتريات (في مكانه: نفس الرقم ونفس القيد) =====
+function editPurchaseReturn(rtNumber){
+  const prt=(returns_||[]).find(r=>r.rt_number===rtNumber); if(!prt) return;
+  if(prt.status==='cancelled'){ alert('لا يمكن تعديل مرتجع ملغى'); return; }
+  const inv=(invoices||[]).find(i=>i.inv_number===prt.inv_number);
+  if(!inv){ alert('تعذّر العثور على الفاتورة الأصلية '+prt.inv_number); return; }
+  const E=s=>prtEsc(String(s==null?'':s));
+  const by={};
+  (inv.lines||[]).forEach(l=>{ const it=(items||[]).find(i=>i.id===l.item_id); if(!it) return;
+    const g=by[l.item_id]||(by[l.item_id]={item:it,qty:0,val:0,other:0,q:0});
+    g.qty+=Number(l.qty)||0; g.val+=(Number(l.qty)||0)*(Number(l.unit_cost)||0); });
+  (returns_||[]).filter(r=>r.inv_number===prt.inv_number&&r.status!=='cancelled'&&r.rt_number!==rtNumber)
+    .forEach(r=>(r.lines||[]).forEach(l=>{ if(by[l.item_id]) by[l.item_id].other+=Number(l.qty)||0; }));
+  (prt.lines||[]).forEach(l=>{ if(by[l.item_id]) by[l.item_id].q=Number(l.qty)||0; });
+  const G=Object.values(by).map(g=>Object.assign(g,{cost:g.qty?g.val/g.qty:0,avail:Math.max(0,+(g.qty-g.other).toFixed(4))}));
+  const old=document.getElementById('prtEditDlg'); if(old) old.remove();
+  document.body.insertAdjacentHTML('beforeend',`<div class="po-decision-dialog" id="prtEditDlg"><div class="box" style="max-width:900px;width:96%;max-height:92vh;overflow:auto">
+    <div class="rfq-section-head"><h3>✏️ تعديل المرتجع ${E(rtNumber)} — فاتورة ${E(prt.inv_number)}</h3><button class="btn secondary" onclick="document.getElementById('prtEditDlg').remove()">إغلاق</button></div>
+    <div class="hint" style="margin-bottom:10px">يُعدَّل المرتجع في مكانه: يُعاد المخزون القديم ثم تُطبَّق الكميات الجديدة ويُحدَّث القيد المحاسبي نفسه. اجعل الكمية صفراً لحذف الصنف من المرتجع (لحذف المرتجع كله استخدم «إلغاء»).</div>
+    <div class="field" style="max-width:240px"><label>تاريخ المرتجع</label><input type="date" id="prtEdDate" value="${E(prt.rt_date)}"></div>
+    <table class="grid po-list-table" style="margin-top:10px"><thead><tr><th>الصنف</th><th>بالفاتورة</th><th>مرتجع في مستندات أخرى</th><th>المتاح</th><th>كمية المرتجع</th><th>التكلفة</th><th>القيمة</th></tr></thead><tbody>
+    ${G.map((g,i)=>`<tr><td>${E(g.item.code)} — ${E(g.item.name)}</td><td class="num">${fmt(g.qty)}</td><td class="num">${fmt(g.other)}</td><td class="num">${fmt(g.avail)}</td>
+      <td><input class="prted-in" data-i="${i}" type="number" step="any" min="0" max="${g.avail}" value="${g.q||''}" placeholder="0" ${g.avail<=0?'disabled':''} style="width:110px"></td><td class="num">${fmt(g.cost)}</td><td class="num" id="prtEdV${i}">${fmt(g.q*g.cost)}</td></tr>`).join('')}
+    </tbody></table>
+    <div class="totals-box" style="margin-top:10px"><div class="row grand"><span>قيمة المرتجع (قبل الضريبة)</span><span id="prtEdTot">0</span></div></div>
+    <div id="prtEdErr" style="color:#b3261e;margin:8px 0;font-weight:700"></div>
+    <div style="display:flex;gap:8px"><button class="btn" id="prtEdSave">💾 حفظ التعديل</button><button class="btn secondary" onclick="document.getElementById('prtEditDlg').remove()">إلغاء</button></div>
+  </div></div>`);
+  const tot=()=>{ document.getElementById('prtEdTot').textContent=fmt(G.reduce((a,g)=>a+g.q*g.cost,0)); };
+  tot();
+  document.getElementById('prtEditDlg').addEventListener('input',e=>{ const el=e.target; if(!el.classList.contains('prted-in')) return;
+    const g=G[+el.dataset.i]; let v=parseFloat(el.value)||0; if(v<0) v=0; if(v>g.avail){ v=g.avail; el.value=v; } g.q=v;
+    document.getElementById('prtEdV'+el.dataset.i).textContent=fmt(g.q*g.cost); tot(); });
+  document.getElementById('prtEdSave').onclick=async()=>{
+    const err=document.getElementById('prtEdErr'); err.textContent='';
+    const lines=G.filter(g=>g.q>0).map(g=>({item_code:g.item.code,qty:g.q}));
+    const d=document.getElementById('prtEdDate').value;
+    if(!d){ err.textContent='أدخل تاريخ المرتجع'; return; }
+    if(!lines.length){ err.textContent='يجب أن يحتوي المرتجع على صنف واحد على الأقل — لحذفه كاملاً استخدم «إلغاء المرتجع»'; return; }
+    const b=document.getElementById('prtEdSave'); b.disabled=true;
+    try{
+      await api('PUT','/api/purchase-returns/'+encodeURIComponent(rtNumber),{rt_date:d,inv_number:prt.inv_number,lines});
+      document.getElementById('prtEditDlg').remove(); await loadAll();
+      if(window.showSavedBanner) showSavedBanner('تم تعديل المرتجع '+rtNumber); 
+    }catch(e){ err.textContent=e.message||String(e); b.disabled=false; }
+  };
+}
+window.editPurchaseReturn=editPurchaseReturn;
