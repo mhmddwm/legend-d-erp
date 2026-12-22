@@ -3562,6 +3562,33 @@ function pinvRecvCell(inv){
 }
 window.pinvRecvCell=pinvRecvCell;
 
+// معلومات إضافية في قائمة الفواتير: المنشئ والمصدر والفرع، وشريحة السداد والتسليم، والأصناف المطابقة لفلتر «تحتوي على»
+const PINV_SRC={direct:'فاتورة مباشرة',po:'من أمر شراء',grn:'من إذن استلام',opening:'رصيد افتتاحي'};
+const PINV_PAY={unpaid:['غير مسددة','#b3261e'],partial:['مسددة جزئياً','#b26a00'],paid:['تم السداد','#2e7d32'],overpaid:['مدفوعة بزيادة','#6a1b9a'],settled:['لا مستحق','#607d8b']};
+const PINV_DLV={partial:['🚚 تحت التسليم','#b26a00'],in_transit:['🚛 في الطريق','#8a5a00'],part_returned:['↩️ مرتجع جزئي','#607d8b'],returned:['⛔ مرفوضة/مرتجعة','#b3261e']};
+function pinvChip(txt,col){return `<div style="display:inline-block;margin-top:3px;padding:1px 8px;border-radius:10px;font-size:11px;background:${col}1f;color:${col};border:1px solid ${col}55">${txt}</div>`;}
+function pinvMetaLine(inv){
+  const parts=[];
+  if(inv.created_by) parts.push('👤 '+pinvEsc(inv.created_by));
+  if(inv.source) parts.push((inv.source==='po'&&inv.po_number)?('🧾 '+pinvEsc(inv.po_number)):('🧾 '+(PINV_SRC[inv.source]||'')));
+  if(inv.branch_name) parts.push('🏢 '+pinvEsc(inv.branch_name));
+  let has='';
+  const q=window.LB?LB.val('inv','x_has'):'';
+  if(q){const toks=LB.norm(q).split(/\s+/).filter(Boolean);
+    const m=(inv.lines||[]).filter(l=>{const it=(items||[]).find(i=>i.id===l.item_id);const t=LB.norm(it?it.code+' '+it.name+' '+(it.barcode||''):'');return toks.every(k=>t.indexOf(k)>=0);}).slice(0,3)
+      .map(l=>{const it=(items||[]).find(i=>i.id===l.item_id);return pinvEsc((it?it.name:l.item_id)+' × '+fmt(l.qty));});
+    if(m.length) has=`<div style="font-size:11px;color:#1d4a85;margin-top:2px">🔎 ${m.join(' · ')}</div>`;}
+  return (parts.length?`<div style="font-size:10.5px;color:#7a8699;margin-top:2px">${parts.join(' · ')}</div>`:'')+has;
+}
+function pinvPayChip(inv){
+  if(!inv||inv.status==='cancelled'||!inv.pay_status) return '';
+  const p=PINV_PAY[inv.pay_status]; let h=p?pinvChip(p[0]+((inv.pay_status==='partial'||inv.pay_status==='unpaid')&&Number(inv.balance_due)>0?' — متبقي '+fmt(inv.balance_due):''),p[1]):'';
+  if(inv.is_overdue) h+=' '+pinvChip('⏰ متأخرة','#b3261e');
+  return '<div>'+h+'</div>';
+}
+function pinvDeliveryChip(inv){
+  const d=PINV_DLV[inv&&inv.delivery_status]; return d?'<div>'+pinvChip(d[0],d[1])+'</div>':'';
+}
 function renderInvoices(){
   const body=document.getElementById('pinvBody');
   if(!body) return;
@@ -3570,22 +3597,22 @@ function renderInvoices(){
 
   let data=Array.isArray(invoices)?[...invoices]:[];
   const invCancelledCount=data.filter(i=>i.status==='cancelled').length;
-  if(!window.__showCancelledDocs) data=data.filter(i=>i.status!=='cancelled');
+  if(!window.__showCancelledDocs && !(window.LB&&LB.val('inv','st')==='cancelled'||(window.LB&&['cancelled'].includes(LB.val('inv','x_pay')))||(window.LB&&LB.val('inv','x_deliv')==='cancelled'))) data=data.filter(i=>i.status!=='cancelled');
   if(window.PCF) PCF.syncListHead();
   data=LB.apply('inv',data);
 
   body.innerHTML=data.map(inv=>{
     const sup=(suppliers||[]).find(s=>s.code===inv.supplier_code);
     return `<tr class="po-link" onclick="openPurchaseInvoiceView('${inv.inv_number}')">
-      <td><a href="javascript:void(0)" class="pinv-num-link" onclick="event.stopPropagation(); openPinvPrintTab('${pinvEsc(inv.inv_number)}',{autoPrint:false})" title="فتح الفاتورة كاملة في تبويب جديد">${pinvEsc(inv.inv_number)}</a></td>
+      <td style="min-width:150px;white-space:nowrap"><a href="javascript:void(0)" class="pinv-num-link" onclick="event.stopPropagation(); openPinvPrintTab('${pinvEsc(inv.inv_number)}',{autoPrint:false})" title="فتح الفاتورة كاملة في تبويب جديد">${pinvEsc(inv.inv_number)}</a>${pinvMetaLine(inv)}</td>
       <td>${pinvEsc(inv.inv_date)}</td>
-      <td>${pinvRecvCell(inv)}</td>
+      <td>${pinvRecvCell(inv)}${pinvDeliveryChip(inv)}</td>
       <td>${pinvEsc(sup?sup.name:inv.supplier_code)}</td>
       <td>${pinvEsc(inv.grn_number)}</td>
       <td>${pinvEsc(inv.supplier_inv_number||'-')}</td>
       <td>${fmt(inv.total)}${(inv.tax_amount && Number(inv.tax_amount)>0) ? `<div style="font-size:10.5px;color:#0b67c2;margin-top:2px">شامل ضريبة ${fmt(inv.tax_amount)}</div>` : ''}${(Number(inv.returned_total)>0) ? `<div style="font-size:10.5px;color:#b45309;margin-top:2px">↩️ مرتجع −${fmt(inv.returned_total)}</div><div style="font-size:11px;color:#15803d;font-weight:700;margin-top:1px">الصافي ${fmt(inv.net_total)}</div>` : ''}</td>
       <td>${pinvEsc(inv.due_date||'-')}</td>
-      <td>${getPinvBadge(inv)}</td>
+      <td>${getPinvBadge(inv)}${pinvPayChip(inv)}</td>
       ${window.PCF?PCF.listCells(inv):''}
       <td style="text-align:center" onclick="event.stopPropagation()">
         <button type="button" class="pinv-actions-btn" onclick="togglePinvActionsMenu(event,'${pinvEsc(inv.inv_number)}')" title="الإجراءات">⋮</button>
@@ -10285,7 +10312,46 @@ async function migrateSuppliersCache(){
       refs:[{label:'رقم فاتورة المورد',get:d=>d.supplier_inv_number},{label:'رقم الاستلام',get:d=>d.grn_number}],
       num:d=>d.inv_number,sup:d=>supOf(d.supplier_code),date:d=>d.inv_date,status:d=>d.status,total:d=>d.total,
       statuses:[['posted','مرحّلة'],['cancelled','ملغاة']],
-      extraSorts:[['recv_desc','الاستلام الفعلي (الأحدث)',(a,b)=>String(b.received_date||'').localeCompare(String(a.received_date||''))]],
+      extraSorts:[['recv_desc','الاستلام الفعلي (الأحدث)',(a,b)=>String(b.received_date||'').localeCompare(String(a.received_date||''))],
+        ['bal_desc','المتبقي (الأكبر)',(a,b)=>Number(b.balance_due||0)-Number(a.balance_due||0)],
+        ['due_asc','الاستحقاق (الأقرب)',(a,b)=>String(a.due_date||'9999').localeCompare(String(b.due_date||'9999'))]],
+      smart:true,
+      smartHint:'اسأل بلغتك، مثال: فواتير الوافي غير المسددة هذا الشهر أكثر من 5000 فيها زيت — أو: المتأخرة التي أنشأها محمد',
+      presets:[
+        {label:'💸 غير مسددة',set:{x_pay:'unpaid'}},
+        {label:'⏰ متأخرة السداد',set:{x_pay:'overdue'}},
+        {label:'🌗 مسددة جزئياً',set:{x_pay:'partial'}},
+        {label:'🚚 تحت التسليم',set:{x_deliv:'partial'}},
+        {label:'↩️ عليها مرتجع',set:{x_deliv:'any_return'}},
+        {label:'📝 فواتير مباشرة',set:{x_src:'direct'}},
+        {label:'📅 هذا الشهر',set:()=>{const n=new Date(),p2=x=>String(x).padStart(2,'0');return {from:n.getFullYear()+'-'+p2(n.getMonth()+1)+'-01',to:n.getFullYear()+'-'+p2(n.getMonth()+1)+'-'+p2(n.getDate())};}}
+      ],
+      extras:[
+        {key:'pay',label:'حالة السداد',type:'select',get:d=>d.pay_status,
+          options:()=>[['unpaid','غير مسددة'],['partial','مسددة جزئياً'],['open','عليها رصيد (غير مسددة أو جزئية)'],['paid','تم السداد'],['overpaid','مدفوعة بزيادة'],['overdue','⏰ متأخرة السداد'],['settled','لا مستحق (مرتجعة بالكامل)'],['cancelled','ملغاة']],
+          match:(d,v)=>v==='overdue'?!!d.is_overdue:(v==='open'?(d.pay_status==='unpaid'||d.pay_status==='partial'):d.pay_status===v),
+          count:(data,v)=>data.filter(d=>v==='overdue'?!!d.is_overdue:(v==='open'?(d.pay_status==='unpaid'||d.pay_status==='partial'):d.pay_status===v)).length},
+        {key:'by',label:'المنشئ (المستخدم)',type:'select',get:d=>d.created_by||'',
+          options:data=>[...new Set(data.map(d=>d.created_by).filter(Boolean))].sort().map(u=>[u,u])},
+        {key:'src',label:'المصدر',type:'select',get:d=>d.source||'',
+          options:()=>[['direct','فاتورة مباشرة'],['po','من أمر شراء'],['grn','من إذن استلام (بدون أمر)'],['opening','رصيد افتتاحي']]},
+        {key:'po',label:'رقم أمر الشراء',type:'text',placeholder:'PO-...',match:(d,q)=>LB.norm(d.po_number||'').indexOf(q)>=0},
+        {key:'branch',label:'الفرع',type:'select',get:d=>d.branch_name||'',
+          options:data=>[...new Set(data.map(d=>d.branch_name).filter(Boolean))].sort().map(u=>[u,u])},
+        {key:'deliv',label:'حالة التسليم',type:'select',get:d=>d.delivery_status||'',
+          options:()=>[['delivered','تم التسليم كاملاً'],['partial','تحت التسليم (جزئي)'],['in_transit','في الطريق'],['part_returned','مرتجع جزئياً'],['returned','مرفوضة/مرتجعة بالكامل'],['any_return','أي مرتجع'],['cancelled','ملغاة']],
+          match:(d,v)=>v==='any_return'?(d.delivery_status==='returned'||d.delivery_status==='part_returned'):d.delivery_status===v,
+          count:(data,v)=>data.filter(d=>v==='any_return'?(d.delivery_status==='returned'||d.delivery_status==='part_returned'):d.delivery_status===v).length},
+        {key:'delivdate',label:'تاريخ التسليم',type:'daterange',get:d=>d.received_date},
+        {key:'duedate',label:'تاريخ الاستحقاق',type:'daterange',get:d=>d.due_date},
+        {key:'total',label:'إجمالي الفاتورة',type:'range',get:d=>d.total},
+        {key:'bal',label:'المتبقي للسداد',type:'range',get:d=>d.balance_due},
+        {key:'has',label:'تحتوي على (صنف)',type:'text',placeholder:'اسم أو كود أو باركود الصنف…',
+          list:()=>(items||[]).map(i=>i.name),
+          match:(d,q)=>{const toks=q.split(/\s+/).filter(Boolean);return (d.lines||[]).some(l=>{const it=(items||[]).find(i=>i.id===l.item_id);const txt=LB.norm((it?it.code+' '+it.name+' '+(it.barcode||''):String(l.item_id)));return toks.every(k=>txt.indexOf(k)>=0);});}}
+      ],
+      summary:(out)=>{const f=n=>fmt(n),act=out.filter(d=>d.status!=='cancelled'),tot=act.reduce((a,d)=>a+Number(d.total||0),0),pd=act.reduce((a,d)=>a+Number(d.paid_total||0),0),bal=act.reduce((a,d)=>a+Number(d.balance_due||0),0),od=act.filter(d=>d.is_overdue);
+        return `<span>📄 <b>${out.length}</b> فاتورة</span><span>الإجمالي <b>${f(tot)}</b></span><span>المسدد <b>${f(pd)}</b></span><span>المتبقي <b>${f(bal)}</b></span>${od.length?`<span class="bad">⏰ متأخرة: <b>${od.length}</b> (${f(od.reduce((a,d)=>a+Number(d.balance_due||0),0))})</span>`:''}`;},
       custom:{defs:()=>window.PCF?PCF.filterDefs():[],get:d=>d.custom_fields||{}}});
     LB.mount({id:'grn',search:'grnSearch',render:'renderGRNs',numLabel:'رقم الاستلام',
       refs:[{label:'رقم أمر الشراء',get:d=>d.po_number},{label:'المرجع',get:d=>d.reference}],

@@ -236,6 +236,15 @@ class PurchaseInvoiceOut(BaseModel):
     notes: Optional[str] = None
     returned_total: float = 0
     net_total: Optional[float] = None
+    # حقول مشتقة للبحث والفلترة (تُحسب في القائمة فقط)
+    paid_total: Optional[float] = None
+    balance_due: Optional[float] = None
+    pay_status: Optional[str] = None
+    is_overdue: Optional[bool] = None
+    po_number: Optional[str] = None
+    source: Optional[str] = None
+    delivery_status: Optional[str] = None
+    branch_name: Optional[str] = None
     lines: List[PInvLineOut] = []
 
     class Config:

@@ -25,6 +25,7 @@ from app.core.security import get_current_user, require_permission, user_permiss
 from app.database import get_db
 from app.models.models import (
     Account,
+    Branch,
     CostCenter,
     GoodsReceipt,
     GoodsReceiptLine,
@@ -1700,7 +1701,83 @@ def list_purchase_invoices(db: Session = Depends(get_db)):
         rt = round(_to_float(rets.get(r.inv_number, 0)), 2)
         r.returned_total = rt
         r.net_total = round(_to_float(r.total) - rt, 2)
+    _enrich_invoice_list(db, rows)
     return rows
+
+
+def _enrich_invoice_list(db: Session, rows):
+    """حقول مشتقة لقائمة الفواتير (للبحث والفلترة): حالة السداد، المصدر، حالة التسليم، الفرع.
+    كلها تُحسب بالدفعة (استعلامات مجمّعة) دون استعلام لكل فاتورة."""
+    if not rows:
+        return
+    today = date.today()
+    paid = dict(
+        db.query(SupplierPaymentAllocation.inv_number, func.coalesce(func.sum(SupplierPaymentAllocation.amount), 0))
+        .join(SupplierPayment, SupplierPayment.payment_number == SupplierPaymentAllocation.payment_number)
+        .filter(SupplierPayment.status != "cancelled")
+        .group_by(SupplierPaymentAllocation.inv_number).all()
+    )
+    grns = {g.grn_number: g for g in db.query(GoodsReceipt).filter(GoodsReceipt.grn_number.in_({r.grn_number for r in rows})).all()}
+    po_nums = {g.po_number for g in grns.values() if g.po_number}
+    ordered, received = {}, {}
+    if po_nums:
+        ordered = dict(db.query(PurchaseOrderLine.po_number, func.coalesce(func.sum(PurchaseOrderLine.qty), 0))
+                       .filter(PurchaseOrderLine.po_number.in_(po_nums)).group_by(PurchaseOrderLine.po_number).all())
+        received = dict(db.query(GoodsReceipt.po_number, func.coalesce(func.sum(GoodsReceiptLine.qty), 0))
+                        .join(GoodsReceiptLine, GoodsReceiptLine.grn_number == GoodsReceipt.grn_number)
+                        .filter(GoodsReceipt.po_number.in_(po_nums), GoodsReceipt.invoice_status != "cancelled")
+                        .group_by(GoodsReceipt.po_number).all())
+    je_ids = {r.journal_entry_id for r in rows if r.journal_entry_id}
+    branch_of = {}
+    if je_ids:
+        for jid, bname in (db.query(JournalEntry.id, Branch.name_ar).join(Branch, Branch.id == JournalEntry.branch_id)
+                           .filter(JournalEntry.id.in_(je_ids)).all()):
+            branch_of[jid] = bname
+    for r in rows:
+        g = grns.get(r.grn_number)
+        total = _to_float(r.total)
+        net = round(total - _to_float(getattr(r, "returned_total", 0)), 2)
+        pd = round(_to_float(paid.get(r.inv_number, 0)), 2)
+        r.paid_total = pd
+        r.balance_due = round(max(net - pd, 0), 2) if r.status != "cancelled" else 0
+        if r.status == "cancelled":
+            ps = "cancelled"
+        elif net <= 0.005:
+            ps = "settled"            # مرتجعة بالكامل: لا مستحق
+        elif pd <= 0.005:
+            ps = "unpaid"
+        elif pd > net + 0.005:
+            ps = "overpaid"
+        elif pd >= net - 0.005:
+            ps = "paid"
+        else:
+            ps = "partial"
+        r.pay_status = ps
+        r.is_overdue = bool(ps in ("unpaid", "partial") and r.due_date and r.due_date < today)
+        # المصدر
+        r.po_number = g.po_number if g else None
+        if g and g.po_number:
+            r.source = "po"
+        elif g and g.journal_entry_id is None and g.invoice_status != "opening":
+            r.source = "direct"
+        elif g and g.invoice_status == "opening":
+            r.source = "opening"
+        else:
+            r.source = "grn"
+        # التسليم
+        ds = "delivered"
+        if r.status == "cancelled":
+            ds = "cancelled"
+        elif total > 0 and _to_float(getattr(r, "returned_total", 0)) >= total - 0.005:
+            ds = "returned"
+        elif r.received_date and r.received_date > today:
+            ds = "in_transit"
+        elif g and g.po_number and _to_float(ordered.get(g.po_number, 0)) > _to_float(received.get(g.po_number, 0)) + 0.0001:
+            ds = "partial"
+        elif _to_float(getattr(r, "returned_total", 0)) > 0:
+            ds = "part_returned"
+        r.delivery_status = ds
+        r.branch_name = branch_of.get(r.journal_entry_id)
 
 
 @pinv_router.delete("/{inv_number}/purge")
