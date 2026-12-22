@@ -104,6 +104,21 @@ def _to_float(value) -> float:
     return float(value or 0)
 
 
+FREE_CODE = "__FREE__"          # رمز سطر «بند حر» في الفاتورة المباشرة (منتج غير مسجل يُحمَّل على تكلفة المبيعات)
+
+
+def _free_item(db: Session) -> Item:
+    """الصنف الوهمي الوحيد الذي تُسجَّل عليه كل البنود الحرة (غير مخزني، مخفي من قوائم الأصناف)."""
+    it = db.query(Item).filter(Item.is_free_text.is_(True)).first()
+    if it:
+        return it
+    it = Item(code="FREE-TEXT", name="بند حر (غير مخزني)", unit="حبة", is_free_text=True, is_active=True,
+              status="active", default_cost=0, price=0, qty=0, avg_cost=0)
+    db.add(it)
+    db.flush()
+    return it
+
+
 def _log_activity(db: Session, entity_type: str, entity_id: str, action: str, actor: str = None, details: str = None):
     """يسجّل حركة فعلية بجدول audit_log (بديل AuditService الهيكلي غير
     المتصل بتخزين). لا يستدعي commit بنفسه — يُضاف للجلسة الحالية
@@ -696,7 +711,7 @@ def create_purchase_order(
 
     prepared_lines = []
     for line in payload.lines:
-        item = (
+        item = _free_item(db) if line.item_code == FREE_CODE else (
             db.query(Item)
             .filter(
                 Item.code == line.item_code,
@@ -1024,7 +1039,7 @@ def _create_grn_core(
 
     prepared_lines = []
     for line in payload.lines:
-        item = (
+        item = _free_item(db) if line.item_code == FREE_CODE else (
             db.query(Item)
             .filter(
                 Item.code == line.item_code,
@@ -1106,23 +1121,24 @@ def _create_grn_core(
             )
             over_given.add(item.id)
 
-            item.qty = new_qty
-            item.avg_cost = new_avg_cost
+            if not item.is_free_text:          # البند الحر لا يدخل المخزون إطلاقاً
+                item.qty = new_qty
+                item.avg_cost = new_avg_cost
 
-            db.add(
-                StockMove(
-                    move_date=payload.grn_date,
-                    item_id=item.id,
-                    move_type="استلام مشتريات",
-                    reference=f"GRN-{grn.grn_number}",
-                    warehouse_id=warehouse.id,
-                    qty=qty,
-                    unit_cost=unit_cost,
-                    balance_after=new_qty,
+                db.add(
+                    StockMove(
+                        move_date=payload.grn_date,
+                        item_id=item.id,
+                        move_type="استلام مشتريات",
+                        reference=f"GRN-{grn.grn_number}",
+                        warehouse_id=warehouse.id,
+                        qty=qty,
+                        unit_cost=unit_cost,
+                        balance_after=new_qty,
+                    )
                 )
-            )
 
-            _adjust_warehouse_stock(db, item.id, warehouse.id, location.id, qty, new_avg_cost)
+                _adjust_warehouse_stock(db, item.id, warehouse.id, location.id, qty, new_avg_cost)
 
             total += qty * unit_cost
 
@@ -1275,6 +1291,9 @@ def update_grn(
         for old_line in old_lines:
             item = db.query(Item).filter(Item.id == old_line.item_id).first()
             new_avg_after_reversal = 0.0
+            if item and item.is_free_text:
+                db.delete(old_line)
+                continue
             if item:
                 old_qty = _to_float(item.qty)
                 old_avg = _to_float(item.avg_cost)
@@ -1424,6 +1443,8 @@ def _cancel_grn_effects(db: Session, grn, current_user):
         for old_line in db.query(GoodsReceiptLine).filter(GoodsReceiptLine.grn_number == grn.grn_number).all():
             item = db.query(Item).filter(Item.id == old_line.item_id).first()
             new_avg = None
+            if item and item.is_free_text:
+                continue                         # بند حر: لا أثر مخزني يُعكس
             if item:
                 old_qty, old_avg = _to_float(item.qty), _to_float(item.avg_cost)
                 line_qty, line_cost = _to_float(old_line.qty), _to_float(old_line.unit_cost)
@@ -1542,6 +1563,7 @@ def _post_purchase_invoice_journal(
     adjustment: float = 0.0,
     reuse_entry_id=None,
     po_discount_ex: float = 0.0,
+    free_cost: float = 0.0,
 ):
     """يرحّل القيد المحاسبي التلقائي لفاتورة المشتريات.
 
@@ -1643,11 +1665,21 @@ def _post_purchase_invoice_journal(
     # ضريبة بلا حساب مرتبط: تُطوى في تكلفة المخزون (سطر مستقل عند وجود GRNI حتى لا تختلط بمبلغ الإقفال)
     # خصم أمر الشراء: استلام GRN سُجّل بالصافي، فيُقفل GRNI بالصافي ويُضاف الفرق إلى المخزون مقابل «خصم مكتسب» (نفس منطق الإجمالي قبل الخصم)
     po_discount_ex = round(po_discount_ex or 0, 2) if use_grni else 0.0
-    main_debit = round(subtotal + discount_ex - po_discount_ex + (0 if use_grni else folded), 2)
+    free_cost = round(free_cost or 0, 2)
+    cogs_account = None
+    if free_cost:
+        ccode = get_default_account(db, "cogs")
+        cogs_account = db.query(Account).filter(Account.code == ccode).first()
+        if not cogs_account:
+            raise HTTPException(400, f"حساب «تكلفة المبيعات» ({ccode}) غير موجود بدليل الحسابات — لا يمكن ترحيل البنود الحرة. أنشئه أو اضبطه من إعدادات الحسابات.")
+    main_debit = round(subtotal + discount_ex - po_discount_ex + (0 if use_grni else folded) - free_cost, 2)
     main_kw = {}
     if not use_grni and folded and folded_type is not None and len(tax_parts) == 1:
         main_kw = dict(tax_type_code=folded_type.code, tax_rate=folded_type.rate, tax_amount=folded)
-    add(main_account_code, main_debit, 0, main_desc, **main_kw)
+    if main_debit:
+        add(main_account_code, main_debit, 0, main_desc, **main_kw)
+    if free_cost:
+        add(cogs_account.code, free_cost, 0, f"تكلفة مبيعات — بنود حرة غير مخزنية — فاتورة {invoice.inv_number}")
     if use_grni and folded:
         kw = {}
         if len(tax_parts) == 1 and folded_type is not None:
@@ -2029,7 +2061,7 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
                     grn_allocs[idx] = a_
                     _left = round(_left - a_, 2)
         # خصم أمر الشراء لكل صنف (للوحدة الأساسية وقبل الضريبة): يُظهَر في الفاتورة ويُرحَّل إلى «خصم مكتسب»
-        po_unit_disc, po_total_disc = {}, 0.0
+        po_unit_disc, po_total_disc, free_cost = {}, 0.0, 0.0
         if line_meta is None and grn.po_number:
             _po = db.query(PurchaseOrder).filter(PurchaseOrder.po_number == grn.po_number).first()
             _incl_po = _po is not None and (_po.tax_calc_method or "exclusive") == "inclusive"
@@ -2051,7 +2083,10 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
             extra = {}
             if line_meta is not None:
                 lm = line_meta[idx]
-                extra = dict(
+                if lm.get("free"):
+                    free_cost += lm["gross_ex"] + (lm["tax_amount"] if (lm["tax_type"] is not None and not _tax_acct(db, lm["tax_type"])) else 0.0)
+                    extra["description"] = lm.get("description")
+                extra.update(
                     gross_unit_cost=lm["gross_unit_cost"], discount_pct=lm["discount_pct"],
                     discount_amount=lm["discount_amount"],
                     tax_type_code=(lm["tax_type"].code if lm["tax_type"] else None),
@@ -2145,7 +2180,8 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
 
         _post_purchase_invoice_journal(db, invoice, grn, subtotal, tax_amount, total, tax_type, tax_parts, disc_parts, adjustment,
                                        reuse_entry_id=(invoice.journal_entry_id if existing is not None else None),
-                                       po_discount_ex=(po_total_disc if line_meta is None else 0.0))
+                                       po_discount_ex=(po_total_disc if line_meta is None else 0.0),
+                                       free_cost=round(free_cost, 2))
 
         if existing is None:
           _audit(
@@ -2258,8 +2294,12 @@ def _price_direct_lines(db: Session, payload):
         meta.append(dict(gross_unit_cost=r["cost"], discount_pct=r["pct"], discount_amount=r["disc"], tax_type=t,
                          tax_rate=rate, tax_amount=tax, subtotal=sub, alloc=r["alloc"], gross_ex=gross_ex,
                          line_disc_ex=round(gross_ex - net_ex, 2), inv_disc_ex=round(net_ex - sub, 2)))
+        _isfree = r["l"].item_code == FREE_CODE
+        meta[-1]["free"] = _isfree
+        meta[-1]["description"] = ((getattr(r["l"], "description", None) or "").strip() or None) if _isfree else None
         grn_lines.append(GRNLineIn(item_code=r["l"].item_code, qty=r["qty"], unit_cost=round(sub / r["qty"], 4) if r["qty"] else 0,
-                                   entry_unit=getattr(r["l"], "entry_unit", None), entry_factor=getattr(r["l"], "entry_factor", None)))
+                                   entry_unit=getattr(r["l"], "entry_unit", None), entry_factor=getattr(r["l"], "entry_factor", None),
+                                   description=getattr(r["l"], "description", None)))
     return meta, grn_lines
 
 
@@ -2277,6 +2317,12 @@ def _direct_invoice_core(payload, db, actor, current_user, commit=True, existing
         _z = [l.item_code for l in payload.lines if _to_float(getattr(l, "unit_cost", 0)) <= 0]
         if _z:
             raise HTTPException(400, f"تكلفة الوحدة صفر في الأصناف ({'، '.join(_z[:5])}) — سياسة المشتريات لا تسمح بتكلفة صفرية")
+    _fl = [l for l in payload.lines if l.item_code == FREE_CODE]
+    if _fl:
+        if not _ps.get("allowFreeTextItems"):
+            raise HTTPException(400, "الإدخال الحر لمنتج غير مسجل غير مسموح — فعّله من إعدادات المشتريات (إدخال الفواتير)")
+        if any(not (getattr(l, "description", None) or "").strip() for l in _fl):
+            raise HTTPException(400, "اكتب اسم/وصف البند الحر")
     # خصم وضريبة لكل سطر: تكلفة المخزون = الصافي بعد الخصم وقبل الضريبة (÷ الكمية)
     line_meta, grn_lines_in = _price_direct_lines(db, payload)
     grn_payload = GoodsReceiptIn(
@@ -2459,15 +2505,20 @@ def edit_direct_purchase_invoice(
     who = _who(current_user, actor)
     old_lines = db.query(GoodsReceiptLine).filter(GoodsReceiptLine.grn_number == grn.grn_number).all()
     old_by_item = {}
+    _free_ids = {i.id for i in db.query(Item).filter(Item.is_free_text.is_(True)).all()}
     for gl in old_lines:
+        if gl.item_id in _free_ids:
+            continue            # بند حر: لا أثر مخزني
         old_by_item[gl.item_id] = old_by_item.get(gl.item_id, 0.0) + _to_float(gl.qty)
-    codes = [l.item_code for l in payload.lines]
+    codes = [l.item_code for l in payload.lines if l.item_code != FREE_CODE]
     new_items = {i.code: i for i in db.query(Item).filter(Item.code.in_(codes)).all()}
     for c in codes:
         if c not in new_items:
             raise HTTPException(404, f"الصنف {c} غير موجود")
     new_by_item = {}
     for l in payload.lines:
+        if l.item_code == FREE_CODE:
+            continue
         iid = new_items[l.item_code].id
         new_by_item[iid] = new_by_item.get(iid, 0.0) + _to_float(l.qty)
     # المرتجعات الفعّالة: لا يجوز أن تقل كمية الفاتورة الجديدة عمّا رُجِّع فعلاً
@@ -2963,6 +3014,8 @@ def create_purchase_return(
                 status_code=404,
                 detail=f"الصنف {line.item_code} غير موجود أو غير نشط",
             )
+        if item.is_free_text:
+            raise HTTPException(400, "لا يمكن إرجاع بند حر (غير مخزني) — عدّل الفاتورة بدلاً من ذلك")
 
         # قد يتكرر الصنف في أكثر من سطر بالفاتورة (مثلاً كمية مجانية): نجمع الكميات ونأخذ متوسط التكلفة المرجّح
         inv_rows = (

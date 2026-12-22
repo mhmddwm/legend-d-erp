@@ -2715,7 +2715,7 @@ html[dir="ltr"] .brand-center{direction:ltr;}
 
       <div class="dv-card">
         <div class="dv-title"><span>③</span> الأصناف <b id="dvCount" class="dv-badge">0</b>
-          <span class="dv-tools"><button type="button" class="dv-link" onclick="DirectInvoice.clearLines()">تفريغ الأصناف</button></span></div>
+          <span class="dv-tools"><button type="button" class="dv-link" id="dvNewProdBtn" onclick="DirectInvoice.newProduct()">➕ منتج جديد</button> <button type="button" class="dv-link" onclick="DirectInvoice.clearLines()">تفريغ الأصناف</button></span></div>
         <div class="dv-search">
           <span class="dv-ico">🔍</span>
           <input id="dvSearch" type="text" autocomplete="off" spellcheck="false" placeholder="امسح الباركود أو اكتب اسم الصنف أو كود الكاشير…   (مثال: 12*6281041229818 لإضافة 12 وحدة)">
@@ -4119,7 +4119,7 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="i18n.js?v=20260806"></script>
 <script src="list_bar.js?v=20261316"></script>
-<script src="script.js?v=20261316"></script>
+<script src="script.js?v=20261318"></script>
 <script src="users_roles.js?v=20260806"></script>
 <script>
 
@@ -4404,6 +4404,9 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
   function fmt2(v){try{return (parseFloat(v)||0).toLocaleString('en',{minimumFractionDigits:2,maximumFractionDigits:2});}catch(e){return String(v||0);}}
   function todayTime(){return new Date().toLocaleString('ar-EG');}
   function getBrandsList(){
+    // المصدر الحقيقي: قائمة الماركات من الخادم (القيمة = كود الماركة). كان يُقرأ سابقاً من localStorage ويُحفظ اسم الماركة فيفشل الحفظ («الماركة غير موجودة»)
+    try{ if(typeof brands!=='undefined' && Array.isArray(brands) && brands.length) return brands.map(b=>({id:b.code,name:b.name_ar||b.name||b.code})); }catch(e){}
+    try{ if(typeof brands!=='undefined' && Array.isArray(brands)) return []; }catch(e){}
     try{const a=JSON.parse(localStorage.getItem('erp_brands')||localStorage.getItem('brands')||'[]'); return Array.isArray(a)?a:[];}catch(e){return [];}
   }
   function brandNameByValue(v){
@@ -4417,7 +4420,7 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
       const el=document.getElementById(id); if(!el) return;
       const old = selected !== undefined ? selected : el.value;
       if(el.tagName !== 'SELECT') return;
-      el.innerHTML='<option value="">'+first+'</option>'+list.map(b=>`<option value="${esc(b.name||b.id)}">${esc(b.name||b.id)}</option>`).join('');
+      el.innerHTML='<option value="">'+first+'</option>'+list.map(b=>`<option value="${esc(b.id||b.name)}">${esc(b.name||b.id)}</option>`).join('');
       if(old){
         el.value=old;
         if(el.value!==old){
@@ -4498,7 +4501,7 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
         <div class="product-info-cards">
           <div class="product-info-card"><b>آخر تحديث</b><span>${esc(lastText)}</span></div>
           <div class="product-info-card"><b>الكمية المتاحة حاليًا</b><span>${fmt2(currentQty(item))} ${esc(baseUnit(item))}</span></div>
-          <div class="product-info-card"><b>الماركة</b><span>${esc(brandNameByValue(item.brand)||'—')}</span></div>
+          <div class="product-info-card"><b>الماركة</b><span>${esc(brandNameByValue(item.brand_code||item.brand)||'—')}</span></div>
           <div class="product-info-card"><b>التصنيف</b><span>${esc((window.findCategoryName?findCategoryName(item.category||item.category_id,item):item.category_name)||'—')}</span></div>
         </div>
       </div>
@@ -7432,6 +7435,16 @@ input,select,textarea,button,table{font-family:inherit!important;}
 .pr-saved-table td:first-child, .pr-saved-table th:first-child,
 .rfq-saved-table td:first-child, .rfq-saved-table th:first-child,
 .po-list-table td:first-child, .po-list-table th:first-child{width:36px;text-align:center}
+
+/* v87: رفع منطقة المسار/الحالة أعلى الشاشات — شريط «تم تحديث البيانات» بجانب مسار التنقّل بدل سطر مستقل */
+body.vertical-layout .wrap{padding-top:12px !important;position:relative}
+body.vertical-layout #apiStatusBar{position:absolute;top:10px;left:28px;z-index:3;margin:0}
+body.vertical-layout #apiStatusBar .api-status{margin:0;padding:3px 12px}
+#navCrumb{margin:0 0 4px !important;min-height:22px}
+body.vertical-layout .po-page{padding-top:4px !important}
+body.vertical-layout #dinvFormBox{margin-top:6px}
+@media(max-width:900px){body.vertical-layout #apiStatusBar{position:static;margin-bottom:6px}}
+.dv-tools{display:inline-flex;gap:14px;align-items:center}#dvNewProdBtn{font-weight:800}
 </style>
 
 <script>
@@ -8022,16 +8035,17 @@ input,select,textarea,button,table{font-family:inherit!important;}
 <script src="stockmoves_ext.js?v=20261214"></script>
 <script src="product_page.js?v=20261230"></script>
 <script src="numeric_fix.js?v=20261234"></script>
-<script src="smart_select.js?v=20261314"></script>
+<script src="smart_select.js?v=20261317"></script>
 <script src="items_export.js?v=20261233"></script>
-<script src="direct_invoice.js?v=20261232"></script>
+<script src="direct_invoice.js?v=20261318"></script>
 <script src="lines_enhance.js?v=20261235"></script>
 <script src="invoice_adjust.js?v=20261237"></script>
 <script src="doc_links.js?v=20261315"></script>
 <script src="nav_ext.js?v=20261310"></script>
 <script src="custom_fields_ui.js?v=20261313"></script>
 <script src="smart_search.js?v=20261316"></script>
-<script src="purchase_settings_ui.js?v=20261309"></script>
+<script src="quick_add.js?v=20261318"></script>
+<script src="purchase_settings_ui.js?v=20261318"></script>
 <script src="purchase_edits_ui.js?v=20261301"></script>
 </body>
 </html>

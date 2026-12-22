@@ -828,9 +828,37 @@ def _set_unit_prices(db, item, prices):
             item.unit_prices.append(ItemUnitPrice(unit_name=n, price=v))
 
 
+def _require_sale_prices(db, tpl_name, price, unit_prices):
+    """منتج جديد بقالب وحدات: سعر البيع إلزامي للوحدة الأساسية وللوحدة الأعلى في القالب."""
+    if not tpl_name:
+        return
+    tpl = db.query(UnitTemplate).filter(UnitTemplate.name == tpl_name).first()
+    if not tpl:
+        return
+    try:
+        p = float(price or 0)
+    except (TypeError, ValueError):
+        p = 0
+    if p <= 0:
+        raise HTTPException(400, f"سعر البيع للوحدة الأساسية ({tpl.base_unit}) إلزامي — أدخل سعراً أكبر من صفر")
+    levels = list(tpl.effective_levels or [])
+    if levels:
+        top = max(levels, key=lambda l: float(l.factor))
+        want = " ".join(str(top.unit_name).split())
+        got = 0.0
+        for k, v in (unit_prices or {}).items():
+            if " ".join(str(k or "").split()) == want:
+                try:
+                    got = float(v)
+                except (TypeError, ValueError):
+                    got = 0.0
+        if got <= 0:
+            raise HTTPException(400, f"سعر البيع للوحدة الأعلى ({top.unit_name}) إلزامي — أدخل سعراً أكبر من صفر")
+
+
 @router.get("", response_model=list[ItemOut])
 def list_items(db: Session = Depends(get_db)):
-    return db.query(Item).filter(Item.is_active == True).all()  # noqa: E712
+    return db.query(Item).filter(Item.is_active == True, Item.is_free_text == False).all()  # noqa: E712
 
 
 def _next_item_code(db: Session) -> str:
@@ -868,6 +896,7 @@ def create_item(payload: ItemIn, db: Session = Depends(get_db)):
     cashier_code = _norm_cashier(db, payload.cashier_code)
     opening_qty = float(payload.opening_qty or 0)
     default_cost = float(payload.default_cost or 0)
+    _require_sale_prices(db, unit_template, payload.price, payload.unit_sale_prices)
 
     item = Item(
         code=payload.code,

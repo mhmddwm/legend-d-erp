@@ -72,6 +72,7 @@ class GRNLineIn(BaseModel):
     # الوحدة التي أُدخل بها السطر (كرتون مثلاً) ومعاملها للأساسية — للعرض فقط؛ الكمية والتكلفة دائماً بالأساسية
     entry_unit: Optional[str] = None
     entry_factor: Optional[float] = None
+    description: Optional[str] = None      # نص البند الحر (item_code = __FREE__)
 
 
 class DirectLineIn(GRNLineIn):
@@ -198,6 +199,7 @@ class PInvLineOut(BaseModel):
     alloc_discount: Optional[float] = 0
     entry_unit: Optional[str] = None
     entry_factor: Optional[float] = None
+    description: Optional[str] = None
 
     class Config:
         from_attributes = True

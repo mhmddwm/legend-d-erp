@@ -3471,7 +3471,7 @@ function onPinvGrnChange(){
   if(termsEl) termsEl.value = sup ? (sup.payment_terms_days||0) : 0;
   const rows=(grn.lines||[]).map(l=>{
     const it=items.find(i=>i.id===l.item_id); const ev=lineEntryView(l,it);
-    return `<tr><td>${it?it.code+' — '+it.name:l.item_id}</td><td class="num">${fmt(ev.qty)}</td><td class="num">${ev.unit||'-'}</td><td class="num">${fmt(ev.cost)}</td><td class="num">${fmt(l.qty*l.unit_cost)}</td></tr>`;
+    return `<tr><td>${it?it.code+' — '+it.name:(l.description?'🧾 '+l.description+' (بند حر)':l.item_id)}</td><td class="num">${fmt(ev.qty)}</td><td class="num">${ev.unit||'-'}</td><td class="num">${fmt(ev.cost)}</td><td class="num">${fmt(l.qty*l.unit_cost)}</td></tr>`;
   }).join('');
   wrap.innerHTML=`<table class="line-items"><thead><tr><th>الصنف</th><th>الكمية</th><th>الوحدة</th><th>التكلفة</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table>`;
   if(typeof recalcPinvTotals === 'function') recalcPinvTotals();
@@ -3576,7 +3576,7 @@ function pinvMetaLine(inv){
   const q=window.LB?LB.val('inv','x_has'):'';
   if(q){const toks=LB.norm(q).split(/\s+/).filter(Boolean);
     const m=(inv.lines||[]).filter(l=>{const it=(items||[]).find(i=>i.id===l.item_id);const t=LB.norm(it?it.code+' '+it.name+' '+(it.barcode||''):'');return toks.every(k=>t.indexOf(k)>=0);}).slice(0,3)
-      .map(l=>{const it=(items||[]).find(i=>i.id===l.item_id);return pinvEsc((it?it.name:l.item_id)+' × '+fmt(l.qty));});
+      .map(l=>{const it=(items||[]).find(i=>i.id===l.item_id);return pinvEsc((it?it.name:(l.description||l.item_id))+' × '+fmt(l.qty));});
     if(m.length) has=`<div style="font-size:11px;color:#1d4a85;margin-top:2px">🔎 ${m.join(' · ')}</div>`;}
   return (parts.length?`<div style="font-size:10.5px;color:#7a8699;margin-top:2px">${parts.join(' · ')}</div>`:'')+has;
 }
@@ -3643,7 +3643,7 @@ function openPurchaseInvoiceView(invNumber){
     const dTxt=Number(l.discount_pct)>0?fmt(l.discount_pct)+'%':(Number(l.discount_amount)>0?fmt(l.discount_amount):'—');
     const al=Number(l.alloc_discount)>0?`<div style="font-size:11px;color:#1d4a85">+ ${fmt(l.alloc_discount)} من خصم الفاتورة</div>`:'';
     return `<tr>
-      <td>${pinvEsc(it?it.code+' — '+it.name:l.item_id)}</td>
+      <td>${pinvEsc(it?it.code+' — '+it.name:(l.description?'🧾 '+l.description+' (بند حر)':l.item_id))}</td>
       <td class="num">${fmt(ev.qty)}</td>
       <td class="num">${pinvEsc(ev.unit||'-')}</td>
       ${hasD?`<td class="num">${fmt(g)}</td><td class="num">${dTxt}${al}</td>`:''}
@@ -3800,7 +3800,7 @@ function buildPinvDetailPageHtml(inv){
     const ev=lineEntryView(l,it,gross);
     return `<tr class="prow" data-i="${idx}" tabindex="0" title="اضغط لعرض بيانات الصنف">
       <td>${idx+1}</td>
-      <td>${pinvEsc(it?it.code+' — '+it.name:l.item_id)}</td>
+      <td>${pinvEsc(it?it.code+' — '+it.name:(l.description?'🧾 '+l.description+' (بند حر)':l.item_id))}</td>
       <td class="num">${fmt(ev.qty)}${ev.factor>1?`<div style="font-size:10.5px;color:#64748b">= ${fmt(l.qty)} ${pinvEsc(it?it.unit:'')}</div>`:''}</td>
       <td class="num">${pinvEsc(ev.unit||'-')}</td>
       <td class="num">${fmt(ev.cost)}</td>
@@ -4657,6 +4657,15 @@ function copyPinvToNewInvoice(invNumber){
   dinvLines = (inv.lines||[]).map(l=>{
     lineCounter++;
     const it=(items||[]).find(i=>i.id===l.item_id);
+    if(!it && l.description){                           // بند حر (غير مخزني): يُعاد كما أُدخل
+      const fl={ id:lineCounter, itemCode:'__FREE__', desc:l.description, qty:Number(l.qty)||1, cost:Number(l.gross_unit_cost!=null?l.gross_unit_cost:l.unit_cost)||0, unit:'', freeText:true };
+      if(l.gross_unit_cost!=null){
+        if(Number(l.discount_pct)>0){ fl.disc=Number(l.discount_pct); fl.dtype='pct'; }
+        else if(Number(l.discount_amount)>0){ fl.disc=Number(l.discount_amount); fl.dtype='amt'; }
+        fl.tax = l.tax_type_code||'';
+      }
+      return fl;
+    }
     const ev=lineEntryView(l,it,l.gross_unit_cost!=null?l.gross_unit_cost:l.unit_cost);
     const nl={ id:lineCounter, itemCode: it?it.code:'', qty:ev.qty, cost:ev.cost, unit: ev.unit };
     if(l.gross_unit_cost!=null){                        // فاتورة بخصم/ضريبة على مستوى السطر
@@ -4775,6 +4784,7 @@ const PSET_DEFAULTS = {
   notifyChannel: 'system',
   // v64 — سياسات تُطبَّق على الخادم (تُحفظ في قاعدة البيانات)
   allowZeroCostLines: true,
+  allowFreeTextItems: false,
   requireSupplierInvoiceNo: false,
   duplicateSupplierInvoice: 'warn',
   maxBackdateDays: 0,
@@ -5252,7 +5262,7 @@ async function submitDirectPinv(){
         const it=(items||[]).find(i=>i.code===l.itemCode);
         const factor = it ? (getItemUnitFactor(it, l.unit)||1) : 1;
         const dsc=Number(l.disc)||0;
-        return {item_code:l.itemCode, qty: l.qty*factor, unit_cost: factor ? l.cost/factor : l.cost, entry_unit:l.unit||null, entry_factor:factor,
+        return {item_code:l.itemCode, ...(l.freeText?{description:l.desc}:{}), qty: l.qty*factor, unit_cost: factor ? l.cost/factor : l.cost, entry_unit:l.freeText?null:(l.unit||null), entry_factor:factor,
           discount_pct: (l.dtype!=='amt' && dsc>0) ? dsc : 0, discount_amount: (l.dtype==='amt' && dsc>0) ? dsc : 0,
           tax_type_code: (l.tax===undefined ? (tax_type_code||'') : (l.tax||''))};
       })
@@ -5523,7 +5533,7 @@ function openPurchaseReturnView(rtNumber){
   const rows=(prt.lines||[]).map(l=>{
     const it=(items||[]).find(i=>i.id===l.item_id);
     return `<tr>
-      <td>${prtEsc(it?it.code+' — '+it.name:l.item_id)}</td>
+      <td>${prtEsc(it?it.code+' — '+it.name:(l.description?'🧾 '+l.description+' (بند حر)':l.item_id))}</td>
       <td class="num">${fmt(l.qty)}</td>
       <td class="num">${fmt(l.unit_cost)}</td>
       <td class="num">${fmt(l.qty*l.unit_cost)}</td>
@@ -5599,7 +5609,7 @@ function buildPrtPrintHtml(prt){
     const it=(items||[]).find(i=>i.id===l.item_id);
     return `<tr>
       <td>${idx+1}</td>
-      <td>${prtEsc(it?it.code+' — '+it.name:l.item_id)}</td>
+      <td>${prtEsc(it?it.code+' — '+it.name:(l.description?'🧾 '+l.description+' (بند حر)':l.item_id))}</td>
       <td class="num">${fmt(l.qty)}</td>
       <td class="num">${fmt(l.unit_cost)}</td>
       <td class="num">${fmt(l.qty*l.unit_cost)}</td>
@@ -6194,7 +6204,7 @@ function onSiDeliveryChange(){
   if(previewWrap){
     const rows=(dn.lines||[]).map(l=>{
       const it=(items||[]).find(i=>i.id===l.item_id);
-      return `<tr><td>${siEsc(it?it.code+' — '+it.name:l.item_id)}</td><td class="num">${fmt(l.qty)}</td><td class="num">${fmt(l.unit_price)}</td><td class="num">${fmt(l.qty*l.unit_price)}</td></tr>`;
+      return `<tr><td>${siEsc(it?it.code+' — '+it.name:(l.description?'🧾 '+l.description+' (بند حر)':l.item_id))}</td><td class="num">${fmt(l.qty)}</td><td class="num">${fmt(l.unit_price)}</td><td class="num">${fmt(l.qty*l.unit_price)}</td></tr>`;
     }).join('');
     previewWrap.style.display='block';
     previewWrap.innerHTML=`<table class="line-items"><thead><tr><th>الصنف</th><th>الكمية</th><th>سعر البيع</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -6433,7 +6443,7 @@ function openSalesInvoiceView(invNumber){
   const rows=(inv.lines||[]).map(l=>{
     const it=(items||[]).find(i=>i.id===l.item_id);
     return `<tr>
-      <td>${siEsc(it?it.code+' — '+it.name:l.item_id)}</td>
+      <td>${siEsc(it?it.code+' — '+it.name:(l.description?'🧾 '+l.description+' (بند حر)':l.item_id))}</td>
       <td class="num">${fmt(l.qty)}</td>
       <td class="num">${fmt(l.unit_price)}</td>
       <td class="num">${fmt(l.qty*l.unit_price)}</td>
@@ -7759,7 +7769,7 @@ function filterItems(){
  (!en||normalizeSearchValue(x.name_en||x.nameEn).includes(en)) &&
  (!code||normalizeSearchValue(x.code).includes(code)) &&
  (!cat||normalizeSearchValue(x.category||x.category_id||x.category_name||x.categoryName).includes(cat)||normalizeSearchValue(findCategoryName(x.category||x.category_id, x)).includes(cat)) &&
- (!brand||normalizeSearchValue(x.brand).includes(brand)) &&
+ (!brand||normalizeSearchValue(x.brand_code)===brand||normalizeSearchValue(x.brand).includes(brand)) &&
  (!sup||normalizeSearchValue(x.supplier||x.supplier_name||x.vendor).includes(sup))
  );
  itemFiltered.isFiltered=hasFilters;

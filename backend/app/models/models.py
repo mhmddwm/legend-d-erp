@@ -286,6 +286,8 @@ class Item(Base):
     unit_template = Column(String(120), nullable=True)
 
     image_data = Column(Text, nullable=True)   # data URL مصغَّر لصورة المنتج
+    # بند حر غير مخزني (يُنشأ تلقائياً مرة واحدة): يُحمَّل على تكلفة المبيعات ولا يدخل المخزون ولا يظهر في قوائم الأصناف
+    is_free_text = Column(Boolean, nullable=False, default=False, server_default="false")
 
     default_cost = Column(Numeric(18,4), nullable=False, default=0)
     price = Column(Numeric(18,4), nullable=False, default=0)
@@ -712,6 +714,7 @@ class PurchaseInvoiceLine(Base):
     tax_rate = Column(Numeric(9, 4), nullable=True, default=0)
     tax_amount = Column(Numeric(18, 2), nullable=True, default=0)
     alloc_discount = Column(Numeric(18, 2), nullable=True, default=0)   # نصيب السطر من خصم الفاتورة
+    description = Column(String(300), nullable=True)   # نص البند الحر (لسطر بند غير مخزني)
 
 
 class PurchaseReturn(Base):

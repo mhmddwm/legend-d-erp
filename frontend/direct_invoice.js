@@ -120,7 +120,8 @@
     '.dv-r .m{flex:1;min-width:0}.dv-r .n{font-weight:800;font-size:14.5px}.dv-r .s{font-size:12px;color:var(--mut);margin-top:2px;display:flex;gap:10px;flex-wrap:wrap}' +
     '.dv-r .p{text-align:left;font-size:12px;color:var(--mut);white-space:nowrap}.dv-r .p b{display:block;font-size:14px;color:#0f2742}' +
     '.dv-r mark{background:#fde68a;border-radius:3px;padding:0 1px}.dv-r .fz{background:#eef2f7;color:#475569;border-radius:99px;padding:1px 8px;font-size:11px}' +
-    '.dv-none{padding:18px;text-align:center;color:var(--mut)}' +
+    '.dv-none{padding:14px 18px;text-align:center;color:var(--mut)}' +
+    '.dv-act{padding:10px 14px;cursor:pointer;font-weight:700;border-top:1px solid var(--line,#eee);display:flex;gap:8px;align-items:center}.dv-act:hover,.dv-act.on{background:#eef4ff}.dv-act small{font-weight:400;color:var(--mut)}' +
     '.dv-tw{overflow:auto;border:1px solid var(--ln);border-radius:12px}.dv-t{width:100%;border-collapse:collapse;font-size:14px}' +
     '.dv-t th{background:#f1f5f9;padding:9px 10px;text-align:right;font-weight:800;color:#334155;white-space:nowrap}.dv-t td{padding:8px 10px;border-top:1px solid #eef2f7;vertical-align:middle}' +
     '.dv-t tr.flash td{animation:dvf 1s}@keyframes dvf{0%{background:#fde68a}100%{background:transparent}}' +
@@ -179,20 +180,41 @@
     if (tr) { tr.classList.add('flash'); var q = tr.querySelector('.dv-qty'); if (q) { q.focus(); q.select(); } }
     saveDraftSoon();
   }
+  function freeAllowed() { try { return !!loadPurchaseSettings().allowFreeTextItems; } catch (e) { return false; } }
+  function actionsHtml(q) {
+    var h = '<div class="dv-act" data-act="new">➕ إضافة «' + esc(q) + '» كمنتج جديد <small>— يُفتح نموذج المنتج الكامل</small></div>';
+    if (freeAllowed()) h += '<div class="dv-act" data-act="free">✍️ إدخال حر «' + esc(q) + '» <small>— بدون تسجيل منتج، تُحمَّل تكلفته على تكلفة المبيعات</small></div>';
+    return h;
+  }
+  function addFreeText(text, qty) {
+    text = String(text || '').trim();
+    if (!freeAllowed()) { var e = $('dinvErr'); if (e) e.textContent = 'الإدخال الحر غير مسموح — فعّله من إعدادات المشتريات (إدخال الفواتير)'; return; }
+    if (!text) { text = (prompt('اكتب اسم/وصف البند') || '').trim(); if (!text) return; }
+    lineCounter++;
+    var line = { id: lineCounter, itemCode: '__FREE__', desc: text, qty: qty || 1, cost: 0, unit: '', freeText: true };
+    dinvLines.push(line); renderLines();
+    var tr = document.querySelector('#dinvLinesBody tr[data-id="' + line.id + '"]');
+    if (tr) { tr.classList.add('flash'); var c = tr.querySelector('.dv-cost'); if (c) { c.focus(); c.select(); } }
+    saveDraftSoon();
+  }
+  function newProduct(name, qty) {
+    if (!window.QuickAdd || !QuickAdd.product) return;
+    QuickAdd.product({ name: name || '', onDone: function (it) { if (it) { addItem(it, qty || 1, false); var s = $('dvSearch'); if (s) s.value = ''; } } });
+  }
   function closeResults() { var r = $('dvResults'); if (r) r.style.display = 'none'; active = -1; results = []; }
   function showResults(q) {
     var box = $('dvResults'); if (!box) return;
     var p = parseQty(q); lastQuery = p.q;
     if (!p.q) { closeResults(); return; }
     results = search(p.q, 25);
-    if (!results.length) { box.innerHTML = '<div class="dv-none">لا توجد أصناف مطابقة «' + esc(p.q) + '» — تأكد من الكتابة أو أضف الصنف من شاشة المنتجات.</div>'; box.style.display = ''; active = -1; return; }
+    if (!results.length) { box.innerHTML = '<div class="dv-none">لا توجد أصناف مطابقة «' + esc(p.q) + '»</div>' + actionsHtml(p.q); box.style.display = ''; active = -1; return; }
     active = 0; var last = lastCosts();
     box.innerHTML = results.map(function (r, i) {
       var it = r.it, lc = last[it.id];
       return '<div class="dv-r ' + (i === 0 ? 'on' : '') + '" data-i="' + i + '"><div class="m"><div class="n">' + highlight(it.name, p.q) + (r.fuzzy ? ' <span class="fz">تقريبي</span>' : '') + '</div><div class="s"><span>الكود: ' + highlight(it.code, p.q) + '</span>' +
         (it.barcode ? '<span>باركود: ' + highlight(it.barcode, p.q) + '</span>' : '') + (it.cashier_code ? '<span>كاشير: ' + highlight(it.cashier_code, p.q) + '</span>' : '') + '</div></div>' +
         '<div class="p"><b>' + qfmt(it.qty) + '</b>المتاح' + (lc ? '<br>آخر شراء ' + money(lc.cost) : '') + '</div></div>';
-    }).join('');
+    }).join('') + actionsHtml(p.q);
     box.style.display = '';
   }
   function setActive(i) {
@@ -207,7 +229,7 @@
     if (ex.length === 1) { addItem(ex[0], p.qty || 1, !forceNew, forceNew); inp.value = ''; closeResults(); if (!forceNew) inp.focus(); return; }   // مسح باركود: يضيف ويبقى المؤشر في البحث
     if (!ex.length) {
       if (results.length && active >= 0) { addItem(results[active].it, p.qty || 1, false, forceNew); inp.value = ''; closeResults(); return; }
-      beep(false); var e = $('dinvErr'); if (e) e.textContent = 'لا يوجد صنف بهذا الباركود/الاسم: «' + p.q + '»'; inp.select(); return;
+      beep(false); var e = $('dinvErr'); if (e) e.textContent = 'لا يوجد صنف بهذا الباركود/الاسم: «' + p.q + '» — اختر «إضافة كمنتج جديد»' + (freeAllowed() ? ' أو «إدخال حر»' : '') + ' من القائمة'; inp.select(); return;
     }
     if (results.length) { addItem(results[Math.max(active, 0)].it, p.qty || 1, false, forceNew); inp.value = ''; closeResults(); }
   }
@@ -228,15 +250,16 @@
     var it = itemOf(l.itemCode), units = it ? getTemplateUnitsForItem(it) : [{ value: l.unit, label: l.unit || '—' }];
     var last = it ? lastCosts()[it.id] : null;
     return '<tr data-id="' + l.id + '"' + (l.free ? ' class="free"' : '') + '><td>' + (i + 1) + '</td>' +
-      '<td class="nm"><b>' + esc(it ? it.name : l.itemCode) + (l.free ? ' <span class="dv-chip info">🎁 مجاني</span>' : '') + '</b><small><span>' + esc(l.itemCode) + '</span>' + (it && it.barcode ? '<span>▮▯ ' + esc(it.barcode) + '</span>' : '') + (it ? '<span>المتاح: ' + qfmt(it.qty) + '</span>' : '') + '</small></td>' +
+      '<td class="nm"><b>' + esc(it ? it.name : (l.freeText ? l.desc : l.itemCode)) + (l.free ? ' <span class="dv-chip info">🎁 مجاني</span>' : '') + (l.freeText ? ' <span class="dv-chip info" title="غير مسجَّل كمنتج: لا يدخل المخزون وتُحمَّل تكلفته على تكلفة المبيعات">🧾 بند حر — تكلفة مبيعات</span>' : '') + '</b><small>' + (l.freeText ? '' : '<span>' + esc(l.itemCode) + '</span>') + (it && it.barcode ? '<span>▮▯ ' + esc(it.barcode) + '</span>' : '') + (it ? '<span>المتاح: ' + qfmt(it.qty) + '</span>' : '') + '</small></td>' +
       '<td><select class="dv-unit">' + units.map(function (u) { return '<option value="' + esc(u.value) + '"' + (String(u.value) === String(l.unit) ? ' selected' : '') + '>' + esc(u.label) + '</option>'; }).join('') + '</select></td>' +
       '<td><input class="dv-qty" type="text" data-num="1" inputmode="decimal" autocomplete="off" value="' + esc(l.qty) + '"></td>' +
       '<td><input class="dv-cost" type="text" data-num="1" inputmode="decimal" autocomplete="off" value="' + esc(l.cost) + '"><div class="dv-cinfo">' + costNote(l, it, last) + '</div></td>' +
       '<td><div class="dv-dc"><input class="dv-disc" type="text" data-num="1" inputmode="decimal" autocomplete="off" placeholder="0" value="' + (num(l.disc) ? esc(l.disc) : '') + '"><button type="button" class="dv-dt" tabindex="-1" title="تبديل نوع الخصم: نسبة % / مبلغ">' + (l.dtype === 'amt' ? 'ر.س' : '%') + '</button></div></td>' +
       '<td><select class="dv-tax" tabindex="-1" title="الضريبة على هذا الصنف"><option value="">معفى</option>' + taxList().map(function (t) { return '<option value="' + esc(t.code) + '"' + (t.code === lineTax(l) ? ' selected' : '') + '>' + esc((t.name_ar || t.code) + ' ' + t.rate + '%') + '</option>'; }).join('') + '</select></td>' +
-      '<td class="tot">' + money(calc(l).n) + '</td><td><div class="acts">' + (allowDup() ? '<button type="button" class="fr" tabindex="-1" title="إضافة سطر آخر لنفس الصنف بكمية مجانية وتكلفة صفر">＋ مجاني</button>' : '') + '<button type="button" class="rm" tabindex="-1" title="حذف السطر">✕</button></div></td></tr>';
+      '<td class="tot">' + money(calc(l).n) + '</td><td><div class="acts">' + (allowDup() && !l.freeText ? '<button type="button" class="fr" tabindex="-1" title="إضافة سطر آخر لنفس الصنف بكمية مجانية وتكلفة صفر">＋ مجاني</button>' : '') + '<button type="button" class="rm" tabindex="-1" title="حذف السطر">✕</button></div></td></tr>';
   }
   function costNote(l, it, last) {
+    if (l.freeText) return '<span class="dv-chip info">يُحمَّل على تكلفة المبيعات</span>';
     if (num(l.cost) <= 0) return l.free ? '<span class="dv-chip info">هدية — بدون تكلفة</span>' : '<span class="dv-chip bad">بلا تكلفة</span>';
     if (!last || !it) return '<span class="dv-chip info">أول شراء</span>';
     var lc = last.cost * factorOf(it, l.unit), d = lc ? (num(l.cost) - lc) / lc * 100 : 0;
@@ -343,6 +366,8 @@
     });
     inp.addEventListener('blur', function () { setTimeout(closeResults, 160); });
     box.addEventListener('mousedown', function (e) {
+      var ac = e.target.closest('.dv-act');
+      if (ac) { e.preventDefault(); var pq = parseQty(inp.value); inp.value = ''; closeResults(); if (ac.dataset.act === 'free') addFreeText(pq.q, pq.qty || 1); else newProduct(pq.q, pq.qty || 1); return; }
       var r = e.target.closest('.dv-r'); if (!r) return; e.preventDefault();
       var p = parseQty(inp.value); addItem(results[+r.dataset.i].it, p.qty || 1, false, e.shiftKey); inp.value = ''; closeResults();
     });
@@ -477,7 +502,7 @@
     var d = dupInvoice();
     if (d && d.inv_number !== window.__dinvEditOf && !confirm('رقم فاتورة المورد مسجّل سابقاً لنفس المورد (الفاتورة ' + d.inv_number + ').\nهل تريد الترحيل رغم ذلك؟')) return;
     if (!allowDup()) {
-      var seen = {}, dup = null; dinvLines.forEach(function (l) { if (l.itemCode && num(l.qty) > 0) { if (seen[l.itemCode]) dup = dup || l.itemCode; seen[l.itemCode] = 1; } });
+      var seen = {}, dup = null; dinvLines.forEach(function (l) { if (l.itemCode && !l.freeText && num(l.qty) > 0) { if (seen[l.itemCode]) dup = dup || l.itemCode; seen[l.itemCode] = 1; } });
       if (dup) { if (err) err.textContent = 'الصنف ' + dup + ' مكرر في أكثر من سطر — ادمج السطرين أو فعّل «السماح بتكرار الصنف» من إعدادات المشتريات.'; return; }
     }
     try {
@@ -491,7 +516,7 @@
         if (big.length && !confirm('تغيّر سعر ' + big.length + ' صنف بنسبة ' + W + '% أو أكثر عن آخر شراء:\n' + big.slice(0, 6).map(function (l) { var it = itemOf(l.itemCode); return '• ' + (it ? it.name : l.itemCode); }).join('\n') + '\n\nهل تريد المتابعة؟')) return;
       }
     } catch (e) { }
-    var warn = dinvLines.filter(function (l) { return l.itemCode && !l.free && num(l.qty) > 0 && num(l.cost) <= 0; }).length;
+    var warn = dinvLines.filter(function (l) { return l.itemCode && !l.free && !l.freeText && num(l.qty) > 0 && num(l.cost) <= 0; }).length;
     if (warn && !confirm('يوجد ' + warn + ' صنف بتكلفة صفر — سيؤثر ذلك على متوسط التكلفة. هل تريد المتابعة؟')) return;
     if (btn) { btn.disabled = true; btn.textContent = 'جارٍ الترحيل…'; }
     try { await prevSubmit.apply(this, arguments); } finally { if (btn) { btn.disabled = false; btn.textContent = 'ترحيل الفاتورة'; } }
@@ -500,7 +525,7 @@
   };
 
   window.DirectInvoice = {
-    restore: restore, discard: clearDraft,
+    restore: restore, discard: clearDraft, newProduct: function (n) { newProduct(n || ($('dvSearch') || {}).value || ''); }, addFreeText: addFreeText,
     clearLines: function () { if (dinvLines.some(function (l) { return l.itemCode; }) && !confirm('تفريغ كل الأصناف من الفاتورة؟')) return; dinvLines = []; renderLines(); clearDraft(); },
     saveAndNew: async function () {
       var supplier = ($('dinvSupplier') || {}).value, date = ($('dinvDate') || {}).value;

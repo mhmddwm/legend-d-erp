@@ -21,6 +21,7 @@ SCHEMA: Dict[str, tuple] = {
     "directInvoiceEnabled": (True, "bool", None),
     "allowDuplicateLines": (True, "bool", None),
     "allowZeroCostLines": (True, "bool", None),
+    "allowFreeTextItems": (False, "bool", None),
     "requireSupplierInvoiceNo": (False, "bool", None),
     "duplicateSupplierInvoice": ("warn", "enum", ("warn", "block")),
     "maxBackdateDays": (0, "int", (0, 3650)),
