@@ -41,6 +41,7 @@
     else {
       siLines = (inv.lines || []).map(function (l) {
         var it = (items || []).find(function (x) { return x.id === l.item_id; }) || {};
+        if (l.description) return { id: ++lineCounter, free: true, itemCode: '', description: l.description, revAcc: l.revenue_account_code || '', qty: Number(l.qty) || 0, price: Number(l.unit_price) || 0, unit: '', exempt: !!l.tax_exempt };
         var v = siLineView(l, it);
         window.__siEditOwn[it.code] = (window.__siEditOwn[it.code] || 0) + (Number(l.qty) || 0);
         return { id: ++lineCounter, itemCode: it.code || '', qty: v.qty, price: v.price, unit: v.unit || '', exempt: !!l.tax_exempt };

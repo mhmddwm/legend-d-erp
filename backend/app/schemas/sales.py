@@ -113,7 +113,10 @@ class CustomerOut(BaseModel):
 
 
 class SalesInvoiceLineIn(BaseModel):
-    item_code: str
+    item_code: Optional[str] = None
+    free: bool = False                       # بند حر (إيراد فقط بلا مخزون/تكلفة)
+    description: Optional[str] = None
+    revenue_account_code: Optional[str] = None
     qty: float = Field(gt=0)
     unit_price: float = Field(ge=0)
     tax_exempt: bool = False
@@ -123,6 +126,8 @@ class SalesInvoiceLineIn(BaseModel):
 
 class SalesInvoiceIn(BaseModel):
     inv_number: Optional[str] = None   # رقم يدوي (اختياري؛ فارغ = تلقائي)
+    advance_receipt: Optional[str] = None   # دفعة مقدمة تُسوّى على هذه الفاتورة
+    advance_amount: Optional[float] = None
     special_cases: Optional[List[str]] = None
     inv_date: date
     customer_code: str
@@ -169,6 +174,8 @@ class SILineOut(BaseModel):
     tax_exempt: bool = False
     unit_name: Optional[str] = None
     unit_factor: float = 1
+    description: Optional[str] = None
+    revenue_account_code: Optional[str] = None
 
     class Config:
         from_attributes = True

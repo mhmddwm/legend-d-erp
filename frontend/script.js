@@ -6257,6 +6257,13 @@ function onSiDeliveryChange(){
 }
 window.onSiDeliveryChange = onSiDeliveryChange;
 
+function addSiFreeLine(){
+  lineCounter++;
+  siLines.push({id:lineCounter, free:true, itemCode:'', description:'', revAcc:'', qty:1, price:0, unit:''});
+  renderSiLines();
+}
+window.addSiFreeLine = addSiFreeLine;
+
 function addSiLine(){
   lineCounter++;
   siLines.push({id:lineCounter, itemCode:'', qty:1, price:0, unit:''});
@@ -6284,6 +6291,7 @@ function onSiLineChange(id, field, value){
     renderSiLines();
     return;
   }
+  if(field==='description'||field==='revAcc'){ l[field]=value; return; }
   if(field==='qty'||field==='price') l[field]=parseFloat(value)||0;
   else if(field==='exempt') l.exempt=!!value;
   else l[field]=value;
@@ -6312,6 +6320,19 @@ function renderSiLines(){
       ? units.map(u=>`<option value="${String(u.value).replace(/"/g,'&quot;')}" ${String(u.value)===String(l.unit)?'selected':''}>${u.label}</option>`).join('')
       : '<option value="">-</option>';
     const baseName = it ? (((getItemUnitTemplate(it)||{}).base) || it.unit || '') : '';
+    if(l.free){
+      const revOpts='<option value="">إيرادات المبيعات (الافتراضي)</option>'+(accounts||[]).filter(a=>a.account_type==='revenue'&&a.is_active!==false).map(a=>`<option value="${a.code}" ${a.code===l.revAcc?'selected':''}>${a.code} — ${siEsc(a.name_ar)}</option>`).join('');
+      return `<tr style="background:#fffaf0">
+      <td><input type="text" maxlength="300" placeholder="🧾 وصف البند الحر (خدمة / منتج غير مسجل)" value="${siEsc(l.description||'')}" onchange="onSiLineChange(${l.id},'description',this.value)"><select style="margin-top:4px;font-size:12px" onchange="onSiLineChange(${l.id},'revAcc',this.value)">${revOpts}</select></td>
+      <td><input type="number" step="0.01" min="0" value="${l.qty}" onchange="onSiLineChange(${l.id},'qty',this.value)"></td>
+      <td style="color:#7c8ba3;font-size:12px">بند حر</td>
+      <td class="num" style="color:#7c8ba3">—</td>
+      <td><input type="number" step="0.01" min="0" value="${l.price}" onchange="onSiLineChange(${l.id},'price',this.value)"></td>
+      <td style="text-align:center"><input type="checkbox" class="si-ex" ${l.exempt?'checked':''} title="معفى من الضريبة" onchange="onSiLineChange(${l.id},'exempt',this.checked)"></td>
+      <td class="linetotal">${fmt(l.qty*l.price)}</td>
+      <td><button class="rm-line" onclick="removeSiLine(${l.id})">✕</button></td>
+    </tr>`;
+    }
     return `<tr>
       <td><select onchange="onSiLineChange(${l.id},'itemCode',this.value)">${itemOpts.replace(`value="${l.itemCode}"`,`value="${l.itemCode}" selected`)}</select></td>
       <td><input type="number" step="0.01" min="0" max="${available}" value="${l.qty}" onchange="onSiLineChange(${l.id},'qty',this.value)"></td>
@@ -6358,7 +6379,7 @@ async function submitSalesInvoice(){
   const warehouse_id=document.getElementById('siWarehouse').value?parseInt(document.getElementById('siWarehouse').value):null;
   const tax_type_code=document.getElementById('siTaxType').value||null;
   const tax_calc_method=document.getElementById('siTaxCalcMethod').value||'exclusive';
-  const valid=siLines.filter(l=>l.itemCode && l.qty>0);
+  const valid=siLines.filter(l=>(l.free ? (String(l.description||'').trim()) : l.itemCode) && l.qty>0);
 
   if(!customer_code){ err.textContent='يرجى اختيار العميل'; return; }
   if(!inv_date){ err.textContent='يرجى إدخال تاريخ الفاتورة'; return; }
@@ -6372,7 +6393,9 @@ async function submitSalesInvoice(){
       inv_number: _editing ? undefined : ((document.getElementById('siManualNo')?.value||'').trim()||null),
       special_cases: (window.SalesV101 ? SalesV101.cases() : []),
       notes: (document.getElementById('siNotes')?.value||'').trim()||null,
+      ...(_editing ? {} : (window.__advPayload||{})),
       lines: delivery_number ? [] : valid.map(l=>{
+        if(l.free) return {free:true, description:String(l.description).trim(), revenue_account_code:l.revAcc||null, qty:l.qty, unit_price:l.price, tax_exempt: !!(l.exempt && tax_type_code), unit_factor:1};
         // المخزون والقيود بالوحدة الأساسية: الكمية × المعامل، والسعر ÷ المعامل
         const it=(items||[]).find(i=>i.code===l.itemCode);
         const factor = it ? (getItemUnitFactor(it, l.unit)||1) : 1;
@@ -6515,7 +6538,7 @@ function openSalesInvoiceView(invNumber){
     const v=siLineView(l,it);
     return `<tr>
       <td class="num">${i+1}</td>
-      <td style="white-space:normal">${siEsc(it?it.code+' — '+it.name:(l.description?'🧾 '+l.description+' (بند حر)':l.item_id))}${l.tax_exempt?' <span class="badge" style="background:#fff4dc;color:#8a5a00">معفى من الضريبة</span>':''}</td>
+      <td style="white-space:normal">${siEsc(l.description?'🧾 '+l.description+' (بند حر)':(it?it.code+' — '+it.name:l.item_id))}${l.tax_exempt?' <span class="badge" style="background:#fff4dc;color:#8a5a00">معفى من الضريبة</span>':''}</td>
       <td class="num">${fmt(v.qty)}</td>
       <td>${siEsc(v.unit||'-')}</td>
       <td class="num">${fmt(v.price)}</td>

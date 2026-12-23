@@ -68,8 +68,8 @@
     var s = supByCode(code); if (!s) return { label: label || 'المورد', name: code || '' };
     return { label: label || 'المورد', name: s.name, vat: s.vat_no || s.vat_number, phone: s.phone || s.mobile, address: [s.city, s.address].filter(Boolean).join('، '), code: s.code };
   }
-  var itCode = function (l) { var it = itemById(l.item_id); return it ? it.code : (l.item_code || ''); };
-  var itName = function (l) { var it = itemById(l.item_id); return it ? it.name : (l.name || l.description || l.item_code || ''); };
+  var itCode = function (l) { if (l.description && l.revenue_account_code !== undefined) return ''; var it = itemById(l.item_id); return it ? it.code : (l.item_code || ''); };
+  var itName = function (l) { if (l.description && l.revenue_account_code !== undefined) return l.description; var it = itemById(l.item_id); return it ? it.name : (l.name || l.description || l.item_code || ''); };
   var itUnit = function (l) { var it = itemById(l.item_id); return (l.entry_unit || l.unit_name || (it && it.unit) || l.unit || ''); };
 
   /* ================= أنواع المستندات ================= */

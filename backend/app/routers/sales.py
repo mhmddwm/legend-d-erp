@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.account_defaults import get_default_account
 from app.inventory_policy import allow_negative
 from app.core.security import get_current_user
+from app.routers.purchasing import _free_item
 from app.database import get_db
 from app.models.models import (
     Account,
@@ -579,11 +580,34 @@ def _post_sales_invoice_journal(db: Session, invoice: SalesInvoice, subtotal, ta
         debit=total, credit=0,
         line_description=f"مستحق على العميل {invoice.customer_code} — فاتورة {invoice.inv_number}",
     ))
+    # بنود حرة بحساب إيراد مخصص: تُفصل في سطور مستقلة (الصافي بعد الضريبة الشاملة إن وُجدت)
+    custom = {}
+    _lines = db.query(SalesInvoiceLine).filter(SalesInvoiceLine.inv_number == invoice.inv_number).all()
+    if any((x.revenue_account_code or "") not in ("", revenue_account.code) for x in _lines):
+        g_all = sum(_to_float(x.qty) * _to_float(x.unit_price) for x in _lines)
+        g_ex = sum(_to_float(x.qty) * _to_float(x.unit_price) for x in _lines if x.tax_exempt)
+        t_amt = _to_float(tax_amount)
+        base = _to_float(subtotal) - g_ex
+        rate = (t_amt / base) if (t_amt > 0 and base > 0) else 0.0
+        net_total = _to_float(total) - _to_float(invoice.round_adj)
+        incl = t_amt > 0 and abs(g_all - net_total) < abs(g_all - _to_float(subtotal))
+        for x in _lines:
+            if (x.revenue_account_code or "") in ("", revenue_account.code):
+                continue
+            g = _to_float(x.qty) * _to_float(x.unit_price)
+            n = round(g / (1 + rate) if (incl and not x.tax_exempt) else g, 2)
+            custom[x.revenue_account_code] = round(custom.get(x.revenue_account_code, 0) + n, 2)
+    main_credit = round(_to_float(subtotal) - sum(custom.values()), 2)
     db.add(JournalEntryLine(
         entry_id=entry.id, line_no=2, account_code=revenue_account.code,
-        debit=0, credit=subtotal,
+        debit=0, credit=main_credit,
         line_description=f"إيرادات مبيعات — فاتورة {invoice.inv_number}",
     ))
+    for _n, (_acc, _amt) in enumerate(custom.items()):
+        db.add(JournalEntryLine(
+            entry_id=entry.id, line_no=10 + _n, account_code=_acc, debit=0, credit=_amt,
+            line_description=f"إيراد بند حر — فاتورة {invoice.inv_number}",
+        ))
     if tax_account:
         db.add(JournalEntryLine(
             entry_id=entry.id, line_no=3, account_code=tax_account.code,
@@ -965,6 +989,76 @@ def _out(inv, user):
     return o
 
 
+
+def _apply_advance_on_create(db: Session, invoice, payload):
+    rc = (getattr(payload, "advance_receipt", None) or "").strip()
+    if not rc:
+        return
+    from app.routers.receipts import apply_advance
+    amt = float(payload.advance_amount or 0)
+    if amt <= 0:
+        amt = float(invoice.total or 0)
+    db.flush()
+    apply_advance(db, receipt_number=rc, inv_number=invoice.inv_number, amount=min(amt, float(invoice.total or 0)), commit=False)
+
+
+def _prep_direct_lines(db: Session, lines):
+    """يجهّز سطور الفاتورة المباشرة: أصناف مخزنية أو بنود حرة (إيراد فقط بلا مخزون/تكلفة)."""
+    out = []
+    for line in lines:
+        if getattr(line, "free", False):
+            desc = (line.description or "").strip()
+            if not desc:
+                raise HTTPException(400, "البند الحر يحتاج وصفاً")
+            rev = (line.revenue_account_code or "").strip() or None
+            if rev:
+                acc = db.query(Account).filter(Account.code == rev, Account.is_active.is_(True)).first()
+                if not acc or acc.account_type != "revenue":
+                    raise HTTPException(400, f"حساب الإيراد {rev} غير موجود أو ليس حساب إيرادات")
+            out.append((_free_item(db), line))
+            continue
+        if not line.item_code:
+            raise HTTPException(400, "اختر الصنف أو استخدم «بند حر»")
+        item = db.query(Item).filter(Item.code == line.item_code, Item.is_active.is_(True)).first()
+        if not item:
+            raise HTTPException(404, f"الصنف {line.item_code} غير موجود أو غير نشط")
+        if _to_float(item.qty) < line.qty and not allow_negative(db):
+            raise HTTPException(400, f"الكمية المتاحة من الصنف {item.code} ({item.qty}) أقل من الكمية المطلوبة ({line.qty})")
+        out.append((item, line))
+    return out
+
+
+def _add_direct_lines(db: Session, inv, prepared, inv_date, warehouse_id, location_id):
+    """يضيف السطور ويخصم المخزون للأصناف المخزنية. يعيد (إجمالي السطور، إجمالي المعفى، إجمالي التكلفة)."""
+    lines_total = cogs_total = exempt_total = 0.0
+    for item, line in prepared:
+        free = bool(getattr(line, "free", False))
+        unit_cost = 0.0 if free else _to_float(item.avg_cost)
+        db.add(SalesInvoiceLine(
+            inv_number=inv.inv_number, item_id=item.id, qty=line.qty, unit_price=line.unit_price, unit_cost=unit_cost,
+            tax_exempt=bool(line.tax_exempt), unit_name=line.unit_name or None, unit_factor=line.unit_factor or 1,
+            description=((line.description or "").strip()[:300] if free else None),
+            revenue_account_code=(((line.revenue_account_code or "").strip() or None) if free else None)))
+        lines_total += line.qty * line.unit_price
+        if line.tax_exempt:
+            exempt_total += line.qty * line.unit_price
+        if free:
+            continue
+        cogs_total += line.qty * unit_cost
+        new_qty = _to_float(item.qty) - line.qty
+        item.qty = new_qty
+        db.add(StockMove(move_date=inv_date, item_id=item.id, move_type="بيع", reference=f"SINV-{inv.inv_number}",
+                         warehouse_id=warehouse_id, qty=-line.qty, unit_cost=unit_cost, balance_after=new_qty))
+        wh_id = warehouse_id or item.default_warehouse_id
+        if wh_id:
+            row = db.query(WarehouseStock).filter(
+                WarehouseStock.item_id == item.id, WarehouseStock.warehouse_id == wh_id,
+                WarehouseStock.location_id == (location_id or item.default_location_id)).first()
+            if row:
+                row.quantity = (_to_float(row.quantity) - line.qty) if allow_negative(db) else max(_to_float(row.quantity) - line.qty, 0)
+    return lines_total, exempt_total, cogs_total
+
+
 @si_router.get("", response_model=list[SalesInvoiceOut])
 def list_sales_invoices(db: Session = Depends(get_db), current_user=Depends(get_current_user)):
     rows = (
@@ -1084,6 +1178,7 @@ def _create_sales_invoice_core(payload, db, actor=None):
 
             _post_sales_invoice_journal(db, invoice, subtotal, tax_amount, total, tax_type, 0, include_cogs_journal=False)
             delivery.invoice_status = "invoiced"
+            _apply_advance_on_create(db, invoice, payload)
 
             db.commit()
             db.refresh(invoice)
@@ -1100,14 +1195,7 @@ def _create_sales_invoice_core(payload, db, actor=None):
     if not payload.lines:
         raise HTTPException(400, "يجب إضافة صنف واحد على الأقل للفاتورة")
 
-    prepared_lines = []
-    for line in payload.lines:
-        item = db.query(Item).filter(Item.code == line.item_code, Item.is_active.is_(True)).first()
-        if not item:
-            raise HTTPException(404, f"الصنف {line.item_code} غير موجود أو غير نشط")
-        if _to_float(item.qty) < line.qty and not allow_negative(db):
-            raise HTTPException(400, f"الكمية المتاحة من الصنف {item.code} ({item.qty}) أقل من الكمية المطلوبة ({line.qty})")
-        prepared_lines.append((item, line.qty, line.unit_price, bool(line.tax_exempt), (line.unit_name or None), (line.unit_factor or 1)))
+    prepared_lines = _prep_direct_lines(db, payload.lines)
 
     try:
         invoice = SalesInvoice(
@@ -1126,42 +1214,7 @@ def _create_sales_invoice_core(payload, db, actor=None):
         db.add(invoice)
         db.flush()
 
-        lines_total = 0.0
-        cogs_total = 0.0
-        exempt_total = 0.0
-        for item, qty, unit_price, exempt, u_name, u_fac in prepared_lines:
-            unit_cost = _to_float(item.avg_cost)
-            db.add(SalesInvoiceLine(
-                inv_number=invoice.inv_number, item_id=item.id,
-                qty=qty, unit_price=unit_price, unit_cost=unit_cost, tax_exempt=exempt,
-                unit_name=u_name, unit_factor=u_fac,
-            ))
-            lines_total += qty * unit_price
-            if exempt:
-                exempt_total += qty * unit_price
-            cogs_total += qty * unit_cost
-
-            new_qty = _to_float(item.qty) - qty
-            item.qty = new_qty
-
-            db.add(StockMove(
-                move_date=payload.inv_date, item_id=item.id, move_type="بيع",
-                reference=f"SINV-{invoice.inv_number}", warehouse_id=payload.warehouse_id,
-                qty=-qty, unit_cost=unit_cost, balance_after=new_qty,
-            ))
-
-            wh_id = payload.warehouse_id or item.default_warehouse_id
-            if wh_id:
-                row = (
-                    db.query(WarehouseStock)
-                    .filter(
-                        WarehouseStock.item_id == item.id, WarehouseStock.warehouse_id == wh_id,
-                        WarehouseStock.location_id == (payload.location_id or item.default_location_id),
-                    )
-                    .first()
-                )
-                if row:
-                    row.quantity = (_to_float(row.quantity) - qty) if allow_negative(db) else max(_to_float(row.quantity) - qty, 0)
+        lines_total, exempt_total, cogs_total = _add_direct_lines(db, invoice, prepared_lines, payload.inv_date, payload.warehouse_id, payload.location_id)
 
         subtotal, tax_amount, total, tax_type = _resolve_invoice_tax(
             db, lines_total, payload.tax_type_code, payload.tax_calc_method, exempt_total
@@ -1174,6 +1227,7 @@ def _create_sales_invoice_core(payload, db, actor=None):
         invoice.cogs_total = round(cogs_total, 2)
 
         _post_sales_invoice_journal(db, invoice, subtotal, tax_amount, total, tax_type, invoice.cogs_total, include_cogs_journal=True)
+        _apply_advance_on_create(db, invoice, payload)
 
         db.commit()
         db.refresh(invoice)
@@ -1216,7 +1270,7 @@ def _restore_invoice_stock(db: Session, inv: SalesInvoice, why: str):
     """يعيد كميات فاتورة مباشرة للمخزون (مع حركة عكسية موثّقة)."""
     for line in inv.lines:
         item = db.query(Item).filter(Item.id == line.item_id).first()
-        if not item:
+        if not item or item.is_free_text:
             continue
         q = _to_float(line.qty)
         item.qty = _to_float(item.qty) + q
@@ -1271,35 +1325,8 @@ def update_sales_invoice(inv_number: str, payload: SalesInvoiceEditIn, db: Sessi
             db.expire(inv, ["lines"])
             inv.warehouse_id = payload.warehouse_id
             inv.location_id = payload.location_id
-            prepared = []
-            for line in payload.lines:
-                item = db.query(Item).filter(Item.code == line.item_code, Item.is_active.is_(True)).first()
-                if not item:
-                    raise HTTPException(404, f"الصنف {line.item_code} غير موجود أو غير نشط")
-                if _to_float(item.qty) < line.qty and not allow_negative(db):
-                    raise HTTPException(400, f"الكمية المتاحة من الصنف {item.code} ({item.qty}) أقل من الكمية المطلوبة ({line.qty})")
-                prepared.append((item, line))
-            lines_total = cogs_total = 0.0
-            for item, line in prepared:
-                unit_cost = _to_float(item.avg_cost)
-                db.add(SalesInvoiceLine(
-                    inv_number=inv.inv_number, item_id=item.id, qty=line.qty, unit_price=line.unit_price, unit_cost=unit_cost,
-                    tax_exempt=bool(line.tax_exempt), unit_name=line.unit_name or None, unit_factor=line.unit_factor or 1))
-                lines_total += line.qty * line.unit_price
-                if line.tax_exempt:
-                    exempt_total += line.qty * line.unit_price
-                cogs_total += line.qty * unit_cost
-                new_qty = _to_float(item.qty) - line.qty
-                item.qty = new_qty
-                db.add(StockMove(move_date=payload.inv_date, item_id=item.id, move_type="بيع", reference=f"SINV-{inv.inv_number}",
-                                 warehouse_id=payload.warehouse_id, qty=-line.qty, unit_cost=unit_cost, balance_after=new_qty))
-                wh_id = payload.warehouse_id or item.default_warehouse_id
-                if wh_id:
-                    row = db.query(WarehouseStock).filter(
-                        WarehouseStock.item_id == item.id, WarehouseStock.warehouse_id == wh_id,
-                        WarehouseStock.location_id == (payload.location_id or item.default_location_id)).first()
-                    if row:
-                        row.quantity = (_to_float(row.quantity) - line.qty) if allow_negative(db) else max(_to_float(row.quantity) - line.qty, 0)
+            prepared = _prep_direct_lines(db, payload.lines)
+            lines_total, exempt_total, cogs_total = _add_direct_lines(db, inv, prepared, payload.inv_date, payload.warehouse_id, payload.location_id)
             inv.cogs_total = round(cogs_total, 2)
         subtotal, tax_amount, total, tax_type = _resolve_invoice_tax(db, lines_total, payload.tax_type_code, payload.tax_calc_method, exempt_total)
         total = _finalize_round(db, inv, total)
@@ -1492,7 +1519,7 @@ def _cancel_sales_invoice_core(inv_number: str, db: Session):
     else:
         for line in invoice.lines:
             item = db.query(Item).filter(Item.id == line.item_id).first()
-            if item:
+            if item and not item.is_free_text:
                 item.qty = _to_float(item.qty) + _to_float(line.qty)
                 wh_id = invoice.warehouse_id or item.default_warehouse_id
                 if wh_id:
@@ -1648,6 +1675,8 @@ def _create_sales_return_core(payload, db, actor=None):
         item = db.query(Item).filter(Item.code == line.item_code, Item.is_active.is_(True)).first()
         if not item:
             raise HTTPException(404, f"الصنف {line.item_code} غير موجود أو غير نشط")
+        if item.is_free_text:
+            raise HTTPException(400, "البنود الحرة لا تُرجَع بسطر مرتجع — عدّل الفاتورة أو ألغها")
 
         inv_lines_all = (
             db.query(SalesInvoiceLine)

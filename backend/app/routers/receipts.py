@@ -398,6 +398,8 @@ def cancel_receipt(number: str, db: Session = Depends(get_db)):
         raise HTTPException(400, "السند ملغى بالفعل")
     if r.source in ("pos", "pos_settle", "pos_refund"):
         raise HTTPException(400, "سند ناتج عن بيع من نقاط البيع — يُعكس بإرجاع/إلغاء البيع وليس بإلغاء السند")
+    if r.kind == "advance" and r.allocations:
+        raise HTTPException(400, "على هذه الدفعة المقدمة تسويات — ألغِ التسويات أولاً")
     if r.journal_entry_id:
         e = db.query(JournalEntry).filter(JournalEntry.id == r.journal_entry_id).first()
         if e and e.status == "posted":
@@ -527,3 +529,175 @@ def aging_report(db: Session = Depends(get_db)):
     data.sort(key=lambda r: -r["total"])
     totals = {k: round(sum(r[k] for r in data), 2) for k, _ in buckets} | {"total": round(sum(r["total"] for r in data), 2)}
     return {"buckets": [{"key": k, "label": l} for k, l in buckets], "rows": data, "totals": totals}
+
+
+# ------------------------------------------------------------------ الدفعات المقدمة (العربون)
+def advances_account(db) -> str:
+    """حساب «دفعات مقدمة من العملاء»: المضبوط في إعدادات الحسابات، وإلا حساب موجود بالاسم، وإلا يُنشأ حساب التزام جديد."""
+    code = get_default_account(db, "customer_advances")
+    if code and db.query(Account).filter(Account.code == code, Account.is_active.is_(True)).first():
+        return code
+    acc = db.query(Account).filter(Account.account_type == "liabilities", Account.is_active.is_(True),
+                                   Account.name_ar.like("%دفعات مقدمة من العملاء%")).first() \
+        or db.query(Account).filter(Account.account_type == "liabilities", Account.is_active.is_(True), Account.name_ar.like("%عربون%")).first()
+    if acc:
+        return acc.code
+    for n in range(2150, 2200):
+        if not db.query(Account).filter(Account.code == str(n)).first():
+            db.add(Account(code=str(n), name_ar="دفعات مقدمة من العملاء", name_en="Customer Advances", account_type="liabilities",
+                           nature="دائن", opening_balance=0, is_active=True, is_system=False))
+            db.flush()
+            return str(n)
+    raise HTTPException(400, "تعذّر إنشاء حساب الدفعات المقدمة — عرّفه من إعدادات الحسابات")
+
+
+def advance_applied(db, receipt_number: str) -> float:
+    return round(_f(db.query(func.coalesce(func.sum(CustomerReceiptAllocation.amount), 0))
+                    .filter(CustomerReceiptAllocation.receipt_number == receipt_number).scalar()), 2)
+
+
+def advance_out(db, r: CustomerReceipt) -> dict:
+    d = receipt_out(db, r)
+    ap = advance_applied(db, r.receipt_number)
+    d.update({"kind": r.kind, "applied": ap, "remaining": round(_f(r.amount) - ap, 2) if r.status != "cancelled" else 0.0,
+              "applications": [{"id": a.id, "inv_number": a.inv_number, "amount": _f(a.amount)} for a in r.allocations]})
+    return d
+
+
+class AdvanceIn(BaseModel):
+    receipt_date: Optional[date_type] = None
+    customer_code: str
+    method_code: str
+    amount: float = Field(gt=0)
+    reference: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class ApplyIn(BaseModel):
+    receipt_number: str
+    inv_number: str
+    amount: float = Field(gt=0)
+
+
+def create_advance(db, *, customer_code, method_code, amount, receipt_date=None, reference=None, notes=None, created_by=None, commit=True):
+    customer = db.query(Customer).filter(Customer.code == customer_code, Customer.is_active.is_(True)).first()
+    if not customer:
+        raise HTTPException(404, "العميل غير موجود أو غير نشط")
+    pm = db.query(PaymentMethod).filter(PaymentMethod.code == method_code, PaymentMethod.is_active.is_(True)).first()
+    if not pm:
+        raise HTTPException(404, f"طريقة الدفع {method_code} غير موجودة أو غير مفعّلة")
+    if pm.kind == "credit":
+        raise HTTPException(400, "الدفع الآجل لا يُسجَّل كدفعة مقدمة")
+    acc_code = account_for_method(db, pm)
+    if not acc_code or not db.query(Account).filter(Account.code == acc_code).first():
+        raise HTTPException(400, f"حدّد حساب طريقة الدفع «{pm.name}» من شاشة طرق الدفع")
+    if pm.requires_reference and not (reference or "").strip():
+        raise HTTPException(400, f"طريقة الدفع «{pm.name}» تتطلب رقم مرجع/عملية")
+    amount = round(float(amount), 2)
+    adv = advances_account(db)
+    rdate = receipt_date or date_type.today()
+    r = CustomerReceipt(receipt_number=_next_receipt_no(db), receipt_date=rdate, customer_code=customer.code, method_code=pm.code,
+                        account_code=acc_code, amount=amount, opening_amount=0, reference=reference, notes=notes,
+                        source="manual", created_by=created_by, status="posted", kind="advance")
+    db.add(r)
+    db.flush()
+    e = JournalEntry(entry_date=rdate, description=f"دفعة مقدمة من العميل {customer.code} — {r.receipt_number} ({pm.name})",
+                     source_type="customer_advance", source_ref=r.receipt_number, status="posted", total_amount=amount)
+    db.add(e)
+    db.flush()
+    db.add(JournalEntryLine(entry_id=e.id, line_no=1, account_code=acc_code, debit=amount, credit=0, line_description=f"{pm.name} — {r.receipt_number}"))
+    db.add(JournalEntryLine(entry_id=e.id, line_no=2, account_code=adv, debit=0, credit=amount,
+                            line_description=f"دفعة مقدمة من العميل {customer.code} — {r.receipt_number}"))
+    r.journal_entry_id = e.id
+    if commit:
+        db.commit()
+        db.refresh(r)
+    return r
+
+
+def apply_advance(db, *, receipt_number, inv_number, amount, commit=True):
+    """تسوية (كلها أو جزء من) دفعة مقدمة على فاتورة: مدين الدفعات المقدمة / دائن حساب العميل، وتُسجَّل كتخصيص فتظهر كمدفوع."""
+    r = db.query(CustomerReceipt).filter(CustomerReceipt.receipt_number == receipt_number).first()
+    if not r or r.kind != "advance":
+        raise HTTPException(404, "الدفعة المقدمة غير موجودة")
+    if r.status == "cancelled":
+        raise HTTPException(400, "الدفعة المقدمة ملغاة")
+    inv = db.query(SalesInvoice).filter(SalesInvoice.inv_number == inv_number).first()
+    if not inv:
+        raise HTTPException(404, f"الفاتورة {inv_number} غير موجودة")
+    if inv.status == "cancelled":
+        raise HTTPException(400, "لا يمكن التسوية على فاتورة ملغاة")
+    if inv.customer_code != r.customer_code:
+        raise HTTPException(400, "الدفعة المقدمة لا تخص عميل هذه الفاتورة")
+    amount = round(float(amount), 2)
+    rem = round(_f(r.amount) - advance_applied(db, r.receipt_number), 2)
+    if amount > rem + 0.01:
+        raise HTTPException(400, f"المبلغ ({amount:,.2f}) أكبر من المتبقي من الدفعة المقدمة ({rem:,.2f})")
+    out = invoice_outstanding(db, inv)
+    if amount > out + 0.01:
+        raise HTTPException(400, f"المبلغ ({amount:,.2f}) أكبر من رصيد الفاتورة المتبقي ({out:,.2f})")
+    customer = db.query(Customer).filter(Customer.code == r.customer_code).first()
+    recv = (customer.account_code if customer else None) or get_default_account(db, "receivable")
+    if not db.query(Account).filter(Account.code == recv).first():
+        raise HTTPException(400, f"حساب العميل ({recv}) غير موجود بدليل الحسابات")
+    adv = advances_account(db)
+    e = JournalEntry(entry_date=date_type.today(), description=f"تسوية دفعة مقدمة {r.receipt_number} على الفاتورة {inv_number}",
+                     source_type="customer_advance_apply", source_ref=r.receipt_number, status="posted", total_amount=amount)
+    db.add(e)
+    db.flush()
+    db.add(JournalEntryLine(entry_id=e.id, line_no=1, account_code=adv, debit=amount, credit=0, line_description=f"تسوية دفعة مقدمة {r.receipt_number}"))
+    db.add(JournalEntryLine(entry_id=e.id, line_no=2, account_code=recv, debit=0, credit=amount, line_description=f"سداد الفاتورة {inv_number} من الدفعة المقدمة"))
+    a = CustomerReceiptAllocation(receipt_number=r.receipt_number, inv_number=inv_number, amount=amount, journal_entry_id=e.id)
+    db.add(a)
+    db.flush()
+    if commit:
+        db.commit()
+    return a
+
+
+@router.get("/advances")
+def list_advances(customer_code: Optional[str] = None, only_open: bool = False, db: Session = Depends(get_db)):
+    q = db.query(CustomerReceipt).filter(CustomerReceipt.kind == "advance")
+    if customer_code:
+        q = q.filter(CustomerReceipt.customer_code == customer_code)
+    out = [advance_out(db, r) for r in q.order_by(CustomerReceipt.receipt_date.desc(), CustomerReceipt.receipt_number.desc()).limit(500).all()]
+    return [x for x in out if x["remaining"] > 0.005] if only_open else out
+
+
+@router.post("/advance", status_code=201)
+def post_advance(body: AdvanceIn, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    try:
+        r = create_advance(db, customer_code=body.customer_code, method_code=body.method_code, amount=body.amount,
+                           receipt_date=body.receipt_date, reference=body.reference, notes=body.notes, created_by=_who(user))
+        return advance_out(db, r)
+    except HTTPException:
+        db.rollback()
+        raise
+
+
+@router.post("/advance/apply")
+def post_apply_advance(body: ApplyIn, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    try:
+        apply_advance(db, receipt_number=body.receipt_number, inv_number=body.inv_number, amount=body.amount)
+        r = db.query(CustomerReceipt).filter(CustomerReceipt.receipt_number == body.receipt_number).first()
+        return advance_out(db, r)
+    except HTTPException:
+        db.rollback()
+        raise
+
+
+@router.delete("/advance/applications/{alloc_id}")
+def delete_advance_application(alloc_id: int, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    a = db.query(CustomerReceiptAllocation).filter(CustomerReceiptAllocation.id == alloc_id).first()
+    if not a:
+        raise HTTPException(404, "التسوية غير موجودة")
+    r = db.query(CustomerReceipt).filter(CustomerReceipt.receipt_number == a.receipt_number).first()
+    if not r or r.kind != "advance":
+        raise HTTPException(400, "هذه ليست تسوية دفعة مقدمة")
+    if a.journal_entry_id:
+        e = db.query(JournalEntry).filter(JournalEntry.id == a.journal_entry_id).first()
+        if e and e.status == "posted":
+            e.status = "cancelled"
+    db.delete(a)
+    db.commit()
+    return advance_out(db, r)

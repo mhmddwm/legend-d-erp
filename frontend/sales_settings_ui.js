@@ -48,9 +48,9 @@
       try {
         var tax = ($('siTaxType') || {}).value, dn = ($('siDeliveryNote') || {}).value;
         if (tax && !dn && S.settings.confirmExempt !== false) {
-          var ex = (siLines || []).filter(function (l) { return l.exempt && l.itemCode && l.qty > 0; });
+          var ex = (siLines || []).filter(function (l) { return l.exempt && (l.itemCode || l.free) && l.qty > 0; });
           if (ex.length) {
-            var names = ex.map(function (l) { var it = (items || []).find(function (i) { return i.code === l.itemCode; }); return '• ' + (it ? it.name : l.itemCode); }).join('\n');
+            var names = ex.map(function (l) { if (l.free) return '• ' + (l.description || 'بند حر'); var it = (items || []).find(function (i) { return i.code === l.itemCode; }); return '• ' + (it ? it.name : l.itemCode); }).join('\n');
             if (!window.confirm('⚠️ تنبيه: في الفاتورة ' + ex.length + ' بند معفى من الضريبة:\n\n' + names + '\n\nلن تُحتسب ضريبة على هذه البنود. هل تريد حفظ الفاتورة؟')) return;
           }
         }

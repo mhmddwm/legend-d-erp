@@ -46,6 +46,7 @@ class CustomerReceipt(Base):
     source = Column(String(20), nullable=False, default="manual")       # manual | pos
     pos_session_id = Column(Integer)
     status = Column(String(20), nullable=False, default="posted")
+    kind = Column(String(10), nullable=False, default="normal", server_default="normal")   # normal | advance (دفعة مقدمة)
     journal_entry_id = Column(Integer, ForeignKey("journal_entries.id"), nullable=True)
     created_by = Column(String(80))
     created_at = Column(DateTime(timezone=True), server_default=func.now())
@@ -60,3 +61,4 @@ class CustomerReceiptAllocation(Base):
     receipt_number = Column(String(30), ForeignKey("customer_receipts.receipt_number"), nullable=False, index=True)
     inv_number = Column(String(30), ForeignKey("sales_invoices.inv_number"), nullable=False, index=True)
     amount = Column(Numeric(18, 2), nullable=False, default=0)
+    journal_entry_id = Column(Integer, nullable=True)   # قيد تسوية الدفعة المقدمة (إن وُجد)

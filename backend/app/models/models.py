@@ -1009,6 +1009,8 @@ class SalesInvoiceLine(Base):
     tax_exempt = Column(Boolean, nullable=False, default=False, server_default='false')
     unit_name = Column(String(60), nullable=True)
     unit_factor = Column(Numeric(18, 6), nullable=False, default=1, server_default='1')
+    description = Column(String(300), nullable=True)            # وصف البند الحر
+    revenue_account_code = Column(String(20), nullable=True)    # حساب إيراد مخصص للبند الحر
 
 
 class SalesOrder(Base):

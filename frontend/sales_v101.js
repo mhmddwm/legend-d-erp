@@ -113,7 +113,8 @@
       var dn = (deliveryNotes || []).find(function (x) { return x.dn_number === dnNo; }); if (!dn) return;
       (dn.lines || []).forEach(function (l) { lines.push({ item_id: l.item_id, qty: l.qty, unit_price: l.unit_price, unit_cost: 0, tax_exempt: false, description: l.description }); lt += l.qty * l.unit_price; });
     } else {
-      ((typeof siLines!=="undefined"?siLines:[]) || []).filter(function (l) { return l.itemCode && l.qty > 0; }).forEach(function (l) {
+      ((typeof siLines!=="undefined"?siLines:[]) || []).filter(function (l) { return (l.itemCode || (l.free && l.description)) && l.qty > 0; }).forEach(function (l) {
+        if (l.free) { var ex0 = !!(l.exempt && tax); lines.push({ item_id: 0, description: l.description, revenue_account_code: l.revAcc || null, qty: l.qty, unit_price: l.price, unit_cost: 0, tax_exempt: ex0, unit_factor: 1 }); lt += l.qty * l.price; if (ex0) ex += l.qty * l.price; return; }
         var it = (items || []).find(function (i) { return i.code === l.itemCode; }) || {}, f = (typeof getItemUnitFactor === 'function' ? getItemUnitFactor(it, l.unit) : 1) || 1, exm = !!(l.exempt && tax);
         lines.push({ item_id: it.id, qty: l.qty * f, unit_price: l.price / f, unit_cost: 0, tax_exempt: exm, unit_name: l.unit || null, unit_factor: f }); lt += l.qty * l.price; if (exm) ex += l.qty * l.price;
       });
