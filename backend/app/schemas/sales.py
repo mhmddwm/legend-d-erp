@@ -3,8 +3,58 @@ from typing import Optional, List
 from datetime import date, datetime
 
 
-class CustomerIn(BaseModel):
-    code: str
+import re as _re
+
+
+def _clean(v):
+    if v is None:
+        return None
+    v = str(v).strip()
+    return v or None
+
+
+def _ar_digits(v):
+    if v is None:
+        return v
+    return str(v).translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")).strip()
+
+
+class ContactIn(BaseModel):
+    name: str
+    job_title: Optional[str] = None
+    phone: Optional[str] = None
+    mobile: Optional[str] = None
+    email: Optional[str] = None
+    is_primary: bool = False
+
+
+class ContactOut(ContactIn):
+    id: Optional[int] = None
+
+    class Config:
+        from_attributes = True
+
+
+class CustomerProfileMixin(BaseModel):
+    """حقول ملف العميل المشتركة بين الإنشاء والتعديل."""
+    name_en: Optional[str] = None
+    customer_type: Optional[str] = None            # individual | commercial
+    mobile: Optional[str] = None
+    vat_number: Optional[str] = None
+    cr_number: Optional[str] = None
+    building_no: Optional[str] = None
+    street: Optional[str] = None
+    additional_no: Optional[str] = None
+    district: Optional[str] = None
+    city: Optional[str] = None
+    postal_code: Optional[str] = None
+    short_address: Optional[str] = None
+    price_list_code: Optional[str] = None
+    contacts: Optional[list[ContactIn]] = None
+
+
+class CustomerIn(CustomerProfileMixin):
+    code: Optional[str] = None                     # فارغ = يُولَّد تلقائياً CUS-000001
     name: str
     phone: Optional[str] = None
     email: Optional[str] = None
@@ -16,7 +66,7 @@ class CustomerIn(BaseModel):
     opening_date: Optional[str] = None
 
 
-class CustomerUpdate(BaseModel):
+class CustomerUpdate(CustomerProfileMixin):
     name: Optional[str] = None
     phone: Optional[str] = None
     email: Optional[str] = None
@@ -32,8 +82,22 @@ class CustomerUpdate(BaseModel):
 class CustomerOut(BaseModel):
     code: str
     name: str
+    name_en: Optional[str] = None
+    customer_type: str = "individual"
     phone: Optional[str] = None
+    mobile: Optional[str] = None
     email: Optional[str] = None
+    vat_number: Optional[str] = None
+    cr_number: Optional[str] = None
+    building_no: Optional[str] = None
+    street: Optional[str] = None
+    additional_no: Optional[str] = None
+    district: Optional[str] = None
+    city: Optional[str] = None
+    postal_code: Optional[str] = None
+    short_address: Optional[str] = None
+    price_list_code: Optional[str] = None
+    contacts: list[ContactOut] = []
     notes: Optional[str] = None
     account_code: Optional[str] = None
     payment_terms_days: int = 0

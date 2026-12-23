@@ -70,9 +70,8 @@
       if (dup) { close(); if (done) done(dup); return; }                     // موجود بنفس الاسم: نختاره فقط
       var btn = $('seCSave'); btn.disabled = true;
       try {
-        var code = (typeof slugifyCustomerCode === 'function') ? slugifyCustomerCode(nm) : ('C-' + Date.now());
         var c = await api('POST', '/api/customers', {
-          code: code, name: nm, phone: $('seCPhone').value.trim() || null, email: $('seCEmail').value.trim() || null,
+          name: nm, phone: $('seCPhone').value.trim() || null, email: $('seCEmail').value.trim() || null,
           payment_terms_days: parseInt($('seCTerms').value) || 0
         });
         if (typeof customers !== 'undefined' && customers) customers.push(c);
@@ -204,7 +203,7 @@
         '<td class="n">' + money(x.l.qty) + '</td><td class="c">' + esc(it ? it.unit : '') + '</td><td class="n">' + money(x.unitEx) + '</td>' +
         '<td class="n">' + money(x.taxable) + '</td>' + (hasTax ? '<td class="n">' + money(x.vat) + '</td>' : '') + '<td class="n">' + money(x.total) + '</td></tr>';
     }).join('');
-    var title = hasTax ? 'فاتورة ضريبية مبسطة' : 'فاتورة مبيعات';
+    var title = hasTax ? ((cust && cust.customer_type === 'commercial') ? 'فاتورة ضريبية' : 'فاتورة ضريبية مبسطة') : 'فاتورة مبيعات';
     var tsShow = String(inv.inv_date || '') + (inv.created_at ? ' ' + new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(inv.created_at) ? inv.created_at : inv.created_at + 'Z').toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }) : '');
     return '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>' + esc(title) + ' ' + esc(inv.inv_number) + '</title><style>' +
       '*{box-sizing:border-box}body{font-family:Tahoma,Arial,sans-serif;margin:0;background:#eef1f5;color:#111;font-size:13px}' +
@@ -224,9 +223,9 @@
       '<div class="hd"><div class="co"><h1>' + esc(co.name_ar) + '</h1>' + (co.name_en ? '<div>' + esc(co.name_en) + '</div>' : '') +
       '<div>الرقم الضريبي: <b>' + esc(co.vat_number) + '</b>' + (co.cr_number ? ' &nbsp;|&nbsp; السجل التجاري: ' + esc(co.cr_number) : '') + '</div>' +
       ((co.address || co.city) ? '<div>' + esc([co.address, co.city, co.postal_code].filter(Boolean).join('، ')) + '</div>' : '') + (co.phone ? '<div>هاتف: <span dir="ltr">' + esc(co.phone) + '</span></div>' : '') + '</div>' +
-      '<div class="tt"><h2>' + esc(title) + '</h2><div class="en">' + (hasTax ? 'Simplified Tax Invoice' : 'Sales Invoice') + '</div></div></div>' +
+      '<div class="tt"><h2>' + esc(title) + '</h2><div class="en">' + (hasTax ? ((cust && cust.customer_type === 'commercial') ? 'Tax Invoice' : 'Simplified Tax Invoice') : 'Sales Invoice') + '</div></div></div>' +
       '<div class="meta"><div><b>رقم الفاتورة:</b>' + esc(inv.inv_number) + '</div><div><b>التاريخ والوقت:</b>' + esc(tsShow) + '</div>' +
-      '<div><b>العميل:</b>' + esc(cust ? cust.name : inv.customer_code) + '</div><div><b>تاريخ الاستحقاق:</b>' + esc(inv.due_date || inv.inv_date) + '</div>' +
+      '<div><b>العميل:</b>' + esc(cust ? cust.name : inv.customer_code) + '</div>' + (cust && cust.vat_number ? '<div><b>الرقم الضريبي للعميل:</b>' + esc(cust.vat_number) + '</div>' : '') + (cust && (cust.street || cust.city) ? '<div><b>عنوان العميل:</b>' + esc([cust.building_no, cust.street, cust.district, cust.city, cust.postal_code].filter(Boolean).join('، ')) + '</div>' : '') + '<div><b>تاريخ الاستحقاق:</b>' + esc(inv.due_date || inv.inv_date) + '</div>' +
       (inv.customer_ref_number ? '<div><b>مرجع العميل:</b>' + esc(inv.customer_ref_number) + '</div>' : '') + '</div>' +
       '<table><thead><tr><th>#</th><th>الصنف / الوصف</th><th>الكمية</th><th>الوحدة</th><th>سعر الوحدة' + (hasTax ? ' (بدون ضريبة)' : '') + '</th><th>' + (hasTax ? 'الخاضع للضريبة' : 'الإجمالي') + '</th>' + (hasTax ? '<th>الضريبة ' + (cl.rate ? '(' + (+(cl.rate * 100).toFixed(2)) + '%)' : '') + '</th>' : '') + '<th>' + (hasTax ? 'الإجمالي شامل الضريبة' : 'المجموع') + '</th></tr></thead><tbody>' + rows + '</tbody></table>' +
       '<div class="bot"><div class="qr">' + (inv.status === 'cancelled' ? '' : qr + '<small>رمز QR — هيئة الزكاة والضريبة والجمارك</small>') + '</div>' +

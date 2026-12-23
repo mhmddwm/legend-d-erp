@@ -1,3 +1,4 @@
+import re as _re
 from datetime import date
 from typing import Optional
 
@@ -12,6 +13,7 @@ from app.database import get_db
 from app.models.models import (
     Account,
     Customer,
+    CustomerContact,
     DeliveryNote,
     DeliveryNoteLine,
     Item,
@@ -30,6 +32,7 @@ from app.models.models import (
 )
 from app.models.warehouse_stock import WarehouseStock
 from app.schemas.sales import (
+    ContactOut,
     CustomerIn,
     CustomerUpdate,
     CustomerOut,
@@ -142,6 +145,13 @@ def bulk_receivables(db: Session):
 # =========================================================
 # CUSTOMERS
 # =========================================================
+def _ar_clean(v):
+    if v is None:
+        return None
+    v = str(v).strip()
+    return v or None
+
+
 def _parse_opening_date(v):
     if v in (None, ""):
         return None
@@ -154,12 +164,111 @@ def _parse_opening_date(v):
 def _customer_out(db, c, balance=None, applied=None) -> "CustomerOut":
     from app.routers.receipts import opening_outstanding
     return CustomerOut(
-        code=c.code, name=c.name, phone=c.phone, email=c.email, notes=c.notes,
+        code=c.code, name=c.name, name_en=c.name_en, customer_type=c.customer_type or "individual",
+        phone=c.phone, mobile=c.mobile, email=c.email, notes=c.notes,
+        vat_number=c.vat_number, cr_number=c.cr_number, building_no=c.building_no, street=c.street,
+        additional_no=c.additional_no, district=c.district, city=c.city, postal_code=c.postal_code,
+        short_address=c.short_address, price_list_code=c.price_list_code,
+        contacts=[ContactOut(id=k.id, name=k.name, job_title=k.job_title, phone=k.phone, mobile=k.mobile, email=k.email, is_primary=bool(k.is_primary)) for k in (c.contacts or [])],
         account_code=c.account_code, payment_terms_days=c.payment_terms_days, credit_limit=float(c.credit_limit or 0),
         opening_balance=float(c.opening_balance or 0), opening_date=c.opening_date.isoformat() if c.opening_date else None,
         opening_outstanding=opening_outstanding(db, c, applied),
         is_active=c.is_active, receivable_balance=calc_receivable(db, c.code) if balance is None else balance,
     )
+
+
+_DIGIT_FIELDS = ("mobile", "vat_number", "cr_number", "building_no", "additional_no", "postal_code", "phone")
+_PROFILE_TEXT = ("name_en", "mobile", "vat_number", "cr_number", "building_no", "street", "additional_no",
+                 "district", "city", "postal_code", "short_address", "price_list_code", "phone", "email", "notes")
+
+
+def _normalize_profile(db, data: dict, existing=None):
+    """تنظيف وتحقق حقول ملف العميل (يعدّل data في مكانها)."""
+    for k in _PROFILE_TEXT:
+        if k in data:
+            v = _ar_clean(data[k])
+            if v and k in _DIGIT_FIELDS:
+                v = v.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+            data[k] = v
+    if "short_address" in data and data["short_address"]:
+        data["short_address"] = data["short_address"].upper().replace(" ", "")
+    ctype = data.get("customer_type") if "customer_type" in data else (existing.customer_type if existing else None)
+    ctype = (ctype or "individual").strip().lower()
+    if ctype not in ("individual", "commercial"):
+        raise HTTPException(400, "نوع العميل يجب أن يكون فردي أو تجاري")
+    if "customer_type" in data or existing is None:
+        data["customer_type"] = ctype
+    vat = data["vat_number"] if "vat_number" in data else (existing.vat_number if existing else None)
+    if ctype == "commercial" and not vat:
+        raise HTTPException(400, "الرقم الضريبي إلزامي للعميل التجاري")
+    if vat and not _re.fullmatch(r"3\d{13}3", vat):
+        raise HTTPException(400, "الرقم الضريبي يجب أن يكون 15 رقماً يبدأ بالرقم 3 وينتهي بالرقم 3")
+    pc = data.get("postal_code")
+    if pc and not _re.fullmatch(r"\d{5}", pc):
+        raise HTTPException(400, "الرمز البريدي يجب أن يكون 5 أرقام")
+    for k, label in (("building_no", "رقم المبنى"), ("additional_no", "الرقم الفرعي")):
+        if data.get(k) and not _re.fullmatch(r"\d{4}", data[k]):
+            raise HTTPException(400, f"{label} يجب أن يكون 4 أرقام")
+    sa = data.get("short_address")
+    if sa and not _re.fullmatch(r"[A-Z]{4}\d{4}", sa):
+        raise HTTPException(400, "العنوان المختصر يتكوّن من 4 أحرف إنجليزية ثم 4 أرقام (مثال: RRRD2929)")
+    pl = data.get("price_list_code")
+    if pl:
+        from app.models.models import PriceList
+        if not db.query(PriceList).filter(PriceList.code == pl).first():
+            raise HTTPException(400, "قائمة الأسعار المختارة غير موجودة")
+    contacts = data.pop("contacts", None)
+    if contacts is not None:
+        clean = []
+        for k in contacts:
+            k = dict(k)
+            nm = _ar_clean(k.get("name"))
+            if not nm:
+                raise HTTPException(400, "اسم جهة الاتصال إلزامي")
+            clean.append({"name": nm, "job_title": _ar_clean(k.get("job_title")), "phone": _ar_clean(k.get("phone")),
+                          "mobile": _ar_clean(k.get("mobile")), "email": _ar_clean(k.get("email")), "is_primary": bool(k.get("is_primary"))})
+        if clean and not any(k["is_primary"] for k in clean):
+            clean[0]["is_primary"] = True
+        elif sum(1 for k in clean if k["is_primary"]) > 1:
+            seen = False
+            for k in clean:
+                if k["is_primary"] and seen:
+                    k["is_primary"] = False
+                seen = seen or k["is_primary"]
+        contacts = clean
+    return contacts
+
+
+def _set_contacts(customer, contacts):
+    customer.contacts.clear()
+    for k in contacts:
+        customer.contacts.append(CustomerContact(**k))
+
+
+def _next_customer_code(db) -> str:
+    mx = 0
+    for (cd,) in db.query(Customer.code).filter(Customer.code.like("CUS-%")).all():
+        m = _re.fullmatch(r"CUS-(\d+)", cd or "")
+        if m:
+            mx = max(mx, int(m.group(1)))
+    return f"CUS-{mx + 1:06d}"
+
+
+def _cust_audit(db, code, action, summary, current_user, before=None, after=None):
+    try:
+        from app.routers.purchasing import _audit
+        _audit(db, "customer", code, action, current_user, summary, before=before, after=after)
+    except Exception:
+        pass
+
+
+_AUDIT_FIELDS = ("name", "name_en", "customer_type", "phone", "mobile", "email", "vat_number", "cr_number", "city", "street",
+                 "district", "building_no", "additional_no", "postal_code", "short_address", "credit_limit", "payment_terms_days",
+                 "price_list_code", "is_active")
+
+
+def _cust_snap(c):
+    return {k: (float(getattr(c, k)) if k == "credit_limit" else getattr(c, k)) for k in _AUDIT_FIELDS}
 
 
 def _sync_customer_opening(db, c):
@@ -205,11 +314,21 @@ def list_customers(db: Session = Depends(get_db)):
     return [_customer_out(db, c, bal.get(c.code, 0.0), applied.get(c.code, 0.0)) for c in db.query(Customer).order_by(Customer.code.asc()).all()]
 
 
+@customer_router.get("/next-code")
+def next_customer_code(db: Session = Depends(get_db)):
+    return {"code": _next_customer_code(db)}
+
+
 @customer_router.post("", response_model=CustomerOut, status_code=201)
-def create_customer(payload: CustomerIn, db: Session = Depends(get_db)):
-    if db.query(Customer).filter(Customer.code == payload.code).first():
-        raise HTTPException(400, "كود العميل مستخدم من قبل")
+def create_customer(payload: CustomerIn, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
     data = payload.model_dump()
+    data["code"] = (data.get("code") or "").strip() or _next_customer_code(db)
+    if db.query(Customer).filter(Customer.code == data["code"]).first():
+        raise HTTPException(400, "كود العميل مستخدم من قبل")
+    data["name"] = (data.get("name") or "").strip()
+    if not data["name"]:
+        raise HTTPException(400, "اسم العميل إلزامي")
+    contacts = _normalize_profile(db, data)
     data["opening_date"] = _parse_opening_date(data.get("opening_date"))
     data["opening_balance"] = round(float(data.get("opening_balance") or 0), 2)
     customer = Customer(**data)
@@ -217,18 +336,27 @@ def create_customer(payload: CustomerIn, db: Session = Depends(get_db)):
         customer.account_code = get_default_account(db, "receivable")
     db.add(customer)
     db.flush()
+    if contacts:
+        _set_contacts(customer, contacts)
     _sync_customer_opening(db, customer)
+    _cust_audit(db, customer.code, "created", f"إنشاء العميل {customer.name}", current_user)
     db.commit()
     db.refresh(customer)
     return _customer_out(db, customer)
 
 
 @customer_router.put("/{code}", response_model=CustomerOut)
-def update_customer(code: str, payload: CustomerUpdate, db: Session = Depends(get_db)):
+def update_customer(code: str, payload: CustomerUpdate, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
     customer = db.query(Customer).filter(Customer.code == code).first()
     if not customer:
         raise HTTPException(404, "العميل غير موجود")
     data = payload.model_dump(exclude_unset=True)
+    before = _cust_snap(customer)
+    contacts = _normalize_profile(db, data, existing=customer)
+    if "name" in data:
+        data["name"] = (data["name"] or "").strip()
+        if not data["name"]:
+            raise HTTPException(400, "اسم العميل إلزامي")
     if "opening_date" in data:
         data["opening_date"] = _parse_opening_date(data["opening_date"])
     if "opening_balance" in data:
@@ -240,8 +368,14 @@ def update_customer(code: str, payload: CustomerUpdate, db: Session = Depends(ge
     acct = "account_code" in data and data["account_code"] != customer.account_code
     for k, v in data.items():
         setattr(customer, k, v)
+    if contacts is not None:
+        _set_contacts(customer, contacts)
     if any(k in data for k in ("opening_balance", "opening_date", "name")) or acct:
         _sync_customer_opening(db, customer)
+    after = _cust_snap(customer)
+    ch = {k: (before[k], after[k]) for k in before if before[k] != after[k]}
+    _cust_audit(db, customer.code, "edited", "تعديل بيانات العميل" + (f" ({len(ch)} حقل)" if ch else ""), current_user,
+                before={k: v[0] for k, v in ch.items()} or None, after={k: v[1] for k, v in ch.items()} or None)
     db.commit()
     db.refresh(customer)
     return _customer_out(db, customer)

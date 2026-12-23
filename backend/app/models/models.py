@@ -923,6 +923,36 @@ class Customer(Base):
     opening_entry_id = Column(Integer, nullable=True)   # بلا FK لتفادي غموض العلاقات
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+    # ملف العميل (v93)
+    name_en = Column(String(200), nullable=True)
+    customer_type = Column(String(12), nullable=False, default="individual")   # individual | commercial
+    mobile = Column(String(30), nullable=True)
+    vat_number = Column(String(15), nullable=True)
+    cr_number = Column(String(30), nullable=True)
+    building_no = Column(String(10), nullable=True)
+    street = Column(String(150), nullable=True)
+    additional_no = Column(String(10), nullable=True)
+    district = Column(String(100), nullable=True)
+    city = Column(String(100), nullable=True)
+    postal_code = Column(String(10), nullable=True)
+    short_address = Column(String(10), nullable=True)
+    price_list_code = Column(String(30), nullable=True)
+
+    contacts = relationship("CustomerContact", cascade="all, delete-orphan", order_by="CustomerContact.id")
+
+
+class CustomerContact(Base):
+    """جهة اتصال لدى العميل (أكثر من شخص)."""
+    __tablename__ = "customer_contacts"
+
+    id = Column(Integer, primary_key=True)
+    customer_code = Column(String(30), ForeignKey("customers.code", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(150), nullable=False)
+    job_title = Column(String(100), nullable=True)
+    phone = Column(String(30), nullable=True)
+    mobile = Column(String(30), nullable=True)
+    email = Column(String(120), nullable=True)
+    is_primary = Column(Boolean, nullable=False, default=False)
 
 
 class SalesInvoice(Base):
