@@ -34,11 +34,36 @@
     if (close) { close.textContent = 'إغلاق التبويب'; close.removeAttribute('onclick'); close.onclick = function () { window.close(); setTimeout(function () { try { history.replaceState(null, '', '#/sales_invoices'); window.activateTab('sales_invoices'); } catch (e) { } }, 200); }; }
     return true;
   }
+  var poll = null;
+  function active() { var p = $('panel-sales_invoice_view'); return p && p.classList.contains('active') && $('siViewDialog') && $('siViewDialog').classList.contains('siv-page'); }
   function tryShow() {
-    var n = numFromHash(); if (!n || shown === n) return;
-    if (show(n)) shown = n;
+    var n = numFromHash(); if (!n) { stop(); return; }
+    var loaded = (typeof salesInvoices !== 'undefined') && Array.isArray(salesInvoices) && salesInvoices.length;
+    if (shown === n && active()) return;
+    if (!loaded) { var a = $('panel-sales_invoices'); if (a && !$('sivWait')) { /* شاشة انتظار لحين تحميل البيانات */ } return; }
+    if (show(n)) shown = n; else shown = null;
   }
+  function stop() { if (poll) { clearInterval(poll); poll = null; } }
+  /* التطبيق قد يعيد التوجيه للرئيسية بعد الدخول/التحميل؛ نُعيد إظهار الفاتورة طالما الرابط يخصها (حتى 90 ثانية) */
+  function start() {
+    if (!numFromHash() || poll) return;
+    var t0 = Date.now();
+    poll = setInterval(function () {
+      if (!numFromHash() && Date.now() - t0 > 1500) { stop(); return; }
+      if (Date.now() - t0 > 90000) { stop(); return; }
+      if (numFromHash()) {
+        if (!active()) { shown = null; try { if (location.hash.indexOf('#/sales_invoice_view/') !== 0) history.replaceState(null, '', '#/sales_invoice_view/' + encodeURIComponent(numFromHash())); } catch (e) { } }
+        tryShow();
+      }
+    }, 400);
+  }
+  var KEEP = null;
+  (function () { var m = RE.exec(location.hash || ''); if (m) KEEP = location.hash; })();
   document.addEventListener('erp:loaded', function () { setTimeout(tryShow, 60); });
-  window.addEventListener('hashchange', function () { var n = numFromHash(); if (n && n !== shown) { shown = null; tryShow(); } });
+  window.addEventListener('hashchange', function () { var n = numFromHash(); if (n) { if (n !== shown) shown = null; start(); tryShow(); } });
+  document.addEventListener('DOMContentLoaded', start); if (document.readyState !== 'loading') start();
+  /* إن غيّر التطبيق الرابط إلى الرئيسية بينما ما زلنا نحمّل الفاتورة، نعيده */
+  window.addEventListener('hashchange', function () { if (KEEP && !numFromHash() && Date.now() < window.__sivUntil) { try { history.replaceState(null, '', KEEP); } catch (e) { } } });
+  window.__sivUntil = Date.now() + 60000;
   window.SalesViewPage = { open: function (num) { window.open(location.pathname + location.search + '#/sales_invoice_view/' + encodeURIComponent(num), '_blank'); }, show: show };
 })();

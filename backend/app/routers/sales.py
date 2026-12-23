@@ -33,6 +33,7 @@ from app.models.models import (
 )
 from app.models.warehouse_stock import WarehouseStock
 from app.schemas.sales import (
+    SalesInvoiceEditIn,
     ContactOut,
     CustomerIn,
     CustomerUpdate,
@@ -511,6 +512,28 @@ def _out_tax_acct(db: Session, tax_type):
     raise HTTPException(400, "لم يُحدَّد حساب ضريبة المبيعات المستحقة (مخرجات). اربطه بنوع الضريبة أو حدّده من «إعدادات الحسابات ← ضريبة المبيعات (مخرجات)» ثم أعد المحاولة.")
 
 
+def _drop_entry(db: Session, entry_id):
+    if not entry_id:
+        return
+    db.query(JournalEntryLine).filter(JournalEntryLine.entry_id == entry_id).delete()
+    db.query(JournalEntry).filter(JournalEntry.id == entry_id).delete()
+
+
+def _ensure_entry(db: Session, entry_id, **fields):
+    """يعيد القيد القائم مفرَّغ السطور (تعديل في مكانه) أو ينشئ قيداً جديداً."""
+    e = db.query(JournalEntry).filter(JournalEntry.id == entry_id).first() if entry_id else None
+    if e:
+        db.query(JournalEntryLine).filter(JournalEntryLine.entry_id == e.id).delete()
+        for k, v in fields.items():
+            setattr(e, k, v)
+        e.status = "posted"
+    else:
+        e = JournalEntry(status="posted", **fields)
+        db.add(e)
+    db.flush()
+    return e
+
+
 def _post_sales_invoice_journal(db: Session, invoice: SalesInvoice, subtotal, tax_amount, total, tax_type, cogs_total, include_cogs_journal: bool = True):
     """يرحّل قيدين منفصلين لفاتورة المبيعات:
     1) قيد المبيعات: مدين حساب العميل (الإجمالي شامل الضريبة) / دائن إيرادات المبيعات (الصافي)
@@ -541,17 +564,15 @@ def _post_sales_invoice_journal(db: Session, invoice: SalesInvoice, subtotal, ta
 
     tax_account = _out_tax_acct(db, tax_type) if (tax_type and tax_amount) else None
 
-    entry = JournalEntry(
+    entry = _ensure_entry(
+        db, invoice.journal_entry_id,
         entry_date=invoice.inv_date,
         description=f"قيد مبيعات — فاتورة {invoice.inv_number} — العميل {invoice.customer_code}",
         source_type="sales_invoice",
         source_ref=invoice.inv_number,
-        status="posted",
         cost_center_code=invoice.cost_center_code,
         total_amount=total,
     )
-    db.add(entry)
-    db.flush()
 
     db.add(JournalEntryLine(
         entry_id=entry.id, line_no=1, account_code=receivable_account.code,
@@ -573,17 +594,15 @@ def _post_sales_invoice_journal(db: Session, invoice: SalesInvoice, subtotal, ta
     invoice.journal_entry_id = entry.id
 
     if do_cogs:
-        centry = JournalEntry(
+        centry = _ensure_entry(
+            db, invoice.cogs_journal_entry_id,
             entry_date=invoice.inv_date,
             description=f"قيد تكلفة المبيعات — فاتورة {invoice.inv_number}",
             source_type="sales_invoice_cogs",
             source_ref=invoice.inv_number,
-            status="posted",
             cost_center_code=invoice.cost_center_code,
             total_amount=cogs_total,
         )
-        db.add(centry)
-        db.flush()
         db.add(JournalEntryLine(
             entry_id=centry.id, line_no=1, account_code=cogs_account.code,
             debit=cogs_total, credit=0,
@@ -595,6 +614,9 @@ def _post_sales_invoice_journal(db: Session, invoice: SalesInvoice, subtotal, ta
             line_description=f"مخزون (خروج بضاعة مباعة) — فاتورة {invoice.inv_number}",
         ))
         invoice.cogs_journal_entry_id = centry.id
+    elif invoice.cogs_journal_entry_id:
+        _drop_entry(db, invoice.cogs_journal_entry_id)
+        invoice.cogs_journal_entry_id = None
     return entry
 
 
@@ -1032,6 +1054,272 @@ def _create_sales_invoice_core(payload, db, actor=None):
     except Exception:
         db.rollback()
         raise
+
+
+# =========================================================
+# تعديل / حذف فاتورة مبيعات (مسموح ما دامت غير مرتبطة بهيئة الزكاة والضريبة)
+# =========================================================
+_ZATCA_LINKED = {"reported", "cleared", "accepted", "submitted"}
+
+
+def _guard_invoice_editable(db: Session, inv: SalesInvoice, new_date=None, verb="تعديل"):
+    from app.core import accounting_lock as acclock
+    from app.models.pos import PosSale
+    from app.models.receipts import CustomerReceipt, CustomerReceiptAllocation
+    if (inv.zatca_status or "").lower() in _ZATCA_LINKED:
+        raise HTTPException(400, f"لا يمكن {verb} الفاتورة لأنها مرتبطة بهيئة الزكاة والضريبة والجمارك")
+    if db.query(PosSale.id).filter(PosSale.inv_number == inv.inv_number).first():
+        raise HTTPException(400, f"هذه فاتورة نقطة بيع — لا تُعدَّل/تُحذف من هنا")
+    if db.query(CustomerReceiptAllocation.id).join(CustomerReceipt, CustomerReceipt.receipt_number == CustomerReceiptAllocation.receipt_number) \
+            .filter(CustomerReceiptAllocation.inv_number == inv.inv_number, CustomerReceipt.status != "cancelled").first():
+        raise HTTPException(400, f"على هذه الفاتورة سندات قبض — ألغِ السندات أولاً ثم {verb} الفاتورة")
+    if db.query(SalesReturn.rt_number).filter(SalesReturn.inv_number == inv.inv_number).first():
+        raise HTTPException(400, f"على هذه الفاتورة مرتجعات — لا يمكن {verb}ها")
+    lock = acclock.get_lock(db)
+    for d in (inv.inv_date, new_date):
+        if lock and d and d <= lock:
+            raise HTTPException(400, f"الفترة المحاسبية مقفلة حتى {lock} — لا يمكن {verb} فاتورة بتاريخ داخل الفترة المقفلة")
+
+
+def _restore_invoice_stock(db: Session, inv: SalesInvoice, why: str):
+    """يعيد كميات فاتورة مباشرة للمخزون (مع حركة عكسية موثّقة)."""
+    for line in inv.lines:
+        item = db.query(Item).filter(Item.id == line.item_id).first()
+        if not item:
+            continue
+        q = _to_float(line.qty)
+        item.qty = _to_float(item.qty) + q
+        db.add(StockMove(
+            move_date=inv.inv_date, item_id=item.id, move_type=why, reference=f"SINV-{inv.inv_number}",
+            warehouse_id=inv.warehouse_id, qty=q, unit_cost=_to_float(line.unit_cost), balance_after=item.qty,
+        ))
+        wh_id = inv.warehouse_id or item.default_warehouse_id
+        if wh_id:
+            row = db.query(WarehouseStock).filter(
+                WarehouseStock.item_id == item.id, WarehouseStock.warehouse_id == wh_id,
+                WarehouseStock.location_id == (inv.location_id or item.default_location_id)).first()
+            if row:
+                row.quantity = _to_float(row.quantity) + q
+
+
+def _inv_snapshot(inv: SalesInvoice):
+    return {"العميل": inv.customer_code, "التاريخ": str(inv.inv_date), "الصافي": float(inv.subtotal or 0),
+            "الضريبة": float(inv.tax_amount or 0), "الإجمالي": float(inv.total or 0), "عدد الأصناف": len(inv.lines or [])}
+
+
+@si_router.put("/{inv_number}", response_model=SalesInvoiceOut)
+def update_sales_invoice(inv_number: str, payload: SalesInvoiceEditIn, db: Session = Depends(get_db),
+                         current_user=Depends(get_current_user)):
+    inv = db.query(SalesInvoice).filter(SalesInvoice.inv_number == inv_number).first()
+    if not inv:
+        raise HTTPException(404, "فاتورة المبيعات غير موجودة")
+    if inv.status == "cancelled":
+        raise HTTPException(400, "لا يمكن تعديل فاتورة ملغاة")
+    _guard_invoice_editable(db, inv, new_date=payload.inv_date, verb="تعديل")
+    customer = db.query(Customer).filter(Customer.code == payload.customer_code, Customer.is_active.is_(True)).first()
+    if not customer:
+        raise HTTPException(404, "العميل غير موجود أو غير نشط")
+    before = _inv_snapshot(inv)
+    try:
+        inv.inv_date = payload.inv_date
+        inv.customer_code = customer.code
+        inv.customer_ref_number = payload.customer_ref_number
+        inv.payment_terms_days = payload.payment_terms_days if payload.payment_terms_days is not None else (customer.payment_terms_days or 0)
+        inv.cost_center_code = payload.cost_center_code
+        inv.notes = payload.notes
+        exempt_total = 0.0
+        if inv.delivery_number:
+            lines_total = sum(_to_float(x.qty) * _to_float(x.unit_price) for x in inv.lines)
+            cogs_total = _to_float(inv.cogs_total)
+        else:
+            if not payload.lines:
+                raise HTTPException(400, "يجب إضافة صنف واحد على الأقل للفاتورة")
+            _restore_invoice_stock(db, inv, "عكس تعديل فاتورة مبيعات")
+            db.query(SalesInvoiceLine).filter(SalesInvoiceLine.inv_number == inv.inv_number).delete()
+            db.flush()
+            db.expire(inv, ["lines"])
+            inv.warehouse_id = payload.warehouse_id
+            inv.location_id = payload.location_id
+            prepared = []
+            for line in payload.lines:
+                item = db.query(Item).filter(Item.code == line.item_code, Item.is_active.is_(True)).first()
+                if not item:
+                    raise HTTPException(404, f"الصنف {line.item_code} غير موجود أو غير نشط")
+                if _to_float(item.qty) < line.qty and not allow_negative(db):
+                    raise HTTPException(400, f"الكمية المتاحة من الصنف {item.code} ({item.qty}) أقل من الكمية المطلوبة ({line.qty})")
+                prepared.append((item, line))
+            lines_total = cogs_total = 0.0
+            for item, line in prepared:
+                unit_cost = _to_float(item.avg_cost)
+                db.add(SalesInvoiceLine(
+                    inv_number=inv.inv_number, item_id=item.id, qty=line.qty, unit_price=line.unit_price, unit_cost=unit_cost,
+                    tax_exempt=bool(line.tax_exempt), unit_name=line.unit_name or None, unit_factor=line.unit_factor or 1))
+                lines_total += line.qty * line.unit_price
+                if line.tax_exempt:
+                    exempt_total += line.qty * line.unit_price
+                cogs_total += line.qty * unit_cost
+                new_qty = _to_float(item.qty) - line.qty
+                item.qty = new_qty
+                db.add(StockMove(move_date=payload.inv_date, item_id=item.id, move_type="بيع", reference=f"SINV-{inv.inv_number}",
+                                 warehouse_id=payload.warehouse_id, qty=-line.qty, unit_cost=unit_cost, balance_after=new_qty))
+                wh_id = payload.warehouse_id or item.default_warehouse_id
+                if wh_id:
+                    row = db.query(WarehouseStock).filter(
+                        WarehouseStock.item_id == item.id, WarehouseStock.warehouse_id == wh_id,
+                        WarehouseStock.location_id == (payload.location_id or item.default_location_id)).first()
+                    if row:
+                        row.quantity = (_to_float(row.quantity) - line.qty) if allow_negative(db) else max(_to_float(row.quantity) - line.qty, 0)
+            inv.cogs_total = round(cogs_total, 2)
+        subtotal, tax_amount, total, tax_type = _resolve_invoice_tax(db, lines_total, payload.tax_type_code, payload.tax_calc_method, exempt_total)
+        inv.subtotal, inv.tax_amount, inv.total = subtotal, tax_amount, total
+        inv.tax_type_code = tax_type.code if tax_type else None
+        _post_sales_invoice_journal(db, inv, subtotal, tax_amount, total, tax_type, inv.cogs_total, include_cogs_journal=not inv.delivery_number)
+        db.flush()
+        db.expire(inv, ["lines"])
+        from app.routers.purchasing import _audit
+        after = _inv_snapshot(inv)
+        b, a = {k: v for k, v in before.items() if str(v) != str(after.get(k))}, {k: after[k] for k in after if str(before.get(k)) != str(after[k])}
+        _audit(db, "sales_invoice", inv.inv_number, "updated", current_user,
+               "تعديل فاتورة المبيعات" + (f" — الإجمالي {before['الإجمالي']:,.2f} ← {after['الإجمالي']:,.2f}" if before["الإجمالي"] != after["الإجمالي"] else ""),
+               before=b or None, after=a or None,
+               links=[{"type": "journal_entry", "ref": str(x)} for x in (inv.journal_entry_id, inv.cogs_journal_entry_id) if x])
+        db.commit()
+        db.refresh(inv)
+        return inv
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+
+@si_router.delete("/{inv_number}")
+def delete_sales_invoice(inv_number: str, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    inv = db.query(SalesInvoice).filter(SalesInvoice.inv_number == inv_number).first()
+    if not inv:
+        raise HTTPException(404, "فاتورة المبيعات غير موجودة")
+    _guard_invoice_editable(db, inv, verb="حذف")
+    snap = _inv_snapshot(inv)
+    snap["الحالة"] = inv.status
+    try:
+        if inv.delivery_number:
+            dn = db.query(DeliveryNote).filter(DeliveryNote.dn_number == inv.delivery_number).first()
+            if dn:
+                dn.invoice_status = "not_invoiced"
+        elif inv.status != "cancelled":
+            _restore_invoice_stock(db, inv, "عكس حذف فاتورة مبيعات")
+        e1, e2 = inv.journal_entry_id, inv.cogs_journal_entry_id
+        inv.journal_entry_id = inv.cogs_journal_entry_id = None
+        db.flush()
+        _drop_entry(db, e1)
+        _drop_entry(db, e2)
+        db.query(SalesInvoiceLine).filter(SalesInvoiceLine.inv_number == inv.inv_number).delete()
+        db.query(SalesInvoice).filter(SalesInvoice.inv_number == inv.inv_number).delete()
+        from app.routers.purchasing import _audit
+        _audit(db, "sales_invoice", inv_number, "deleted", current_user, f"حذف فاتورة المبيعات — الإجمالي {snap['الإجمالي']:,.2f}", before=snap)
+        db.commit()
+        return {"deleted": inv_number}
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+
+@si_router.post("/split-legacy-journals")
+def split_legacy_journals(dry_run: bool = Query(True), db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    """يفصل قيود الفواتير/المرتجعات القديمة (قيد واحد يضم المبيعات والتكلفة) إلى قيدين، ويُظهر الضريبة كسطر مستقل إن كانت مدمجة بالإيراد.
+    dry_run=true للمعاينة فقط. القيود تبقى متزنة، والفترات المقفلة تُتخطّى."""
+    from app.core import accounting_lock as acclock
+    from app.core.permissions import has_permission
+    from app.core.security import user_permissions
+    if not dry_run and not has_permission(user_permissions(current_user), "sales", "approve"):
+        raise HTTPException(403, "تحتاج صلاحية «اعتماد» في المبيعات لتنفيذ فصل القيود")
+    lock = acclock.get_lock(db)
+    cogs_code = get_default_account(db, "cogs"); inv_code = get_default_account(db, "inventory")
+    res = {"invoices": 0, "returns": 0, "vat_fixed": 0, "skipped_locked": 0, "skipped_no_vat_account": 0, "dry_run": dry_run}
+
+    def cogs_lines(entry_id, kinds):
+        ls = db.query(JournalEntryLine).filter(JournalEntryLine.entry_id == entry_id).order_by(JournalEntryLine.line_no).all()
+        c = [l for l in ls if l.account_code in (cogs_code, inv_code) and any((l.line_description or "").startswith(k) for k in kinds)]
+        return ls, c
+
+    for inv in db.query(SalesInvoice).filter(SalesInvoice.journal_entry_id.isnot(None), SalesInvoice.cogs_journal_entry_id.is_(None)).all():
+        e = db.query(JournalEntry).filter(JournalEntry.id == inv.journal_entry_id).first()
+        if not e:
+            continue
+        ls, cl = cogs_lines(e.id, ("تكلفة بضاعة مباعة", "مخزون (خروج"))
+        need_vat = _to_float(inv.tax_amount) > 0 and not any(l.tax_type_code and l.account_code not in (get_default_account(db, "sales_revenue"),) for l in ls)
+        if not cl and not need_vat:
+            continue
+        if lock and e.entry_date <= lock:
+            res["skipped_locked"] += 1
+            continue
+        if not dry_run:
+            if cl:
+                ce = JournalEntry(entry_date=e.entry_date, description=f"قيد تكلفة المبيعات — فاتورة {inv.inv_number}", source_type="sales_invoice_cogs",
+                                  source_ref=inv.inv_number, status=e.status, cost_center_code=e.cost_center_code,
+                                  total_amount=sum(_to_float(l.debit) for l in cl))
+                db.add(ce); db.flush()
+                for n, l in enumerate(sorted(cl, key=lambda x: x.line_no), 1):
+                    l.entry_id = ce.id; l.line_no = n
+                inv.cogs_journal_entry_id = ce.id
+                rest = [l for l in ls if l not in cl]
+                for n, l in enumerate(rest, 1):
+                    l.line_no = n
+                e.total_amount = sum(_to_float(l.debit) for l in rest)
+        if cl:
+            res["invoices"] += 1
+        if need_vat:
+            tt = db.query(TaxType).filter(TaxType.code == inv.tax_type_code).first()
+            rev = [l for l in ls if l.account_code == get_default_account(db, "sales_revenue") and l not in cl]
+            try:
+                tacc = _out_tax_acct(db, tt) if tt else None
+            except HTTPException:
+                tacc = None
+            if not (tacc and rev):
+                res["skipped_no_vat_account"] += 1
+            else:
+                res["vat_fixed"] += 1
+                if not dry_run:
+                    r0 = rev[0]
+                    r0.credit = round(_to_float(r0.credit) - _to_float(inv.tax_amount), 2)
+                    r0.tax_type_code = r0.tax_rate = r0.tax_amount = None
+                    mx = max(l.line_no for l in ls if l.entry_id == e.id)
+                    db.add(JournalEntryLine(entry_id=e.id, line_no=mx + 1, account_code=tacc.code, debit=0, credit=inv.tax_amount,
+                                            line_description=f"ضريبة القيمة المضافة المستحقة — فاتورة {inv.inv_number}",
+                                            tax_type_code=tt.code, tax_rate=tt.rate, tax_amount=inv.tax_amount))
+    for rt in db.query(SalesReturn).filter(SalesReturn.journal_entry_id.isnot(None), SalesReturn.cogs_journal_entry_id.is_(None)).all():
+        e = db.query(JournalEntry).filter(JournalEntry.id == rt.journal_entry_id).first()
+        if not e:
+            continue
+        ls, cl = cogs_lines(e.id, ("إرجاع بضاعة للمخزون", "عكس تكلفة بضاعة مباعة"))
+        if not cl:
+            continue
+        if lock and e.entry_date <= lock:
+            res["skipped_locked"] += 1
+            continue
+        res["returns"] += 1
+        if not dry_run:
+            ce = JournalEntry(entry_date=e.entry_date, description=f"قيد تكلفة مرتجع مبيعات {rt.rt_number}", source_type="sales_return_cogs",
+                              source_ref=rt.rt_number, status=e.status, total_amount=sum(_to_float(l.debit) for l in cl))
+            db.add(ce); db.flush()
+            for n, l in enumerate(sorted(cl, key=lambda x: x.line_no), 1):
+                l.entry_id = ce.id; l.line_no = n
+            rt.cogs_journal_entry_id = ce.id
+            rest = [l for l in ls if l not in cl]
+            for n, l in enumerate(rest, 1):
+                l.line_no = n
+            e.total_amount = sum(_to_float(l.debit) for l in rest)
+    if not dry_run and (res["invoices"] or res["returns"] or res["vat_fixed"]):
+        from app.routers.purchasing import _audit
+        _audit(db, "sales_settings", "all", "journals_split", current_user,
+               f"فصل القيود القديمة: {res['invoices']} فاتورة، {res['returns']} مرتجع، ضريبة مفصولة في {res['vat_fixed']}")
+    if not dry_run:
+        db.commit()
+    return res
 
 
 @si_router.post("/{inv_number}/cancel", response_model=SalesInvoiceOut)

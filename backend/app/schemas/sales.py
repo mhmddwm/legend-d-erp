@@ -144,6 +144,20 @@ class SalesInvoiceUpdate(BaseModel):
     notes: Optional[str] = None
 
 
+class SalesInvoiceEditIn(BaseModel):
+    inv_date: date
+    customer_code: str
+    customer_ref_number: Optional[str] = None
+    warehouse_id: Optional[int] = None
+    location_id: Optional[int] = None
+    payment_terms_days: Optional[int] = None
+    cost_center_code: Optional[str] = None
+    tax_type_code: Optional[str] = None
+    tax_calc_method: str = "exclusive"
+    notes: Optional[str] = None
+    lines: List[SalesInvoiceLineIn] = []
+
+
 class SILineOut(BaseModel):
     item_id: int
     qty: float
@@ -177,6 +191,7 @@ class SalesInvoiceOut(BaseModel):
     due_date: Optional[date] = None
     journal_entry_id: Optional[int] = None
     cogs_journal_entry_id: Optional[int] = None
+    zatca_status: Optional[str] = None
     notes: Optional[str] = None
     created_at: Optional[datetime] = None
     lines: List[SILineOut] = []

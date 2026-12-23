@@ -981,6 +981,7 @@ class SalesInvoice(Base):
     status = Column(String(20), nullable=False, default="posted")
     journal_entry_id = Column(Integer, ForeignKey("journal_entries.id"), nullable=True)
     cogs_journal_entry_id = Column(Integer, ForeignKey("journal_entries.id"), nullable=True)
+    zatca_status = Column(String(20), nullable=True)   # NULL/none = غير مرتبطة؛ reported/cleared = مرتبطة (تمنع التعديل والحذف)
     notes = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 

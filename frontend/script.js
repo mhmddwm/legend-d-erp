@@ -6304,7 +6304,7 @@ function renderSiLines(){
     // الوحدات من قالب وحدات الصنف (الأساسية + الأعلى). الرصيد مخزَّن بالوحدة الأساسية فيُعرض بالوحدة المختارة.
     const units = it ? getTemplateUnitsForItem(it) : [];
     const factor = it ? (getItemUnitFactor(it, l.unit)||1) : 1;
-    const availableBase = it ? Number(it.qty)||0 : 0;
+    const availableBase = it ? (Number(it.qty)||0)+((window.__siEditOwn&&window.__siEditOwn[l.itemCode])||0) : 0;
     const available = factor>1 ? availableBase/factor : availableBase;
     const unitOpts = it
       ? units.map(u=>`<option value="${String(u.value).replace(/"/g,'&quot;')}" ${String(u.value)===String(l.unit)?'selected':''}>${u.label}</option>`).join('')
@@ -6363,7 +6363,8 @@ async function submitSalesInvoice(){
   if(!delivery_number && !valid.length){ err.textContent='يرجى إضافة صنف واحد على الأقل'; return; }
   err.textContent='';
   try{
-    await api('POST','/api/sales-invoices',{
+    const _editing=window.__siEditing||null;
+    await api(_editing?'PUT':'POST', _editing?('/api/sales-invoices/'+encodeURIComponent(_editing)):'/api/sales-invoices',{
       inv_date, customer_code, customer_ref_number, delivery_number, payment_terms_days, cost_center_code,
       warehouse_id, tax_type_code, tax_calc_method,
       lines: delivery_number ? [] : valid.map(l=>{
@@ -6433,11 +6434,13 @@ function ensureSiActionsMenu(){
     menu.id = 'siActionsMenu';
     menu.className = 'pinv-actions-menu';
     menu.innerHTML = `
-      <button onclick="siMenuRun('view')">👁️ عرض (تبويب جديد)</button>
+      <button onclick="siMenuRun('view')">👁️ عرض</button>
       <button onclick="siMenuRun('quick')">⚡ عرض سريع</button>
+      <button data-act="edit" onclick="siMenuRun('edit')">✏️ تعديل</button>
       <button onclick="siMenuRun('return')">↩️ مرتجع</button>
       <hr>
-      <button class="danger" onclick="siMenuRun('cancel')">🗑️ إلغاء</button>
+      <button class="danger" onclick="siMenuRun('cancel')">🚫 إلغاء الفاتورة</button>
+      <button class="danger" data-act="delete" onclick="siMenuRun('delete')">🗑️ حذف</button>
     `;
     document.body.appendChild(menu);
   }
@@ -6464,6 +6467,8 @@ function siMenuRun(action){
   const invNumber=siMenuCurrentInv; closeSiActionsMenu(); if(!invNumber) return;
   if(action==='view'){ if(window.SalesViewPage) SalesViewPage.open(invNumber); else openSalesInvoiceView(invNumber); }
   else if(action==='quick') openSalesInvoiceView(invNumber);
+  else if(action==='edit'){ if(window.SalesEdit) SalesEdit.edit(invNumber); }
+  else if(action==='delete'){ if(window.SalesEdit) SalesEdit.remove(invNumber); }
   else if(action==='return') startSalesReturnFromInvoice(invNumber);
   else if(action==='cancel') cancelSalesInvoiceAction(invNumber);
 }
@@ -6515,7 +6520,7 @@ function openSalesInvoiceView(invNumber){
   const taxRowsHtml = `<div class="row"><span>الصافي قبل الضريبة</span><span>${fmt(inv.subtotal)}</span></div>
        <div class="row"><span>${hasTax?'ضريبة القيمة المضافة':'الضريبة'}${taxType?` (${siEsc(taxType.name_ar||taxType.code)} ${fmt(taxType.rate)}%)`:''}</span><span>${hasTax?fmt(inv.tax_amount):'بدون ضريبة'}</span></div>`;
   const jIds=[[inv.journal_entry_id,'قيد المبيعات'],[inv.cogs_journal_entry_id,'قيد التكلفة']].filter(x=>x[0]);
-  const html=`<div class="po-decision-dialog" id="siViewDialog"><div class="box" style="width:min(1100px,96vw);max-width:min(1100px,96vw)">
+  const html=`<div class="po-decision-dialog" id="siViewDialog" data-inv="${siEsc(inv.inv_number)}"><div class="box" style="width:min(1100px,96vw);max-width:min(1100px,96vw)">
     <div class="rfq-section-head">
       <h3>فاتورة مبيعات ${siEsc(inv.inv_number)}${inv.status==='cancelled'?' <span class="badge returned">ملغاة</span>':''}</h3>
       <button class="btn secondary" onclick="document.getElementById('siViewDialog').remove()">إغلاق</button>

@@ -24,7 +24,7 @@
       : '🧾 الفاتورة بدون ضريبة. لتفعيل ضريبة افتراضية حدّدها من «المبيعات ← إعدادات المبيعات».';
   }
   function applyToForm() {
-    var t = $('siTaxType'), m = $('siTaxCalcMethod'); if (!t || !m) return;
+    var t = $('siTaxType'), m = $('siTaxCalcMethod'); if (!t || !m || window.__siEditing) return;
     var code = S.settings.defaultTaxType || '';
     if (code && ![].some.call(t.options, function (o) { return o.value === code; })) { var op = document.createElement('option'); op.value = code; op.textContent = taxLabel(code); t.appendChild(op); }
     t.value = code; m.value = S.settings.taxCalcMethod || 'exclusive';
@@ -79,9 +79,24 @@
       '<div class="ss2-row"><div><b>نوع الضريبة الافتراضي</b><small>اتركه «بدون ضريبة» إن كانت مبيعاتك غير خاضعة.</small></div><select id="ssTax">' + opts + '</select></div>' +
       '<div class="ss2-row"><div><b>طريقة احتساب الضريبة</b><small>«شاملة»: السعر المكتوب يتضمن الضريبة. «غير شاملة»: تُضاف الضريبة فوق السعر.</small></div><div class="ss2-seg" id="ssMethod"><button type="button" data-v="exclusive" class="' + (draft.taxCalcMethod !== 'inclusive' ? 'on' : '') + '">غير شاملة</button><button type="button" data-v="inclusive" class="' + (draft.taxCalcMethod === 'inclusive' ? 'on' : '') + '">شاملة</button></div></div></div>' +
       '<div class="ss2-sec"><div class="ss2-sh"><b>🔔 التنبيهات</b></div><div class="ss2-row"><div><b>تأكيد قبل حفظ فاتورة فيها بنود معفاة من الضريبة</b><small>تظهر رسالة بأسماء البنود المعفاة قبل الحفظ لتفادي الخطأ.</small></div><input type="checkbox" id="ssConfirm" ' + (draft.confirmExempt !== false ? 'checked' : '') + ' style="width:20px;height:20px"></div></div>' +
+      '<div class="ss2-sec"><div class="ss2-sh"><b>🧩 فصل القيود القديمة</b></div><div class="ss2-row"><div><b>فصل قيد التكلفة عن قيد المبيعات للفواتير والمرتجعات السابقة</b><small>الفواتير المنشأة قبل التحديث قيدها واحد مدمج. تُعاين الأعداد أولاً ثم تؤكد التنفيذ. الفترات المقفلة تُتخطّى والعملية آمنة للتكرار.</small></div><div><button type="button" class="btn secondary" id="ssSplitPrev">👁️ معاينة</button> <span id="ssSplitOut" style="margin-inline-start:8px"></span></div></div></div>' +
       '<div class="ss2-bar"><button type="button" class="btn" id="ssSave">💾 حفظ الإعدادات</button><span class="ss2-st" id="ssStat">' + (S.saved && S.updated_by ? 'آخر تعديل: ' + esc(S.updated_by) : '') + '</span></div></div>';
   }
   function stat(t, c) { var e = $('ssStat'); if (e) { e.textContent = t; e.className = 'ss2-st ' + (c || ''); } }
+  async function splitFlow() {
+    var out = $('ssSplitOut'), say = function (m) { if (out) out.textContent = m; };
+    try {
+      say('جارٍ المعاينة…');
+      var p = await api('POST', '/api/sales-invoices/split-legacy-journals?dry_run=true');
+      var n = (p.invoices || 0) + (p.returns || 0) + (p.vat_fixed || 0);
+      if (!n) { say('✅ لا توجد قيود تحتاج فصلاً' + (p.skipped_locked ? ' (' + p.skipped_locked + ' في فترة مقفلة)' : '')); return; }
+      var msg = 'سيتم فصل: ' + p.invoices + ' فاتورة، ' + p.returns + ' مرتجع' + (p.vat_fixed ? '، وإظهار الضريبة منفصلة في ' + p.vat_fixed : '') + (p.skipped_locked ? '\n(سيُتخطّى ' + p.skipped_locked + ' في فترة مقفلة)' : '') + '\n\nيُنصح بنسخة احتياطية قبل التنفيذ. متابعة؟';
+      if (!confirm(msg)) { say('أُلغي'); return; }
+      say('جارٍ التنفيذ…');
+      var r = await api('POST', '/api/sales-invoices/split-legacy-journals?dry_run=false');
+      say('✅ تم: ' + r.invoices + ' فاتورة، ' + r.returns + ' مرتجع'); try { await loadAll(); } catch (e) { }
+    } catch (e) { say('❌ ' + ((e && e.message) || 'تعذّر التنفيذ')); }
+  }
   async function save() {
     var b = $('ssSave'); if (b) b.disabled = true; stat('جارٍ الحفظ…');
     try {
@@ -93,6 +108,7 @@
     var t = e.target; if (!t.closest || !t.closest('#ssRoot')) return;
     var sg = t.closest('#ssMethod button'); if (sg) { draft.taxCalcMethod = sg.dataset.v; render(); return; }
     if (t.closest('#ssSave')) save();
+    if (t.closest('#ssSplitPrev')) splitFlow();
   });
   document.addEventListener('change', function (e) {
     var t = e.target; if (!t.closest || !t.closest('#ssRoot') || !draft) return;
