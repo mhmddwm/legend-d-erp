@@ -42,7 +42,7 @@
     var bar = document.createElement('div'); bar.className = 'lb-bar'; bar.id = 'lb-' + cfg.id;
     bar.innerHTML =
       '<div class="field lb-n"><label>' + esc(cfg.numLabel || 'الرقم') + '</label><input id="lb-' + cfg.id + '-num" placeholder="' + esc(cfg.numLabel || 'الرقم') + '" oninput="LB.num(\'' + cfg.id + '\')"></div>' +
-      '<div class="field"><label>المورد</label><input id="lb-' + cfg.id + '-sup" placeholder="الاسم أو الكود" oninput="LB.go(\'' + cfg.id + '\')"></div>' + refs +
+      '<div class="field"><label>' + esc(cfg.supLabel || 'المورد') + '</label><input id="lb-' + cfg.id + '-sup" placeholder="الاسم أو الكود" oninput="LB.go(\'' + cfg.id + '\')"></div>' + refs +
       '<div class="field"><label>من تاريخ</label><input type="date" id="lb-' + cfg.id + '-from" onchange="LB.go(\'' + cfg.id + '\')"></div>' +
       '<div class="field"><label>إلى تاريخ</label><input type="date" id="lb-' + cfg.id + '-to" onchange="LB.go(\'' + cfg.id + '\')"></div>' +
       '<div class="field"><label>الحالة</label><select id="lb-' + cfg.id + '-st" onchange="LB.go(\'' + cfg.id + '\')"><option value="">الكل</option></select></div>' +

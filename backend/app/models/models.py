@@ -980,6 +980,7 @@ class SalesInvoice(Base):
     cost_center_code = Column(String(20), ForeignKey("cost_centers.code"), nullable=True)
     status = Column(String(20), nullable=False, default="posted")
     journal_entry_id = Column(Integer, ForeignKey("journal_entries.id"), nullable=True)
+    cogs_journal_entry_id = Column(Integer, ForeignKey("journal_entries.id"), nullable=True)
     notes = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -1002,6 +1003,8 @@ class SalesInvoiceLine(Base):
     unit_price = Column(Numeric(18, 4), nullable=False)
     unit_cost = Column(Numeric(18, 4), nullable=False, default=0)
     tax_exempt = Column(Boolean, nullable=False, default=False, server_default='false')
+    unit_name = Column(String(60), nullable=True)
+    unit_factor = Column(Numeric(18, 6), nullable=False, default=1, server_default='1')
 
 
 class SalesOrder(Base):
@@ -1109,6 +1112,7 @@ class SalesReturn(Base):
 
     status = Column(String(20), nullable=False, default="posted")
     journal_entry_id = Column(Integer, ForeignKey("journal_entries.id"), nullable=True)
+    cogs_journal_entry_id = Column(Integer, ForeignKey("journal_entries.id"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     lines = relationship("SalesReturnLine", backref="return_doc", cascade="all, delete-orphan")

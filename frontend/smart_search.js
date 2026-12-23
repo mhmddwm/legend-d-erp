@@ -143,5 +143,5 @@
     return { set: set, notes: notes };
   }
   window.LB.smartParse.inv = function (text) { return parseInv(text); };
-  window.SmartSearch = { parseInv: parseInv };
+  window.SmartSearch = { parseInv: parseInv, dateRange: dateRange, numOf: numOf, NUM: NUM, R: R, N: N, STOP: STOP, SUPSTOP: SUPSTOP };
 })();

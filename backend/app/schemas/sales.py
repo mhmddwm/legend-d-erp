@@ -117,6 +117,8 @@ class SalesInvoiceLineIn(BaseModel):
     qty: float = Field(gt=0)
     unit_price: float = Field(ge=0)
     tax_exempt: bool = False
+    unit_name: Optional[str] = None
+    unit_factor: float = Field(default=1, gt=0)
 
 
 class SalesInvoiceIn(BaseModel):
@@ -148,6 +150,8 @@ class SILineOut(BaseModel):
     unit_price: float
     unit_cost: float
     tax_exempt: bool = False
+    unit_name: Optional[str] = None
+    unit_factor: float = 1
 
     class Config:
         from_attributes = True
@@ -172,6 +176,7 @@ class SalesInvoiceOut(BaseModel):
     cost_center_code: Optional[str] = None
     due_date: Optional[date] = None
     journal_entry_id: Optional[int] = None
+    cogs_journal_entry_id: Optional[int] = None
     notes: Optional[str] = None
     created_at: Optional[datetime] = None
     lines: List[SILineOut] = []
@@ -330,6 +335,7 @@ class SalesReturnOut(BaseModel):
     cogs_total: float = 0
     status: str = "posted"
     journal_entry_id: Optional[int] = None
+    cogs_journal_entry_id: Optional[int] = None
     lines: List[SRLineOut] = []
 
     class Config:

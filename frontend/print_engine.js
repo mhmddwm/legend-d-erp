@@ -103,7 +103,7 @@
     build: function (inv) {
       var SE = window.SalesExt, cl = SE && SE.computeLines ? SE.computeLines(inv) : null, tax = Number(inv.tax_amount) || 0, cust = custParty(inv.customer_code);
       var rows = (inv.lines || []).map(function (l, i) { var x = cl ? cl.rows[i] : null, q = Number(l.qty) || 0, p = Number(l.unit_price) || 0;
-        return { no: i + 1, code: itCode(l), name: itName(l), unit: itUnit(l), qty: q, price: x ? x.unitEx : p, taxable: x ? x.taxable : q * p, vat: x ? x.vat : 0, total: x ? x.total : q * p }; });
+        var f = Number(l.unit_factor) || 1, mu = l.unit_name && f > 1; return { no: i + 1, code: itCode(l), name: itName(l), unit: mu ? l.unit_name : itUnit(l), qty: mu ? q / f : q, price: (x ? x.unitEx : p) * (mu ? f : 1), taxable: x ? x.taxable : q * p, vat: x ? x.vat : 0, total: x ? x.total : q * p }; });
       var commercial = (custByCode(inv.customer_code) || {}).customer_type === 'commercial';
       return { title: tax > 0 ? (commercial ? 'فاتورة ضريبية' : 'فاتورة ضريبية مبسطة') : 'فاتورة مبيعات', titleEn: tax > 0 ? (commercial ? 'Tax Invoice' : 'Simplified Tax Invoice') : 'Sales Invoice', number: inv.inv_number,
         meta: { number: inv.inv_number, date: inv.inv_date, time: inv.created_at ? new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(inv.created_at) ? inv.created_at : inv.created_at + 'Z').toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }) : '', due: inv.due_date, terms: inv.payment_terms_days ? inv.payment_terms_days + ' يوم' : '', ref: inv.customer_ref_number, so: inv.so_number },

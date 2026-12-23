@@ -108,6 +108,9 @@ def doc_card(doc_type: str, ref: str, db: Session = Depends(get_db)):
         lk = _entry_link(db, inv.journal_entry_id, "قيد المبيعات")
         if lk:
             links.insert(0, lk)
+        lk2 = _entry_link(db, getattr(inv, "cogs_journal_entry_id", None), "قيد تكلفة المبيعات")
+        if lk2:
+            links.insert(1, lk2)
         if inv.delivery_number:
             dn = db.query(DeliveryNote).filter(DeliveryNote.dn_number == inv.delivery_number).first()
             links.append(_lk("delivery_note", inv.delivery_number, "إذن التسليم", dn.dn_date if dn else None, None, None, group="المستندات"))
@@ -134,6 +137,9 @@ def doc_card(doc_type: str, ref: str, db: Session = Depends(get_db)):
         lk = _entry_link(db, r.journal_entry_id, "قيد المرتجع")
         if lk:
             links.insert(0, lk)
+        lk2 = _entry_link(db, getattr(r, "cogs_journal_entry_id", None), "قيد تكلفة المرتجع")
+        if lk2:
+            links.insert(1, lk2)
 
     elif doc_type == "goods_receipt":
         g = db.query(GoodsReceipt).filter(GoodsReceipt.grn_number == ref).first()
@@ -208,7 +214,7 @@ def doc_card(doc_type: str, ref: str, db: Session = Depends(get_db)):
         lines = [{"account": l.account_code, "account_name": names.get(l.account_code, ""), "description": l.line_description,
                   "debit": _f(l.debit), "credit": _f(l.credit)} for l in ls]
         src = {"purchase_invoice": "purchase_invoice", "goods_receipt": "goods_receipt", "purchase_return": "purchase_return",
-               "supplier_payment": "supplier_payment", "sales_invoice": "sales_invoice", "sales_return": "sales_return"}.get(e.source_type or "")
+               "supplier_payment": "supplier_payment", "sales_invoice": "sales_invoice", "sales_return": "sales_return", "sales_invoice_cogs": "sales_invoice", "sales_return_cogs": "sales_return"}.get(e.source_type or "")
         if src and e.source_ref:
             links.append(_lk(src, e.source_ref, "المستند المصدر", group="المستندات"))
         if e.supplier_code:

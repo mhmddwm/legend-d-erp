@@ -496,21 +496,34 @@ def _resolve_invoice_tax(db: Session, lines_total: float, tax_type_code, tax_cal
     return subtotal, tax_amount, total, tax_type
 
 
+def _out_tax_acct(db: Session, tax_type):
+    """حساب ضريبة المبيعات المستحقة (مخرجات): حساب نوع الضريبة، وإلا الافتراضي من إعدادات الحسابات (output_vat)،
+    وإلا اكتشافه بالاسم من الخصوم. إن لم يوجد تُرفض الفاتورة بدل دمج الضريبة بالإيراد خطأً."""
+    from app.account_settings_engine import norm
+    code = (getattr(tax_type, "account_code", None) or get_default_account(db, "output_vat") or "").strip()
+    acc = db.query(Account).filter(Account.code == code).first() if code else None
+    if acc:
+        return acc
+    for a in db.query(Account).filter(Account.account_type == "liabilities").all():
+        n = norm(a.name_ar or "")
+        if "ضريبه" in n and any(k in n for k in ("مستحقه", "مخرجات", "مبيعات", "قيمه مضافه")) and not any(k in n for k in ("مدخلات", "مشتريات", "قابله للخصم")):
+            return a
+    raise HTTPException(400, "لم يُحدَّد حساب ضريبة المبيعات المستحقة (مخرجات). اربطه بنوع الضريبة أو حدّده من «إعدادات الحسابات ← ضريبة المبيعات (مخرجات)» ثم أعد المحاولة.")
+
+
 def _post_sales_invoice_journal(db: Session, invoice: SalesInvoice, subtotal, tax_amount, total, tax_type, cogs_total, include_cogs_journal: bool = True):
-    """يرحّل قيد فاتورة المبيعات:
-    1) مدين حساب العميل (إجمالي شامل الضريبة) / دائن إيرادات المبيعات
-       (41) [+ دائن ضريبة المبيعات المستحقة إن كان نوع الضريبة مرتبطاً بحساب]
-       — يُرحَّل دائماً.
-    2) مدين تكلفة البضاعة المباعة (51) / دائن المخزون (123) — يُرحَّل
-       فقط عند include_cogs_journal=True (الفاتورة المباشرة بلا إذن
-       تسليم سابق). عند وجود إذن تسليم مرتبط، هذا القيد يكون قد رُحِّل
-       بالفعل وقت التسليم، فلا يُكرَّر هنا."""
+    """يرحّل قيدين منفصلين لفاتورة المبيعات:
+    1) قيد المبيعات: مدين حساب العميل (الإجمالي شامل الضريبة) / دائن إيرادات المبيعات (الصافي)
+       / دائن ضريبة القيمة المضافة المستحقة (مخرجات) — يُرحَّل دائماً.
+    2) قيد التكلفة: مدين تكلفة البضاعة المباعة / دائن المخزون — فقط عند include_cogs_journal=True
+       (الفاتورة المباشرة بلا إذن تسليم). عند وجود إذن تسليم يكون قيد التكلفة قد رُحِّل وقت التسليم."""
     revenue_code = get_default_account(db, "sales_revenue")
     revenue_account = db.query(Account).filter(Account.code == revenue_code).first()
     if not revenue_account:
         raise HTTPException(400, f"حساب إيرادات المبيعات ({revenue_code}) غير موجود بدليل الحسابات.")
     inventory_account = cogs_account = None
-    if include_cogs_journal:
+    do_cogs = bool(include_cogs_journal and cogs_total)
+    if do_cogs:
         cogs_code = get_default_account(db, "cogs")
         cogs_account = db.query(Account).filter(Account.code == cogs_code).first()
         if not cogs_account:
@@ -526,13 +539,11 @@ def _post_sales_invoice_journal(db: Session, invoice: SalesInvoice, subtotal, ta
     if not receivable_account:
         raise HTTPException(400, f"الحساب المحاسبي المرتبط بالعميل ({receivable_account_code}) غير موجود بدليل الحسابات.")
 
-    tax_account = None
-    if tax_type and tax_type.account_code:
-        tax_account = db.query(Account).filter(Account.code == tax_type.account_code).first()
+    tax_account = _out_tax_acct(db, tax_type) if (tax_type and tax_amount) else None
 
     entry = JournalEntry(
         entry_date=invoice.inv_date,
-        description=f"فاتورة مبيعات {invoice.inv_number} — العميل {invoice.customer_code}",
+        description=f"قيد مبيعات — فاتورة {invoice.inv_number} — العميل {invoice.customer_code}",
         source_type="sales_invoice",
         source_ref=invoice.inv_number,
         status="posted",
@@ -542,54 +553,48 @@ def _post_sales_invoice_journal(db: Session, invoice: SalesInvoice, subtotal, ta
     db.add(entry)
     db.flush()
 
-    line_no = 1
     db.add(JournalEntryLine(
-        entry_id=entry.id, line_no=line_no, account_code=receivable_account.code,
+        entry_id=entry.id, line_no=1, account_code=receivable_account.code,
         debit=total, credit=0,
         line_description=f"مستحق على العميل {invoice.customer_code} — فاتورة {invoice.inv_number}",
     ))
-    line_no += 1
-
-    if tax_amount and tax_account:
+    db.add(JournalEntryLine(
+        entry_id=entry.id, line_no=2, account_code=revenue_account.code,
+        debit=0, credit=subtotal,
+        line_description=f"إيرادات مبيعات — فاتورة {invoice.inv_number}",
+    ))
+    if tax_account:
         db.add(JournalEntryLine(
-            entry_id=entry.id, line_no=line_no, account_code=revenue_account.code,
-            debit=0, credit=subtotal,
-            line_description=f"إيرادات مبيعات — فاتورة {invoice.inv_number}",
-        ))
-        line_no += 1
-        db.add(JournalEntryLine(
-            entry_id=entry.id, line_no=line_no, account_code=tax_account.code,
+            entry_id=entry.id, line_no=3, account_code=tax_account.code,
             debit=0, credit=tax_amount,
-            line_description=f"ضريبة مبيعات مستحقة — فاتورة {invoice.inv_number}",
+            line_description=f"ضريبة القيمة المضافة المستحقة — فاتورة {invoice.inv_number}",
             tax_type_code=tax_type.code, tax_rate=tax_type.rate, tax_amount=tax_amount,
         ))
-        line_no += 1
-    else:
-        line_kwargs = dict(
-            entry_id=entry.id, line_no=line_no, account_code=revenue_account.code,
-            debit=0, credit=round(subtotal + (tax_amount or 0), 2),
-            line_description=f"إيرادات مبيعات — فاتورة {invoice.inv_number}",
-        )
-        if tax_type and tax_amount:
-            line_kwargs.update(tax_type_code=tax_type.code, tax_rate=tax_type.rate, tax_amount=tax_amount)
-        db.add(JournalEntryLine(**line_kwargs))
-        line_no += 1
+    invoice.journal_entry_id = entry.id
 
-    if include_cogs_journal and cogs_total:
+    if do_cogs:
+        centry = JournalEntry(
+            entry_date=invoice.inv_date,
+            description=f"قيد تكلفة المبيعات — فاتورة {invoice.inv_number}",
+            source_type="sales_invoice_cogs",
+            source_ref=invoice.inv_number,
+            status="posted",
+            cost_center_code=invoice.cost_center_code,
+            total_amount=cogs_total,
+        )
+        db.add(centry)
+        db.flush()
         db.add(JournalEntryLine(
-            entry_id=entry.id, line_no=line_no, account_code=cogs_account.code,
+            entry_id=centry.id, line_no=1, account_code=cogs_account.code,
             debit=cogs_total, credit=0,
             line_description=f"تكلفة بضاعة مباعة — فاتورة {invoice.inv_number}",
         ))
-        line_no += 1
         db.add(JournalEntryLine(
-            entry_id=entry.id, line_no=line_no, account_code=inventory_account.code,
+            entry_id=centry.id, line_no=2, account_code=inventory_account.code,
             debit=0, credit=cogs_total,
             line_description=f"مخزون (خروج بضاعة مباعة) — فاتورة {invoice.inv_number}",
         ))
-        line_no += 1
-
-    invoice.journal_entry_id = entry.id
+        invoice.cogs_journal_entry_id = centry.id
     return entry
 
 
@@ -871,7 +876,7 @@ def create_sales_invoice(
            f"إنشاء فاتورة مبيعات — الإجمالي {float(inv.total or 0):,.2f}" + (f" (من إذن التسليم {inv.delivery_number})" if inv.delivery_number else ""),
            after={"العميل": inv.customer_code, "التاريخ": str(inv.inv_date), "الصافي": float(inv.subtotal or 0),
                   "الضريبة": float(inv.tax_amount or 0), "الإجمالي": float(inv.total or 0), "عدد الأصناف": len(inv.lines or [])},
-           links=([{"type": "journal_entry", "ref": str(inv.journal_entry_id)}] if inv.journal_entry_id else []), fallback_actor=actor)
+           links=([{"type": "journal_entry", "ref": str(x)} for x in (inv.journal_entry_id, inv.cogs_journal_entry_id) if x]), fallback_actor=actor)
     db.commit()
     return inv
 
@@ -950,7 +955,7 @@ def _create_sales_invoice_core(payload, db, actor=None):
             raise HTTPException(404, f"الصنف {line.item_code} غير موجود أو غير نشط")
         if _to_float(item.qty) < line.qty and not allow_negative(db):
             raise HTTPException(400, f"الكمية المتاحة من الصنف {item.code} ({item.qty}) أقل من الكمية المطلوبة ({line.qty})")
-        prepared_lines.append((item, line.qty, line.unit_price, bool(line.tax_exempt)))
+        prepared_lines.append((item, line.qty, line.unit_price, bool(line.tax_exempt), (line.unit_name or None), (line.unit_factor or 1)))
 
     try:
         invoice = SalesInvoice(
@@ -972,11 +977,12 @@ def _create_sales_invoice_core(payload, db, actor=None):
         lines_total = 0.0
         cogs_total = 0.0
         exempt_total = 0.0
-        for item, qty, unit_price, exempt in prepared_lines:
+        for item, qty, unit_price, exempt, u_name, u_fac in prepared_lines:
             unit_cost = _to_float(item.avg_cost)
             db.add(SalesInvoiceLine(
                 inv_number=invoice.inv_number, item_id=item.id,
                 qty=qty, unit_price=unit_price, unit_cost=unit_cost, tax_exempt=exempt,
+                unit_name=u_name, unit_factor=u_fac,
             ))
             lines_total += qty * unit_price
             if exempt:
@@ -1035,7 +1041,7 @@ def cancel_sales_invoice(inv_number: str, db: Session = Depends(get_db), current
     _audit(db, "sales_invoice", inv.inv_number, "cancelled", current_user,
            f"إلغاء فاتورة المبيعات — أُلغي القيد #{inv.journal_entry_id or '—'}" + ("" if inv.delivery_number else " وأُعيدت الكميات للمخزون"),
            before={"الحالة": "مرحّلة", "الإجمالي": float(inv.total or 0)}, after={"الحالة": "ملغاة"},
-           links=([{"type": "journal_entry", "ref": str(inv.journal_entry_id)}] if inv.journal_entry_id else []))
+           links=([{"type": "journal_entry", "ref": str(x)} for x in (inv.journal_entry_id, inv.cogs_journal_entry_id) if x]))
     db.commit()
     return inv
 
@@ -1079,10 +1085,11 @@ def _cancel_sales_invoice_core(inv_number: str, db: Session):
                     if row:
                         row.quantity = _to_float(row.quantity) + _to_float(line.qty)
 
-    if invoice.journal_entry_id:
-        entry = db.query(JournalEntry).filter(JournalEntry.id == invoice.journal_entry_id).first()
-        if entry and entry.status == "posted":
-            entry.status = "cancelled"
+    for _eid in (invoice.journal_entry_id, invoice.cogs_journal_entry_id):
+        if _eid:
+            entry = db.query(JournalEntry).filter(JournalEntry.id == _eid).first()
+            if entry and entry.status == "posted":
+                entry.status = "cancelled"
 
     invoice.status = "cancelled"
     db.commit()
@@ -1094,24 +1101,23 @@ def _cancel_sales_invoice_core(inv_number: str, db: Session):
 # SALES RETURN (مرتجع مبيعات) — عكس تناسبي مزدوج (إيراد+ضريبة، وتكلفة بضاعة+مخزون)
 # =========================================================
 def _post_sales_return_journal(db: Session, sales_return: SalesReturn, subtotal, tax_amount, total, tax_type, cogs_total):
-    """يرحّل قيدين لمرتجع المبيعات:
-    1) مدين إيرادات المبيعات [+ مدين ضريبة المبيعات المستحقة إن كان
-       نوع الضريبة مرتبطاً بحساب] / دائن حساب العميل — تخفيض تناسبي
-       لما استحق عليه.
-    2) مدين المخزون / دائن تكلفة البضاعة المباعة — إرجاع البضاعة
-       للمخزون بنفس تكلفتها وقت البيع الأصلي."""
+    """يرحّل قيدين منفصلين لمرتجع المبيعات:
+    1) قيد المرتجع: مدين إيرادات المبيعات (الصافي) + مدين ضريبة القيمة المضافة المستحقة / دائن حساب العميل.
+    2) قيد التكلفة: مدين المخزون / دائن تكلفة البضاعة المباعة — إرجاع البضاعة بتكلفتها الأصلية."""
     revenue_code = get_default_account(db, "sales_revenue")
     revenue_account = db.query(Account).filter(Account.code == revenue_code).first()
     if not revenue_account:
         raise HTTPException(400, f"حساب إيرادات المبيعات ({revenue_code}) غير موجود بدليل الحسابات.")
-    cogs_code = get_default_account(db, "cogs")
-    cogs_account = db.query(Account).filter(Account.code == cogs_code).first()
-    if not cogs_account:
-        raise HTTPException(400, f"حساب تكلفة البضاعة المباعة ({cogs_code}) غير موجود بدليل الحسابات.")
-    inventory_code = get_default_account(db, "inventory")
-    inventory_account = db.query(Account).filter(Account.code == inventory_code).first()
-    if not inventory_account:
-        raise HTTPException(400, f"حساب المخزون ({inventory_code}) غير موجود بدليل الحسابات.")
+    cogs_account = inventory_account = None
+    if cogs_total:
+        cogs_code = get_default_account(db, "cogs")
+        cogs_account = db.query(Account).filter(Account.code == cogs_code).first()
+        if not cogs_account:
+            raise HTTPException(400, f"حساب تكلفة البضاعة المباعة ({cogs_code}) غير موجود بدليل الحسابات.")
+        inventory_code = get_default_account(db, "inventory")
+        inventory_account = db.query(Account).filter(Account.code == inventory_code).first()
+        if not inventory_account:
+            raise HTTPException(400, f"حساب المخزون ({inventory_code}) غير موجود بدليل الحسابات.")
 
     customer = db.query(Customer).filter(Customer.code == sales_return.customer_code).first()
     receivable_account_code = (customer.account_code if customer and customer.account_code else None) or get_default_account(db, "receivable")
@@ -1119,13 +1125,11 @@ def _post_sales_return_journal(db: Session, sales_return: SalesReturn, subtotal,
     if not receivable_account:
         raise HTTPException(400, f"الحساب المحاسبي المرتبط بالعميل ({receivable_account_code}) غير موجود بدليل الحسابات.")
 
-    tax_account = None
-    if tax_type and tax_type.account_code:
-        tax_account = db.query(Account).filter(Account.code == tax_type.account_code).first()
+    tax_account = _out_tax_acct(db, tax_type) if (tax_type and tax_amount) else None
 
     entry = JournalEntry(
         entry_date=sales_return.rt_date,
-        description=f"مرتجع مبيعات {sales_return.rt_number} — العميل {sales_return.customer_code}",
+        description=f"قيد مرتجع مبيعات {sales_return.rt_number} — العميل {sales_return.customer_code}",
         source_type="sales_return",
         source_ref=sales_return.rt_number,
         status="posted",
@@ -1134,54 +1138,49 @@ def _post_sales_return_journal(db: Session, sales_return: SalesReturn, subtotal,
     db.add(entry)
     db.flush()
 
-    line_no = 1
-    if tax_amount and tax_account:
-        db.add(JournalEntryLine(
-            entry_id=entry.id, line_no=line_no, account_code=revenue_account.code,
-            debit=subtotal, credit=0,
-            line_description=f"تخفيض إيرادات — مرتجع {sales_return.rt_number}",
-        ))
-        line_no += 1
+    db.add(JournalEntryLine(
+        entry_id=entry.id, line_no=1, account_code=revenue_account.code,
+        debit=subtotal, credit=0,
+        line_description=f"تخفيض إيرادات — مرتجع {sales_return.rt_number}",
+    ))
+    line_no = 2
+    if tax_account:
         db.add(JournalEntryLine(
             entry_id=entry.id, line_no=line_no, account_code=tax_account.code,
             debit=tax_amount, credit=0,
-            line_description=f"عكس ضريبة مبيعات — مرتجع {sales_return.rt_number}",
+            line_description=f"عكس ضريبة القيمة المضافة — مرتجع {sales_return.rt_number}",
             tax_type_code=tax_type.code, tax_rate=tax_type.rate, tax_amount=tax_amount,
         ))
         line_no += 1
-    else:
-        line_kwargs = dict(
-            entry_id=entry.id, line_no=line_no, account_code=revenue_account.code,
-            debit=round(subtotal + (tax_amount or 0), 2), credit=0,
-            line_description=f"تخفيض إيرادات — مرتجع {sales_return.rt_number}",
-        )
-        if tax_type and tax_amount:
-            line_kwargs.update(tax_type_code=tax_type.code, tax_rate=tax_type.rate, tax_amount=tax_amount)
-        db.add(JournalEntryLine(**line_kwargs))
-        line_no += 1
-
     db.add(JournalEntryLine(
         entry_id=entry.id, line_no=line_no, account_code=receivable_account.code,
         debit=0, credit=total,
         line_description=f"تخفيض مستحق على العميل {sales_return.customer_code} — مرتجع {sales_return.rt_number}",
     ))
-    line_no += 1
+    sales_return.journal_entry_id = entry.id
 
     if cogs_total:
+        centry = JournalEntry(
+            entry_date=sales_return.rt_date,
+            description=f"قيد تكلفة مرتجع مبيعات {sales_return.rt_number}",
+            source_type="sales_return_cogs",
+            source_ref=sales_return.rt_number,
+            status="posted",
+            total_amount=cogs_total,
+        )
+        db.add(centry)
+        db.flush()
         db.add(JournalEntryLine(
-            entry_id=entry.id, line_no=line_no, account_code=inventory_account.code,
+            entry_id=centry.id, line_no=1, account_code=inventory_account.code,
             debit=cogs_total, credit=0,
             line_description=f"إرجاع بضاعة للمخزون — مرتجع {sales_return.rt_number}",
         ))
-        line_no += 1
         db.add(JournalEntryLine(
-            entry_id=entry.id, line_no=line_no, account_code=cogs_account.code,
+            entry_id=centry.id, line_no=2, account_code=cogs_account.code,
             debit=0, credit=cogs_total,
             line_description=f"عكس تكلفة بضاعة مباعة — مرتجع {sales_return.rt_number}",
         ))
-        line_no += 1
-
-    sales_return.journal_entry_id = entry.id
+        sales_return.cogs_journal_entry_id = centry.id
     return entry
 
 
@@ -1199,7 +1198,7 @@ def create_sales_return(
 ):
     rt = _create_sales_return_core(payload, db, actor)
     from app.routers.purchasing import _audit
-    links = [{"type": "sales_invoice", "ref": rt.inv_number}] + ([{"type": "journal_entry", "ref": str(rt.journal_entry_id)}] if rt.journal_entry_id else [])
+    links = [{"type": "sales_invoice", "ref": rt.inv_number}] + [{"type": "journal_entry", "ref": str(x)} for x in (rt.journal_entry_id, rt.cogs_journal_entry_id) if x]
     _audit(db, "sales_return", rt.rt_number, "created", current_user,
            f"إنشاء مرتجع على الفاتورة {rt.inv_number} — الإجمالي {float(rt.total or 0):,.2f}",
            after={"العميل": rt.customer_code, "التاريخ": str(rt.rt_date), "الصافي": float(rt.subtotal or 0),
@@ -1348,7 +1347,7 @@ def _create_sales_return_core(payload, db, actor=None):
 def cancel_sales_return(rt_number: str, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
     rt = _cancel_sales_return_core(rt_number, db)
     from app.routers.purchasing import _audit
-    links = [{"type": "sales_invoice", "ref": rt.inv_number}] + ([{"type": "journal_entry", "ref": str(rt.journal_entry_id)}] if rt.journal_entry_id else [])
+    links = [{"type": "sales_invoice", "ref": rt.inv_number}] + [{"type": "journal_entry", "ref": str(x)} for x in (rt.journal_entry_id, rt.cogs_journal_entry_id) if x]
     _audit(db, "sales_return", rt.rt_number, "cancelled", current_user, "إلغاء المرتجع — خُصمت الكميات من المخزون وأُلغي قيده",
            before={"الحالة": "مرحّل", "الإجمالي": float(rt.total or 0)}, after={"الحالة": "ملغى"}, links=links)
     _audit(db, "sales_invoice", rt.inv_number, "return_cancelled", current_user, f"إلغاء مرتجع {rt.rt_number}",
@@ -1391,10 +1390,11 @@ def _cancel_sales_return_core(rt_number: str, db: Session):
                 if row:
                     row.quantity = max(_to_float(row.quantity) - _to_float(line.qty), 0)
 
-    if sales_return.journal_entry_id:
-        entry = db.query(JournalEntry).filter(JournalEntry.id == sales_return.journal_entry_id).first()
-        if entry and entry.status == "posted":
-            entry.status = "cancelled"
+    for _eid in (sales_return.journal_entry_id, sales_return.cogs_journal_entry_id):
+        if _eid:
+            entry = db.query(JournalEntry).filter(JournalEntry.id == _eid).first()
+            if entry and entry.status == "posted":
+                entry.status = "cancelled"
 
     sales_return.status = "cancelled"
     db.commit()

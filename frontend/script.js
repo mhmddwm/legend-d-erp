@@ -6370,7 +6370,7 @@ async function submitSalesInvoice(){
         // المخزون والقيود بالوحدة الأساسية: الكمية × المعامل، والسعر ÷ المعامل
         const it=(items||[]).find(i=>i.code===l.itemCode);
         const factor = it ? (getItemUnitFactor(it, l.unit)||1) : 1;
-        return {item_code:l.itemCode, qty:l.qty*factor, unit_price: factor ? l.price/factor : l.price, tax_exempt: !!(l.exempt && tax_type_code)};
+        return {item_code:l.itemCode, qty:l.qty*factor, unit_price: factor ? l.price/factor : l.price, tax_exempt: !!(l.exempt && tax_type_code), unit_name: l.unit||null, unit_factor: factor||1};
       }),
     });
     siLines=[];
@@ -6391,17 +6391,21 @@ function renderSalesInvoices(){
   if(!body) return;
   const q=(document.getElementById('siSearch')?.value||'').trim().toLowerCase();
   let data=Array.isArray(salesInvoices)?[...salesInvoices]:[];
-  if(q){
-    data=data.filter(inv=>{
-      const cust=(customers||[]).find(c=>c.code===inv.customer_code);
-      return (inv.inv_number||'').toLowerCase().includes(q) || (cust?.name||'').toLowerCase().includes(q);
-    });
+  if(window.__siLbMounted && window.LB && document.getElementById('lb-si')){
+    data=LB.apply('si',data);
+  }else{
+    if(q){
+      data=data.filter(inv=>{
+        const cust=(customers||[]).find(c=>c.code===inv.customer_code);
+        return (inv.inv_number||'').toLowerCase().includes(q) || (cust?.name||'').toLowerCase().includes(q);
+      });
+    }
+    data.sort((a,b)=> new Date(b.inv_date||0)-new Date(a.inv_date||0) || String(b.inv_number||'').localeCompare(String(a.inv_number||'')));
   }
-  data.sort((a,b)=> new Date(b.inv_date||0)-new Date(a.inv_date||0) || String(b.inv_number||'').localeCompare(String(a.inv_number||'')));
   body.innerHTML=data.map(inv=>{
     const cust=(customers||[]).find(c=>c.code===inv.customer_code);
     return `<tr>
-      <td><a href="javascript:void(0)" class="pinv-num-link" onclick="event.stopPropagation(); openSalesInvoiceView('${siEsc(inv.inv_number)}')">${siEsc(inv.inv_number)}</a></td>
+      <td><a href="#/sales_invoice_view/${encodeURIComponent(inv.inv_number)}" target="_blank" rel="noopener" class="pinv-num-link" title="فتح الفاتورة في تبويب جديد" onclick="event.stopPropagation()">${siEsc(inv.inv_number)}</a></td>
       <td>${siEsc(inv.inv_date)}</td>
       <td>${siEsc(cust?cust.name:inv.customer_code)}</td>
       <td>${fmt(inv.total)}${(inv.tax_amount && Number(inv.tax_amount)>0)?`<div style="font-size:10.5px;color:#0b67c2;margin-top:2px">شامل ضريبة ${fmt(inv.tax_amount)}</div>`:''}</td>
@@ -6429,7 +6433,8 @@ function ensureSiActionsMenu(){
     menu.id = 'siActionsMenu';
     menu.className = 'pinv-actions-menu';
     menu.innerHTML = `
-      <button onclick="siMenuRun('view')">👁️ عرض</button>
+      <button onclick="siMenuRun('view')">👁️ عرض (تبويب جديد)</button>
+      <button onclick="siMenuRun('quick')">⚡ عرض سريع</button>
       <button onclick="siMenuRun('return')">↩️ مرتجع</button>
       <hr>
       <button class="danger" onclick="siMenuRun('cancel')">🗑️ إلغاء</button>
@@ -6457,7 +6462,8 @@ function closeSiActionsMenu(){ const m=document.getElementById('siActionsMenu');
 document.addEventListener('click', closeSiActionsMenu);
 function siMenuRun(action){
   const invNumber=siMenuCurrentInv; closeSiActionsMenu(); if(!invNumber) return;
-  if(action==='view') openSalesInvoiceView(invNumber);
+  if(action==='view'){ if(window.SalesViewPage) SalesViewPage.open(invNumber); else openSalesInvoiceView(invNumber); }
+  else if(action==='quick') openSalesInvoiceView(invNumber);
   else if(action==='return') startSalesReturnFromInvoice(invNumber);
   else if(action==='cancel') cancelSalesInvoiceAction(invNumber);
 }
@@ -6480,27 +6486,38 @@ function startSalesReturnFromInvoice(invNumber){
 }
 window.startSalesReturnFromInvoice = startSalesReturnFromInvoice;
 
+// عرض سطر فاتورة مبيعات بنفس وحدة البيع التي أُدخلت بها (كرتون يبقى كرتوناً)
+function siLineView(l, it){
+  const q=Number(l.qty)||0, p=Number(l.unit_price)||0, f=Number(l.unit_factor)||1;
+  if(l.unit_name && f>1) return {qty:+(q/f).toFixed(4), price:+(p*f).toFixed(4), unit:l.unit_name, factor:f};
+  return {qty:q, price:p, unit:(it?it.unit:'')||'', factor:1};
+}
+window.siLineView = siLineView;
+
 function openSalesInvoiceView(invNumber){
   const inv=(salesInvoices||[]).find(i=>i.inv_number===invNumber);
   if(!inv) return;
   const cust=(customers||[]).find(c=>c.code===inv.customer_code);
   const taxType=(taxTypes||[]).find(t=>t.code===inv.tax_type_code);
-  const rows=(inv.lines||[]).map(l=>{
-    const it=(items||[]).find(i=>i.id===l.item_id);
+  const hasTax=Number(inv.tax_amount)>0;
+  const rows=(inv.lines||[]).map((l,i)=>{
+    const it=(items||[]).find(i2=>i2.id===l.item_id);
+    const v=siLineView(l,it);
     return `<tr>
-      <td>${siEsc(it?it.code+' — '+it.name:(l.description?'🧾 '+l.description+' (بند حر)':l.item_id))}</td>
-      <td class="num">${fmt(l.qty)}</td>
-      <td class="num">${fmt(l.unit_price)}</td>
+      <td class="num">${i+1}</td>
+      <td style="white-space:normal">${siEsc(it?it.code+' — '+it.name:(l.description?'🧾 '+l.description+' (بند حر)':l.item_id))}${l.tax_exempt?' <span class="badge" style="background:#fff4dc;color:#8a5a00">معفى من الضريبة</span>':''}</td>
+      <td class="num">${fmt(v.qty)}</td>
+      <td>${siEsc(v.unit||'-')}</td>
+      <td class="num">${fmt(v.price)}</td>
       <td class="num">${fmt(l.qty*l.unit_price)}</td>
     </tr>`;
   }).join('');
-  const taxRowsHtml = (inv.tax_amount && Number(inv.tax_amount)>0)
-    ? `<div class="row"><span>الصافي قبل الضريبة</span><span>${fmt(inv.subtotal)}</span></div>
-       <div class="row"><span>الضريبة${taxType?` (${siEsc(taxType.name_ar||taxType.code)} ${fmt(taxType.rate)}%)`:''}</span><span>${fmt(inv.tax_amount)}</span></div>`
-    : '';
-  const html=`<div class="po-decision-dialog" id="siViewDialog"><div class="box">
+  const taxRowsHtml = `<div class="row"><span>الصافي قبل الضريبة</span><span>${fmt(inv.subtotal)}</span></div>
+       <div class="row"><span>${hasTax?'ضريبة القيمة المضافة':'الضريبة'}${taxType?` (${siEsc(taxType.name_ar||taxType.code)} ${fmt(taxType.rate)}%)`:''}</span><span>${hasTax?fmt(inv.tax_amount):'بدون ضريبة'}</span></div>`;
+  const jIds=[[inv.journal_entry_id,'قيد المبيعات'],[inv.cogs_journal_entry_id,'قيد التكلفة']].filter(x=>x[0]);
+  const html=`<div class="po-decision-dialog" id="siViewDialog"><div class="box" style="width:min(1100px,96vw);max-width:min(1100px,96vw)">
     <div class="rfq-section-head">
-      <h3>فاتورة مبيعات ${siEsc(inv.inv_number)}</h3>
+      <h3>فاتورة مبيعات ${siEsc(inv.inv_number)}${inv.status==='cancelled'?' <span class="badge returned">ملغاة</span>':''}</h3>
       <button class="btn secondary" onclick="document.getElementById('siViewDialog').remove()">إغلاق</button>
     </div>
     <div class="po-info-grid" style="margin-bottom:14px">
@@ -6511,14 +6528,14 @@ function openSalesInvoiceView(invNumber){
       <div class="field"><label>تكلفة البضاعة المباعة</label><input disabled value="${fmt(inv.cogs_total)}"></div>
       <div class="field"><label>هامش الربح التقديري</label><input disabled value="${fmt((inv.subtotal||0)-(inv.cogs_total||0))}"></div>
     </div>
-    <table class="grid po-list-table"><thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table>
+    <table class="grid po-list-table" style="table-layout:auto"><thead><tr><th style="width:40px">#</th><th>الصنف</th><th>الكمية</th><th>الوحدة</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table>
     <div class="totals-box" style="margin-top:12px">
       ${taxRowsHtml}
       <div class="row grand"><span>إجمالي الفاتورة</span><span>${fmt(inv.total)}</span></div>
     </div>
-    ${inv.journal_entry_id ? `<div class="hint pinv-journal-link" style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-      <span>✅ تم ترحيل القيد المحاسبي رقم <b>#${inv.journal_entry_id}</b> تلقائياً (إيراد + ذمة عميل، وتكلفة بضاعة مباعة مقابل المخزون).</span>
-      <button class="btn secondary" onclick="document.getElementById('siViewDialog')?.remove(); openEntryDetail(${inv.journal_entry_id})">📒 فتح القيد المحاسبي</button>
+    ${jIds.length ? `<div class="hint pinv-journal-link" style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <span>✅ القيود المحاسبية: ${jIds.map(x=>`${x[1]} <b>#${x[0]}</b>`).join(' · ')}.</span>
+      <span style="display:flex;gap:6px;flex-wrap:wrap">${jIds.map(x=>`<button class="btn secondary" onclick="document.getElementById('siViewDialog')?.remove(); openEntryDetail(${x[0]})">📒 ${x[1]}</button>`).join('')}</span>
     </div>` : ''}
   </div></div>`;
   document.body.insertAdjacentHTML('beforeend', html);

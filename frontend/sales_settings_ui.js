@@ -42,8 +42,9 @@
   /* ---------- تأكيد قبل الحفظ عند وجود بنود معفاة ---------- */
   function wrapSubmit() {
     var prev = window.submitSalesInvoice; if (typeof prev !== 'function' || prev.__ssx) return;
-    var w = function () {
+    var w = async function () {
       var self = this, args = arguments;
+      try { if (!S.loaded) await load(true); applyToForm(); } catch (e) { }    // الحقلان مخفيان: تُفرض الإعدادات دائماً عند الحفظ (حتى لو فُتح النموذج من مسار آخر)
       try {
         var tax = ($('siTaxType') || {}).value, dn = ($('siDeliveryNote') || {}).value;
         if (tax && !dn && S.settings.confirmExempt !== false) {
@@ -102,7 +103,11 @@
     var w = function (tab) { var r = prev.apply(this, arguments); if (tab === 'sales_settings') { draft = null; load(true).then(render); } return r; };
     w.__ss = true; window.activateTab = w; try { activateTab = w; } catch (e) { }
   }
-  function init() { wrapToggle(); wrapSubmit(); wrapTab(); load(); }
+  function watchForm() {
+    var box = $('siNewFormBox'); if (!box || box.__ssw) return; box.__ssw = 1;
+    new MutationObserver(function () { if (box.style.display !== 'none' && box.style.display !== '') { if (S.loaded) applyToForm(); else load().then(applyToForm); } }).observe(box, { attributes: true, attributeFilter: ['style', 'class'] });
+  }
+  function init() { wrapToggle(); wrapSubmit(); wrapTab(); watchForm(); load(); }
   window.SalesSettings = { load: load, get: function () { return S.settings; }, apply: applyToForm };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(init, 0); }); else setTimeout(init, 0);
   document.addEventListener('erp:loaded', function () { load(true).then(function () { var b = $('siNewFormBox'); if (b && b.style.display === 'block') info(); }); });
