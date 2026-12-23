@@ -3,6 +3,7 @@ from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -317,6 +318,66 @@ def list_customers(db: Session = Depends(get_db)):
 @customer_router.get("/next-code")
 def next_customer_code(db: Session = Depends(get_db)):
     return {"code": _next_customer_code(db)}
+
+
+class DupCheckIn(BaseModel):
+    name: Optional[str] = None
+    vat_number: Optional[str] = None
+    mobile: Optional[str] = None
+    phone: Optional[str] = None
+    exclude_code: Optional[str] = None
+
+
+_NAME_NOISE = {"شركة", "شركه", "مؤسسة", "مؤسسه", "مصنع", "مجموعة", "مجموعه", "للتجارة", "للتجاره", "التجارية", "التجاريه",
+               "المحدودة", "المحدوده", "ذم", "م", "و", "ال", "co", "company", "est", "establishment", "ltd", "llc", "trading"}
+
+
+def _norm_name(v) -> str:
+    t = str(v or "").lower()
+    t = _re.sub(r"[\u064B-\u0652\u0640]", "", t)
+    t = t.translate(str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي", "ؤ": "و", "ئ": "ي"}))
+    toks = [w for w in _re.split(r"[^\w]+", t) if w and w not in _NAME_NOISE]
+    return " ".join(toks)
+
+
+def _norm_phone(v) -> str:
+    d = _re.sub(r"\D", "", str(v or "").translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")))
+    return d[-9:] if len(d) >= 9 else d
+
+
+@customer_router.post("/check-duplicates")
+def check_duplicates(payload: DupCheckIn, db: Session = Depends(get_db)):
+    """كشف عملاء مكرَّرين محتملين: نفس الرقم الضريبي / نفس الجوال أو الهاتف / اسم متقارب."""
+    import difflib
+    vat = _re.sub(r"\D", "", str(payload.vat_number or "").translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")))
+    ph = {x for x in (_norm_phone(payload.mobile), _norm_phone(payload.phone)) if len(x) >= 7}
+    nm = _norm_name(payload.name)
+    out = []
+    for c in db.query(Customer).all():
+        if payload.exclude_code and c.code == payload.exclude_code:
+            continue
+        reasons, strong = [], False
+        if vat and c.vat_number and vat == c.vat_number:
+            reasons.append("نفس الرقم الضريبي"); strong = True
+        cph = {x for x in (_norm_phone(c.mobile), _norm_phone(c.phone)) if len(x) >= 7}
+        for k in c.contacts or []:
+            cph |= {x for x in (_norm_phone(k.mobile), _norm_phone(k.phone)) if len(x) >= 7}
+        if ph & cph:
+            reasons.append("نفس رقم الجوال/الهاتف"); strong = True
+        if len(nm) >= 3:
+            for other in (_norm_name(c.name), _norm_name(c.name_en)):
+                if not other:
+                    continue
+                r = difflib.SequenceMatcher(None, nm, other).ratio()
+                if nm == other:
+                    reasons.append("نفس الاسم"); strong = True; break
+                if r >= 0.82 or (min(len(nm), len(other)) >= 5 and (nm in other or other in nm)):
+                    reasons.append(f"اسم مشابه ({int(r * 100)}%)"); break
+        if reasons:
+            out.append({"code": c.code, "name": c.name, "customer_type": c.customer_type, "vat_number": c.vat_number,
+                        "mobile": c.mobile or c.phone, "city": c.city, "reasons": reasons, "strong": strong})
+    out.sort(key=lambda x: (not x["strong"], x["code"]))
+    return out[:8]
 
 
 @customer_router.post("", response_model=CustomerOut, status_code=201)

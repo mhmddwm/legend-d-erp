@@ -131,6 +131,8 @@
     var v = function (k) { return c ? c[k] : ''; };
     var ov = document.createElement('div'); ov.className = 'cu-ov'; ov.id = 'cuOv';
     ov.innerHTML = '<div class="cu-box"><div class="cu-hd"><h3>' + (c ? '✏️ تعديل العميل — ' + esc(c.name) : '👤 عميل جديد') + '</h3><button type="button" id="cuX">✕ إغلاق</button></div><div class="cu-bd">' +
+      '<div class="cu-sec" style="background:#f0f6ff;border-color:#bcd3f5"><h4>🤖 تعبئة ذكية <small style="font-weight:400;color:#64748b">ارفع صورة السجل التجاري أو شهادة الضريبة أو العنوان الوطني (JPG / PNG / PDF) وسيُملأ النموذج لتراجعه</small></h4><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button type="button" class="btn secondary" id="cuAiBtn">📄 قراءة من مستند</button><input type="file" id="cuAiFile" accept="image/*,application/pdf" style="display:none"><span id="cuAiMsg" style="font-size:12.5px"></span></div></div>' +
+      '<div id="cuDup"></div>' +
       '<div class="cu-sec"><h4>📋 البيانات الأساسية</h4><div class="cu-g">' +
       '<div><label>رقم الكود</label><input id="cuCode" disabled value="' + esc(nextCode) + '"></div>' +
       '<div><label>نوع العميل</label><div class="cu-seg" id="cuSeg"><button type="button" data-t="individual">👤 فردي</button><button type="button" data-t="commercial">🏢 تجاري</button></div></div>' +
@@ -158,7 +160,75 @@
     ['cuVat', 'cuPost', 'cuBld', 'cuAdd', 'cuMobile', 'cuPhone', 'cuCr'].forEach(function (id) { var e = $(id); e.addEventListener('blur', function () { e.value = A2E(e.value).trim(); }); });
     $('cuShort').addEventListener('blur', function () { this.value = this.value.toUpperCase().replace(/\s/g, ''); });
     $('cuSave').onclick = save;
+    wireAi(); wireDup();
     setTimeout(function () { $('cuName').focus(); }, 40);
+  }
+
+
+  /* ---------- كشف التكرار ---------- */
+  var dupTimer = null, dupForce = false;
+  function dupPayload() {
+    var g = function (id) { return A2E((($(id) || {}).value) || '').trim(); };
+    return { name: g('cuName'), vat_number: g('cuVat'), mobile: g('cuMobile'), phone: g('cuPhone'), exclude_code: state.editCode || null };
+  }
+  async function checkDup(show) {
+    var p = dupPayload(); var box = $('cuDup'); if (!box) return [];
+    if (!p.name && !p.vat_number && !p.mobile && !p.phone) { box.innerHTML = ''; return []; }
+    var r = []; try { r = await api('POST', '/api/customers/check-duplicates', p); } catch (e) { return []; }
+    if (show !== false) {
+      box.innerHTML = r.length ? '<div class="cu-sec" style="background:#fff8e6;border-color:#f0c36d"><h4>⚠️ يوجد عملاء مشابهون — هل هو نفس العميل؟</h4>' + r.map(function (x) {
+        return '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:5px 0;border-top:1px solid #f3e2b3"><b>' + esc(x.name) + '</b><span style="color:#64748b;font-size:12px">' + esc(x.code) + (x.vat_number ? ' · ' + esc(x.vat_number) : '') + (x.mobile ? ' · ' + esc(x.mobile) : '') + '</span>' +
+          x.reasons.map(function (t) { return '<span class="cu-bdg ' + (x.strong ? 'c' : 'i') + '" style="' + (x.strong ? 'background:#fde8e8;color:#b3261e' : '') + '">' + esc(t) + '</span>'; }).join('') +
+          '<button type="button" class="btn secondary" style="margin-inline-start:auto;padding:3px 10px" data-opendup="' + esc(x.code) + '">فتح هذا العميل</button></div>';
+      }).join('') + '</div>' : '';
+      box.querySelectorAll('[data-opendup]').forEach(function (b) { b.onclick = function () { openForm(b.dataset.opendup); }; });
+    }
+    return r;
+  }
+  function wireDup() {
+    ['cuName', 'cuVat', 'cuMobile', 'cuPhone'].forEach(function (id) {
+      var e = $(id); if (!e) return;
+      e.addEventListener('blur', function () { clearTimeout(dupTimer); dupTimer = setTimeout(function () { checkDup(true); }, 250); });
+    });
+    if (state.editCode) checkDup(true);
+  }
+
+  /* ---------- قراءة مستند بالذكاء الاصطناعي ---------- */
+  function fileToPayload(file) {
+    return new Promise(function (res, rej) {
+      if (file.type === 'application/pdf') {
+        if (file.size > 5 * 1024 * 1024) return rej(new Error('ملف PDF كبير (الحد 5 ميجا)'));
+        var fr = new FileReader(); fr.onload = function () { res({ data: String(fr.result).split(',')[1], type: file.type }); }; fr.onerror = function () { rej(new Error('تعذّرت قراءة الملف')); }; fr.readAsDataURL(file); return;
+      }
+      var img = new Image(), url = URL.createObjectURL(file);
+      img.onload = function () {
+        var m = 1800, k = Math.min(1, m / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+        cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        URL.revokeObjectURL(url); res({ data: cv.toDataURL('image/jpeg', 0.85).split(',')[1], type: 'image/jpeg' });
+      };
+      img.onerror = function () { rej(new Error('تعذّر فتح الصورة')); }; img.src = url;
+    });
+  }
+  function wireAi() {
+    var btn = $('cuAiBtn'), inp = $('cuAiFile'), msg = $('cuAiMsg'); if (!btn) return;
+    btn.onclick = function () { inp.click(); };
+    inp.onchange = async function () {
+      var f = inp.files[0]; inp.value = ''; if (!f) return;
+      msg.style.color = '#1d4a85'; msg.textContent = '⏳ جارٍ قراءة المستند…'; btn.disabled = true;
+      try {
+        var p = await fileToPayload(f);
+        var r = await api('POST', '/api/ai/extract-customer-doc', { data_base64: p.data, media_type: p.type });
+        if (!r.enabled) { msg.style.color = '#b3261e'; msg.textContent = r.message; btn.disabled = false; return; }
+        var F = r.fields || {}, n = 0, set = function (id, v) { var e = $(id); if (e && v) { e.value = A2E(v); n++; e.style.background = '#eaffea'; } };
+        set('cuName', F.name_ar); set('cuNameEn', F.name_en); set('cuVat', F.vat_number); set('cuCr', F.cr_number); set('cuBld', F.building_no); set('cuStreet', F.street);
+        set('cuAdd', F.additional_no); set('cuDist', F.district); set('cuCity', F.city); set('cuPost', F.postal_code); set('cuShort', F.short_address);
+        set('cuPhone', F.phone); set('cuMobile', F.mobile); set('cuEmail', F.email);
+        if (F.vat_number) setType('commercial');
+        msg.style.color = '#2e7d32'; msg.textContent = '✅ تمت تعبئة ' + n + ' حقل (باللون الأخضر) — راجعها قبل الحفظ، فقد تحتاج تصحيحاً.';
+        checkDup(true);
+      } catch (e) { msg.style.color = '#b3261e'; msg.textContent = e && e.message || String(e); }
+      btn.disabled = false;
+    };
   }
 
   async function save() {
@@ -183,6 +253,10 @@
       opening_balance: parseFloat($('cuOpen').value) || 0, opening_date: $('cuOpenDt').value || null, notes: ($('cuNotes').value || '').trim() || null,
       contacts: cts
     };
+    if (!state.editCode && !dupForce) {
+      var dups = await checkDup(true), strong = dups.filter(function (x) { return x.strong; });
+      if (strong.length && !confirm('يوجد عميل مطابق: «' + strong[0].name + '» (' + strong[0].reasons.join('، ') + ').\nهل تريد إنشاء عميل جديد رغم ذلك؟')) return;
+    }
     var b = $('cuSave'); b.disabled = true;
     try {
       var r;
