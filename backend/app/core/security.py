@@ -159,6 +159,7 @@ ROUTE_MODULES = [
     ("/api/supplier-payments", "purchasing"),
     ("/api/suppliers", "purchasing"),
     ("/api/sales-invoices", "sales"),
+    ("/api/sales-smart", "sales"),
     ("/api/sales-orders", "sales"),
     ("/api/delivery-notes", "sales"),
     ("/api/sales-quotes", "sales"),

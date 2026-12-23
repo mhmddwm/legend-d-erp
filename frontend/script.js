@@ -6464,6 +6464,7 @@ function ensureSiActionsMenu(){
     menu.innerHTML = `
       <button onclick="siMenuRun('view')">👁️ عرض</button>
       <button onclick="siMenuRun('quick')">⚡ عرض سريع</button>
+      <button onclick="siMenuRun('share')">📤 إرسال / مشاركة</button>
       <button data-act="edit" onclick="siMenuRun('edit')">✏️ تعديل</button>
       <button onclick="siMenuRun('return')">↩️ مرتجع</button>
       <hr>

@@ -30,6 +30,7 @@ from app.routers import (
     service_catalog,
     account_settings,
     ai_insights,
+    sales_smart,
     purchase_docs,
     stocktakes,
 )
@@ -125,6 +126,11 @@ app.include_router(
 
 
 # Accounting
+app.include_router(
+    sales_smart.router,
+    dependencies=PROTECTED,
+)
+
 app.include_router(
     accounting.router,
     dependencies=PROTECTED,
