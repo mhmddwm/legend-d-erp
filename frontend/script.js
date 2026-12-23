@@ -2350,6 +2350,7 @@ async function deleteEntry(id){
 }
 
 function viewJournalEntry(id){
+  if(window.PrintEngine){ PrintEngine.print('journal_entry', id); return; }
   const e=(entries||[]).find(x=>x.id===id);
   if(!e) return;
   const lines=e.lines&&e.lines.length ? e.lines : [];
@@ -6004,7 +6005,7 @@ function openSupplierPaymentView(paymentNumber){
   const html=`<div class="po-decision-dialog" id="spayViewDialog"><div class="box">
     <div class="rfq-section-head">
       <h3>سداد ${spayEsc(pay.payment_number)}</h3>
-      <button class="btn secondary" onclick="document.getElementById('spayViewDialog').remove()">إغلاق</button>
+      <button class="btn secondary" onclick="PrintEngine.print('supplier_payment','${pay.payment_number}')">🖨️ طباعة</button> <button class="btn secondary" onclick="document.getElementById('spayViewDialog').remove()">إغلاق</button>
     </div>
     <div class="po-info-grid" style="margin-bottom:14px">
       <div class="field"><label>المورد</label><input disabled value="${spayEsc(sup?sup.name:pay.supplier_code)}"></div>
@@ -6850,7 +6851,7 @@ function renderSalesReturns(){
       <td>${fmt(r.total)}${(r.tax_amount && Number(r.tax_amount)>0) ? `<div style="font-size:10.5px;color:#0b67c2;margin-top:2px">شامل ضريبة ${fmt(r.tax_amount)}</div>` : ''}</td>
       <td>${getSrBadge(r)}</td>
       <td style="text-align:center">
-        ${r.status!=='cancelled' ? `<button type="button" class="btn secondary" style="padding:4px 10px;font-size:12px;border-color:#c62828;color:#c62828" onclick="cancelSalesReturnAction('${srEsc(r.rt_number)}')">إلغاء</button>` : '-'}
+        <button type="button" class="btn secondary" style="padding:4px 10px;font-size:12px" onclick="PrintEngine.print('sales_return','${srEsc(r.rt_number)}')">🖨️</button> ${r.status!=='cancelled' ? `<button type="button" class="btn secondary" style="padding:4px 10px;font-size:12px;border-color:#c62828;color:#c62828" onclick="cancelSalesReturnAction('${srEsc(r.rt_number)}')">إلغاء</button>` : '-'}
       </td>
     </tr>`;
   }).join('');

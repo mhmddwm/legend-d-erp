@@ -156,6 +156,7 @@
   }
 
   async function printInvoice(invNumber) {
+    if (window.PrintEngine) { var c0 = await getCompany(true); if (!c0.name_ar || !c0.vat_number) { companyForm(null, 'لطباعة فاتورة مطابقة لمتطلبات هيئة الزكاة والضريبة والجمارك أدخل اسم المنشأة والرقم الضريبي في «الإعدادات العامة ← معلومات الحساب» ثم أعد الطباعة.'); return; } return window.PrintEngine.print('sales_invoice', invNumber); }
     var inv = (salesInvoices || []).find(function (i) { return i.inv_number === invNumber; });
     if (!inv) { alert('تعذّر العثور على الفاتورة'); return; }
     var co = await getCompany(true);

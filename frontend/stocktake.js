@@ -344,6 +344,7 @@
 
   // ------------------------------------------------------------ طباعة وتصدير
   function printSheet() {
+    if (window.PrintEngine && S.cur) return PrintEngine.print('stocktake', S.cur.id);
     var c = S.cur, w = window.open('', '_blank'); if (!w) return toast('اسمح بالنوافذ المنبثقة للطباعة', true);
     var show = !c.hidden;
     w.document.write('<!doctype html><html dir="rtl" lang="ar"><meta charset="utf-8"><title>ورقة جرد ' + esc(c.number) + '</title><style>body{font-family:Cairo,Tahoma,Arial;margin:18px;color:#111}h2{margin:0 0 4px}table{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px}th,td{border:1px solid #444;padding:6px 8px;text-align:right}th{background:#eee}.box{width:90px}.m{color:#444;font-size:12px}</style>' +

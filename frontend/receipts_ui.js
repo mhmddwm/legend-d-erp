@@ -110,7 +110,7 @@
         (list.length ? '<div style="overflow:auto"><table class="cr-tbl"><thead><tr><th>السند</th><th>التاريخ</th><th>العميل</th><th>الطريقة</th><th>المبلغ</th><th>الفواتير</th><th>المرجع</th><th>المصدر</th><th>الحالة</th><th></th></tr></thead><tbody>' +
           list.map(function (r) {
             return '<tr><td><b>' + esc(r.receipt_number) + '</b></td><td>' + esc(r.receipt_date) + '</td><td>' + esc(r.customer_name) + '</td><td>' + esc(r.method_name) + '</td><td><b>' + fmt(r.amount) + '</b></td><td>' + r.allocations.map(function (a) { return esc(invLbl(a.inv_number)); }).join('، ') + '</td><td>' + esc(r.reference || '') + '</td><td>' + (r.source === 'pos' ? 'نقاط البيع' : r.source === 'pos_settle' ? 'سداد من الكاشير' : r.source === 'pos_refund' ? 'استرداد مرتجع' : 'يدوي') + '</td><td><span class="cr-badge ' + (r.status === 'posted' ? 'ok' : 'off') + '">' + (r.status === 'posted' ? 'مرحّل' : 'ملغى') + '</span></td>' +
-              '<td>' + (r.status === 'posted' && r.source.indexOf('pos') !== 0 ? '<button class="cr-btn sm dan" onclick="CustReceipts.cancelReceipt(\'' + esc(r.receipt_number) + '\')">إلغاء</button>' : '') + '</td></tr>';
+              '<td><button class="cr-btn sm" onclick="PrintEngine.print(\'customer_receipt\',\'' + esc(r.receipt_number) + '\')">🖨️</button> ' + (r.status === 'posted' && r.source.indexOf('pos') !== 0 ? '<button class="cr-btn sm dan" onclick="CustReceipts.cancelReceipt(\'' + esc(r.receipt_number) + '\')">إلغاء</button>' : '') + '</td></tr>';
           }).join('') + '</tbody></table></div>' : '<div class="cr-empty">لا توجد سندات قبض بعد</div>') + '</div></div>';
     } catch (e) { p.innerHTML = '<div class="cr-err">' + esc(e.message || e) + '</div>'; }
   }

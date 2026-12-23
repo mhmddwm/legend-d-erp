@@ -184,3 +184,71 @@ def put_company(payload: SettingsIn, db: Session = Depends(get_db), user=Depends
                                            ensure_ascii=False)[:3500]))
     db.commit()
     return clean
+
+
+# ---------------------------------------------------------------------------
+# قوالب الطباعة (v96): تُخزَّن كوثيقة JSON واحدة {"templates":[...]}
+# ---------------------------------------------------------------------------
+PT_KEY = "print_templates"
+PT_MAX = 400_000
+PT_SIZES = {"a4", "a5", "t80", "t58"}
+
+
+@router.get("/print-templates")
+def get_print_templates(db: Session = Depends(get_db)):
+    row = db.query(AppSetting).filter(AppSetting.key == PT_KEY).first()
+    try:
+        data = json.loads(row.value) if row and row.value else {}
+    except ValueError:
+        data = {}
+    return {"templates": data.get("templates", []), "updated_by": getattr(row, "updated_by", None) if row else None}
+
+
+@router.put("/print-templates")
+def put_print_templates(payload: dict, db: Session = Depends(get_db), user=Depends(require_permission("sales", "approve"))):
+    from fastapi import HTTPException
+    tpls = payload.get("templates")
+    if not isinstance(tpls, list):
+        raise HTTPException(400, "صيغة القوالب غير صحيحة")
+    clean, seen = [], set()
+    defaults = {}
+    for t in tpls:
+        if not isinstance(t, dict):
+            continue
+        tid = str(t.get("id") or "").strip()[:40]
+        typ = str(t.get("type") or "").strip()[:40]
+        name = str(t.get("name") or "").strip()[:80]
+        cfg = t.get("cfg")
+        if not tid or not typ or not name or not isinstance(cfg, dict) or tid in seen:
+            raise HTTPException(400, "قالب غير صالح (معرّف/نوع/اسم/إعدادات)")
+        size = ((cfg.get("paper") or {}).get("size")) or "a4"
+        if size not in PT_SIZES:
+            raise HTTPException(400, "مقاس الورق غير مدعوم")
+        seen.add(tid)
+        is_def = bool(t.get("is_default"))
+        if is_def:
+            if defaults.get(typ):           # افتراضي واحد فقط لكل نوع ومقاس
+                is_def = False
+            defaults[typ] = True
+        clean.append({"id": tid, "type": typ, "name": name, "is_default": is_def, "cfg": cfg, "updated": str(t.get("updated") or "")[:30]})
+    blob = json.dumps({"templates": clean}, ensure_ascii=False)
+    if len(blob) > PT_MAX:
+        raise HTTPException(400, "حجم القوالب كبير جداً — احذف قوالب غير مستخدمة")
+    who = getattr(user, "full_name", None) or getattr(user, "username", None) or "مستخدم النظام"
+    row = db.query(AppSetting).filter(AppSetting.key == PT_KEY).first()
+    old_ids = set()
+    if row:
+        try:
+            old_ids = {t.get("id") for t in json.loads(row.value or "{}").get("templates", [])}
+        except ValueError:
+            pass
+        row.value = blob
+        row.updated_by = who
+    else:
+        db.add(AppSetting(key=PT_KEY, value=blob, updated_by=who))
+    new_ids = {t["id"] for t in clean}
+    added, removed = len(new_ids - old_ids), len(old_ids - new_ids)
+    db.add(AuditLog(entity_type="print_templates", entity_id="all", action="update", actor=who,
+                    details=json.dumps({"summary": f"حفظ قوالب الطباعة ({len(clean)} قالب" + (f"، +{added}" if added else "") + (f"، -{removed}" if removed else "") + ")"}, ensure_ascii=False)))
+    db.commit()
+    return {"templates": clean}
