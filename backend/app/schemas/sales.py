@@ -116,6 +116,7 @@ class SalesInvoiceLineIn(BaseModel):
     item_code: str
     qty: float = Field(gt=0)
     unit_price: float = Field(ge=0)
+    tax_exempt: bool = False
 
 
 class SalesInvoiceIn(BaseModel):
@@ -146,6 +147,7 @@ class SILineOut(BaseModel):
     qty: float
     unit_price: float
     unit_cost: float
+    tax_exempt: bool = False
 
     class Config:
         from_attributes = True

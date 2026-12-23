@@ -1001,6 +1001,7 @@ class SalesInvoiceLine(Base):
     qty = Column(Numeric(18, 4), nullable=False)
     unit_price = Column(Numeric(18, 4), nullable=False)
     unit_cost = Column(Numeric(18, 4), nullable=False, default=0)
+    tax_exempt = Column(Boolean, nullable=False, default=False, server_default='false')
 
 
 class SalesOrder(Base):

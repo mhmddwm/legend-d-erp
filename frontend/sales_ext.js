@@ -140,15 +140,16 @@
 
   /* حساب أسطر الفاتورة للعرض (الخاضع للضريبة / الضريبة / الشامل) بما يطابق إجماليات الفاتورة المخزَّنة */
   function computeLines(inv) {
-    var L = (inv.lines || []).map(function (l) { return { l: l, gross: (Number(l.qty) || 0) * (Number(l.unit_price) || 0) }; });
+    var L = (inv.lines || []).map(function (l) { return { l: l, ex: !!l.tax_exempt, gross: (Number(l.qty) || 0) * (Number(l.unit_price) || 0) }; });
     var sub = Number(inv.subtotal) || 0, tax = Number(inv.tax_amount) || 0, total = Number(inv.total) || 0;
-    var sum = L.reduce(function (a, x) { return a + x.gross; }, 0);
-    var rate = sub > 0 ? tax / sub : 0, incl = tax > 0 && Math.abs(sum - total) < Math.abs(sum - sub);
+    var sum = L.reduce(function (a, x) { return a + x.gross; }, 0), exSum = L.reduce(function (a, x) { return a + (x.ex ? x.gross : 0); }, 0);
+    var rate = (sub - exSum) > 0 ? tax / (sub - exSum) : 0, incl = tax > 0 && Math.abs(sum - total) < Math.abs(sum - sub);
+    var lastT = -1; L.forEach(function (x, i) { if (!x.ex) lastT = i; });
     var taxSum = 0, subSum = 0;
     L.forEach(function (x, i) {
-      var taxable = incl ? x.gross / (1 + rate) : x.gross;
-      x.taxable = r2(taxable); x.vat = r2(taxable * rate);
-      if (i === L.length - 1) { x.taxable = r2(sub - subSum); x.vat = r2(tax - taxSum); }          // فروق التقريب على آخر سطر
+      var taxable = (incl && !x.ex) ? x.gross / (1 + rate) : x.gross;
+      x.taxable = r2(taxable); x.vat = x.ex ? 0 : r2(taxable * rate);
+      if (i === lastT || (lastT < 0 && i === L.length - 1)) { x.taxable = r2(sub - subSum - L.slice(i + 1).reduce(function (a, y) { return a + y.gross; }, 0)); x.vat = r2(tax - taxSum); }   // فروق التقريب على آخر سطر خاضع
       subSum += x.taxable; taxSum += x.vat; x.total = r2(x.taxable + x.vat);
       x.unitEx = (Number(x.l.qty) || 0) ? r2(x.taxable / Number(x.l.qty)) : 0;
     });
@@ -217,7 +218,7 @@
   function updCount() { var n = allDrafts().length; document.querySelectorAll('.si-draftcount').forEach(function (e) { e.textContent = n ? ' (' + n + ')' : ''; }); }
   function custName(c) { var x = (customers || []).find(function (k) { return k.code === c; }); return x ? x.name : (c || ''); }
   function saveDraft() {
-    var lines = (siLines || []).filter(function (l) { return l.itemCode; }).map(function (l) { return { itemCode: l.itemCode, qty: l.qty, price: l.price, unit: l.unit }; });
+    var lines = (siLines || []).filter(function (l) { return l.itemCode; }).map(function (l) { return { itemCode: l.itemCode, qty: l.qty, price: l.price, unit: l.unit, exempt: !!l.exempt }; });
     var d = { dn: g('siDeliveryNote'), cust: g('siCustomer'), ref: g('siCustomerRef'), date: g('siDate'), terms: g('siTerms'), cc: g('siCostCenter'), wh: g('siWarehouse'), tax: g('siTaxType'), method: g('siTaxCalcMethod'), lines: lines };
     if (!d.cust && !lines.length) { var er = $('siErr'); if (er) er.textContent = 'لا يوجد ما يُحفظ كمسودة — اختر عميلاً أو أضف صنفاً أولاً'; return; }
     var a = allDrafts(), id = window.__siDraftId, i = id ? a.findIndex(function (x) { return x.id === id; }) : -1;
@@ -234,7 +235,7 @@
     toggleSalesInvoiceNewForm(true);
     setv('siDeliveryNote', d.dn); setv('siCustomer', d.cust); setv('siCustomerRef', d.ref); setv('siDate', d.date); setv('siTerms', d.terms);
     setv('siCostCenter', d.cc); setv('siWarehouse', d.wh); setv('siTaxType', d.tax); setv('siTaxCalcMethod', d.method || 'exclusive');
-    if (!d.dn) { var base = (typeof lineCounter !== 'undefined') ? lineCounter : 0; siLines = (d.lines || []).map(function (l, i) { return { id: ++lineCounter, itemCode: l.itemCode, qty: l.qty, price: l.price, unit: l.unit }; }); if (!siLines.length) addSiLine(); else renderSiLines(); }
+    if (!d.dn) { var base = (typeof lineCounter !== 'undefined') ? lineCounter : 0; siLines = (d.lines || []).map(function (l, i) { return { id: ++lineCounter, itemCode: l.itemCode, qty: l.qty, price: l.price, unit: l.unit, exempt: !!l.exempt }; }); if (!siLines.length) addSiLine(); else renderSiLines(); }
     window.__siDraftId = id;
     var er = $('siErr'); if (er) er.textContent = '';
     try { recalcSiTotals(); } catch (e) { }
@@ -409,8 +410,26 @@
     updCount();
   }
 
+  /* ================= الحفاظ على موضع المؤشر عند إعادة رسم أسطر الفاتورة (يمنع قفزة Tab إلى أول السطر) ================= */
+  function wrapRender() {
+    var prev = window.renderSiLines || (typeof renderSiLines === 'function' ? renderSiLines : null); if (typeof prev !== 'function' || prev.__se) return;
+    function ctl(tr) { return Array.prototype.filter.call(tr.querySelectorAll('input:not([type=hidden]):not([type=checkbox]),select'), function (x) { return !x.disabled && x.offsetParent !== null; }); }
+    var w = function () {
+      var body = $('siLinesBody'), a = document.activeElement, info = null;
+      try { if (body && a && a !== document.body && body.contains(a) && !(a.closest && a.closest('.ss'))) { var tr = a.closest('tr'), rows = Array.prototype.slice.call(body.querySelectorAll('tr')); info = { r: rows.indexOf(tr), c: ctl(tr).indexOf(a), ex: a.classList && a.classList.contains('si-ex') }; } } catch (e) { }
+      var res = prev.apply(this, arguments);
+      if (info && info.r >= 0 && info.c >= 0) setTimeout(function () {
+        var b = $('siLinesBody'); if (!b) return; var cur = document.activeElement; if (cur && cur !== document.body && b.contains(cur)) return;
+        var rows = b.querySelectorAll('tr'), tr = rows[info.r]; if (!tr) return;
+        var el = info.ex ? tr.querySelector('.si-ex') : ctl(tr)[info.c]; if (el) { el.focus(); if (el.select && el.tagName === 'INPUT' && el.type !== 'checkbox') { try { el.select(); } catch (e) { } } }
+      }, 40);
+      return res;
+    };
+    w.__se = true; window.renderSiLines = w; try { renderSiLines = w; } catch (e) { }
+  }
+
   function init() {
-    css(); wrapTotals(); wrapView(); wrapMenu(); wrapSubmit(); injectButtons();
+    css(); wrapRender(); wrapTotals(); wrapView(); wrapMenu(); wrapSubmit(); injectButtons();
     try { recalcSiTotals(); } catch (e) { }
   }
   window.SalesExt = { printInvoice: printInvoice, returnModal: returnModal, customerQuickAdd: customerQuickAdd, companyForm: companyForm, zatcaBase64: zatcaBase64, saveDraft: saveDraft, listDrafts: listDrafts, computeLines: computeLines, buildPrintHtml: buildPrintHtml };

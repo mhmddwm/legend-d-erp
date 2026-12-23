@@ -6283,6 +6283,7 @@ function onSiLineChange(id, field, value){
     return;
   }
   if(field==='qty'||field==='price') l[field]=parseFloat(value)||0;
+  else if(field==='exempt') l.exempt=!!value;
   else l[field]=value;
   if(field==='itemCode'){
     const it=(items||[]).find(i=>i.code===value);
@@ -6315,6 +6316,7 @@ function renderSiLines(){
       <td><select class="unit-line-select" onchange="onSiLineChange(${l.id},'unit',this.value)" ${it?'':'disabled'}>${unitOpts}</select></td>
       <td class="num" title="${fmt(availableBase)} ${baseName}" style="color:${l.qty>available?'#c62828':'#7c8ba3'}">${fmt(available)}</td>
       <td><input type="number" step="0.01" min="0" value="${l.price}" onchange="onSiLineChange(${l.id},'price',this.value)"></td>
+      <td style="text-align:center"><input type="checkbox" class="si-ex" ${l.exempt?'checked':''} title="معفى من الضريبة" onchange="onSiLineChange(${l.id},'exempt',this.checked)"></td>
       <td class="linetotal">${fmt(l.qty*l.price)}</td>
       <td><button class="rm-line" onclick="removeSiLine(${l.id})">✕</button></td>
     </tr>`;
@@ -6333,7 +6335,9 @@ function recalcSiTotals(){
   }
   const taxTypeCode=document.getElementById('siTaxType')?.value||'';
   const calcMethod=document.getElementById('siTaxCalcMethod')?.value||'exclusive';
-  const r=(typeof pinvTaxPreview==='function') ? pinvTaxPreview(linesTotal, taxTypeCode, calcMethod) : {subtotal:linesTotal, tax:0, total:linesTotal, taxType:null};
+  const exemptTotal = (!dnNumber && taxTypeCode) ? siLines.reduce((s,l)=>s+(l.exempt?l.qty*l.price:0),0) : 0;
+  const r0=(typeof pinvTaxPreview==='function') ? pinvTaxPreview(linesTotal-exemptTotal, taxTypeCode, calcMethod) : {subtotal:linesTotal-exemptTotal, tax:0, total:linesTotal-exemptTotal, taxType:null};
+  const r=Object.assign({}, r0, {subtotal:r0.subtotal+exemptTotal, total:r0.total+exemptTotal});
   const subEl=document.getElementById('siSubtotal'); if(subEl) subEl.textContent=fmt(r.subtotal);
   const taxEl=document.getElementById('siTaxAmount'); if(taxEl) taxEl.textContent=fmt(r.tax);
   const taxLabel=document.getElementById('siTaxLabel'); if(taxLabel) taxLabel.textContent = r.taxType ? `الضريبة (${taxLbl(r.taxType)})` : 'الضريبة';
@@ -6366,7 +6370,7 @@ async function submitSalesInvoice(){
         // المخزون والقيود بالوحدة الأساسية: الكمية × المعامل، والسعر ÷ المعامل
         const it=(items||[]).find(i=>i.code===l.itemCode);
         const factor = it ? (getItemUnitFactor(it, l.unit)||1) : 1;
-        return {item_code:l.itemCode, qty:l.qty*factor, unit_price: factor ? l.price/factor : l.price};
+        return {item_code:l.itemCode, qty:l.qty*factor, unit_price: factor ? l.price/factor : l.price, tax_exempt: !!(l.exempt && tax_type_code)};
       }),
     });
     siLines=[];

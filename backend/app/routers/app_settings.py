@@ -252,3 +252,59 @@ def put_print_templates(payload: dict, db: Session = Depends(get_db), user=Depen
                     details=json.dumps({"summary": f"حفظ قوالب الطباعة ({len(clean)} قالب" + (f"، +{added}" if added else "") + (f"، -{removed}" if removed else "") + ")"}, ensure_ascii=False)))
     db.commit()
     return {"templates": clean}
+
+
+# ================= إعدادات المبيعات =================
+SS_KEY = "sales_settings"
+SS_DEFAULTS = {"defaultTaxType": "", "taxCalcMethod": "exclusive", "confirmExempt": True}
+
+
+def _ss_get(db: Session):
+    row = db.query(AppSetting).filter(AppSetting.key == SS_KEY).first()
+    cur = dict(SS_DEFAULTS)
+    if row and row.value:
+        try:
+            cur.update({k: v for k, v in json.loads(row.value).items() if k in SS_DEFAULTS})
+        except Exception:
+            pass
+    return row, cur
+
+
+@router.get("/sales")
+def get_sales_settings(db: Session = Depends(get_db)):
+    row, cur = _ss_get(db)
+    return {"settings": cur, "defaults": SS_DEFAULTS, "saved": bool(row),
+            "updated_by": row.updated_by if row else None}
+
+
+@router.put("/sales")
+def put_sales_settings(payload: SettingsIn, db: Session = Depends(get_db),
+                       user=Depends(require_permission("sales", "approve"))):
+    from fastapi import HTTPException
+    from app.models.models import TaxType
+    row, before = _ss_get(db)
+    inc = payload.settings or {}
+    new = dict(before)
+    if "defaultTaxType" in inc:
+        code = str(inc["defaultTaxType"] or "").strip()
+        if code and not db.query(TaxType).filter(TaxType.code == code, TaxType.is_active.is_(True)).first():
+            raise HTTPException(400, "نوع الضريبة غير موجود أو غير مفعّل")
+        new["defaultTaxType"] = code
+    if "taxCalcMethod" in inc:
+        if inc["taxCalcMethod"] not in ("exclusive", "inclusive"):
+            raise HTTPException(400, "طريقة الاحتساب غير صحيحة")
+        new["taxCalcMethod"] = inc["taxCalcMethod"]
+    if "confirmExempt" in inc:
+        new["confirmExempt"] = bool(inc["confirmExempt"])
+    who = getattr(user, "full_name", None) or getattr(user, "username", None) or "مستخدم النظام"
+    if row:
+        row.value = json.dumps(new, ensure_ascii=False); row.updated_by = who
+    else:
+        db.add(AppSetting(key=SS_KEY, value=json.dumps(new, ensure_ascii=False), updated_by=who))
+    labels = {"defaultTaxType": "نوع الضريبة الافتراضي", "taxCalcMethod": "طريقة الاحتساب", "confirmExempt": "تأكيد البنود المعفاة"}
+    ch = [k for k in new if new[k] != before.get(k)]
+    if ch:
+        db.add(AuditLog(entity_type="sales_settings", entity_id="all", action="update", actor=who,
+                        details=json.dumps({"summary": "تعديل إعدادات المبيعات: " + "، ".join(labels[k] for k in ch), "before": {labels[k]: before.get(k) for k in ch}, "after": {labels[k]: new[k] for k in ch}}, ensure_ascii=False)))
+    db.commit()
+    return {"settings": new, "changed": ch}

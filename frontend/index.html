@@ -3070,7 +3070,8 @@ html[dir="ltr"] .brand-center{direction:ltr;}
         <div class="field"><label>مركز التكلفة</label><select id="siCostCenter"><option value="">— بدون —</option></select></div>
         <div class="field"><label>المستودع (يُخصَم منه المخزون)</label><select id="siWarehouse"><option value="">— بدون تحديد —</option></select></div>
       </div>
-      <div class="frow two">
+      <div id="siTaxInfo" class="hint" style="margin:0 0 8px"></div>
+      <div class="frow two" id="siTaxRow" style="display:none">
         <div class="field"><label>نوع الضريبة</label><select id="siTaxType" onchange="recalcSiTotals()"><option value="">— بدون ضريبة —</option></select></div>
         <div class="field"><label>طريقة الاحتساب</label>
           <select id="siTaxCalcMethod" onchange="recalcSiTotals()">
@@ -3081,7 +3082,7 @@ html[dir="ltr"] .brand-center{direction:ltr;}
       </div>
       <div id="siManualLinesWrap">
         <table class="line-items">
-          <thead><tr><th style="width:26%">الصنف</th><th style="width:12%">الكمية</th><th style="width:14%">الوحدة</th><th style="width:10%">المتاح</th><th style="width:16%">سعر البيع</th><th style="width:14%">الإجمالي</th><th></th></tr></thead>
+          <thead><tr><th style="width:26%">الصنف</th><th style="width:12%">الكمية</th><th style="width:14%">الوحدة</th><th style="width:10%">المتاح</th><th style="width:14%">سعر البيع</th><th style="width:6%" title="إعفاء البند من الضريبة">معفى</th><th style="width:12%">الإجمالي</th><th></th></tr></thead>
           <tbody id="siLinesBody"></tbody>
         </table>
         <button class="add-line-btn" id="siAddLineBtn" onclick="addSiLine()">+ إضافة سطر</button>
@@ -4122,7 +4123,7 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="i18n.js?v=20260806"></script>
 <script src="list_bar.js?v=20261316"></script>
-<script src="script.js?v=20261327"></script>
+<script src="script.js?v=20261329"></script>
 <script src="users_roles.js?v=20260806"></script>
 <script>
 
@@ -8049,9 +8050,10 @@ body.vertical-layout #dinvFormBox{margin-top:6px}
 <script src="smart_search.js?v=20261316"></script>
 <script src="quick_add.js?v=20261318"></script>
 <script src="qrcode_gen.js?v=20261323"></script>
-<script src="sales_ext.js?v=20261327"></script>
+<script src="sales_ext.js?v=20261329"></script>
 <script src="customers_ext.js?v=20261325"></script>
 <script src="company_ext.js?v=20261326"></script>
+<script src="sales_settings_ui.js?v=20261329"></script>
 <script src="print_engine.js?v=20261328"></script>
 <script src="print_designer.js?v=20261328"></script>
 <script src="purchase_settings_ui.js?v=20261321"></script>

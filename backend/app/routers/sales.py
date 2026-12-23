@@ -465,7 +465,8 @@ def delete_customer(code: str, db: Session = Depends(get_db)):
 # =========================================================
 # ضريبة فاتورة المبيعات + الترحيل المحاسبي المزدوج (إيراد + تكلفة بضاعة مباعة)
 # =========================================================
-def _resolve_invoice_tax(db: Session, lines_total: float, tax_type_code, tax_calc_method):
+def _resolve_invoice_tax(db: Session, lines_total: float, tax_type_code, tax_calc_method, exempt_total: float = 0.0):
+    """exempt_total: مجموع البنود المعفاة من الضريبة (ضمن lines_total) — لا تُحتسب عليها ضريبة."""
     if not tax_type_code:
         total = round(lines_total, 2)
         return total, 0.0, total, None
@@ -479,12 +480,15 @@ def _resolve_invoice_tax(db: Session, lines_total: float, tax_type_code, tax_cal
         raise HTTPException(404, f"نوع الضريبة {tax_type_code} غير موجود أو غير مفعّل")
 
     rate = _to_float(tax_type.rate)
+    exempt_total = min(max(exempt_total, 0.0), lines_total)
+    taxable = lines_total - exempt_total
     if tax_calc_method == "inclusive":
-        subtotal = (lines_total / (1 + rate / 100)) if rate else lines_total
-        tax_amount = lines_total - subtotal
+        net = (taxable / (1 + rate / 100)) if rate else taxable
+        tax_amount = taxable - net
+        subtotal = net + exempt_total
     else:
         subtotal = lines_total
-        tax_amount = lines_total * rate / 100
+        tax_amount = taxable * rate / 100
 
     subtotal = round(subtotal, 2)
     tax_amount = round(tax_amount, 2)
@@ -946,7 +950,7 @@ def _create_sales_invoice_core(payload, db, actor=None):
             raise HTTPException(404, f"الصنف {line.item_code} غير موجود أو غير نشط")
         if _to_float(item.qty) < line.qty and not allow_negative(db):
             raise HTTPException(400, f"الكمية المتاحة من الصنف {item.code} ({item.qty}) أقل من الكمية المطلوبة ({line.qty})")
-        prepared_lines.append((item, line.qty, line.unit_price))
+        prepared_lines.append((item, line.qty, line.unit_price, bool(line.tax_exempt)))
 
     try:
         invoice = SalesInvoice(
@@ -967,13 +971,16 @@ def _create_sales_invoice_core(payload, db, actor=None):
 
         lines_total = 0.0
         cogs_total = 0.0
-        for item, qty, unit_price in prepared_lines:
+        exempt_total = 0.0
+        for item, qty, unit_price, exempt in prepared_lines:
             unit_cost = _to_float(item.avg_cost)
             db.add(SalesInvoiceLine(
                 inv_number=invoice.inv_number, item_id=item.id,
-                qty=qty, unit_price=unit_price, unit_cost=unit_cost,
+                qty=qty, unit_price=unit_price, unit_cost=unit_cost, tax_exempt=exempt,
             ))
             lines_total += qty * unit_price
+            if exempt:
+                exempt_total += qty * unit_price
             cogs_total += qty * unit_cost
 
             new_qty = _to_float(item.qty) - qty
@@ -999,7 +1006,7 @@ def _create_sales_invoice_core(payload, db, actor=None):
                     row.quantity = (_to_float(row.quantity) - qty) if allow_negative(db) else max(_to_float(row.quantity) - qty, 0)
 
         subtotal, tax_amount, total, tax_type = _resolve_invoice_tax(
-            db, lines_total, payload.tax_type_code, payload.tax_calc_method
+            db, lines_total, payload.tax_type_code, payload.tax_calc_method, exempt_total
         )
         invoice.subtotal = subtotal
         invoice.tax_amount = tax_amount
@@ -1301,15 +1308,20 @@ def _create_sales_return_core(payload, db, actor=None):
         tax_amount = 0.0
         if invoice.tax_type_code and _to_float(invoice.subtotal) > 0:
             tax_type = db.query(TaxType).filter(TaxType.code == invoice.tax_type_code).first()
-            effective_rate = _to_float(invoice.tax_amount) / _to_float(invoice.subtotal)
+            exempt_ids = {x.item_id for x in invoice.lines if getattr(x, "tax_exempt", False)}
+            inv_exempt = sum(_to_float(x.qty) * _to_float(x.unit_price) for x in invoice.lines if x.item_id in exempt_ids)
+            ret_exempt = sum(q * p for (it_, q, p, _c) in prepared_lines if it_.id in exempt_ids)
+            ret_taxable = subtotal - ret_exempt
+            inv_taxable_net = _to_float(invoice.subtotal) - inv_exempt
+            effective_rate = (_to_float(invoice.tax_amount) / inv_taxable_net) if inv_taxable_net > 0 else 0.0
             inv_gross = sum(_to_float(x.qty) * _to_float(x.unit_price) for x in invoice.lines)
             if abs(inv_gross - _to_float(invoice.total)) < abs(inv_gross - _to_float(invoice.subtotal)):
-                # فاتورة بأسعار شاملة الضريبة: أسعار السطور إجمالية، فيُستخرج الصافي والضريبة منها
-                gross = subtotal
-                subtotal = round(gross / (1 + effective_rate), 2)
-                tax_amount = round(gross - subtotal, 2)
+                # فاتورة بأسعار شاملة الضريبة: أسعار السطور إجمالية، فيُستخرج الصافي والضريبة منها (للبنود الخاضعة فقط)
+                net = round(ret_taxable / (1 + effective_rate), 2)
+                tax_amount = round(ret_taxable - net, 2)
+                subtotal = round(net + ret_exempt, 2)
             else:
-                tax_amount = round(subtotal * effective_rate, 2)
+                tax_amount = round(ret_taxable * effective_rate, 2)
 
         total = round(subtotal + tax_amount, 2)
         sales_return.subtotal = round(subtotal, 2)
