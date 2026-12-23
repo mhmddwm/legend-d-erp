@@ -25,6 +25,9 @@ def get_or_create_admin_role(db) -> Role:
         )
         db.add(role)
         db.flush()
+    elif role.is_system and role.permissions != full_access():
+        role.permissions = full_access()   # مزامنة الوحدات الجديدة (مثل أرباح المبيعات) لدور المدير
+        db.flush()
     return role
 
 

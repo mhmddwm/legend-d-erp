@@ -291,6 +291,7 @@ class Item(Base):
 
     default_cost = Column(Numeric(18,4), nullable=False, default=0)
     price = Column(Numeric(18,4), nullable=False, default=0)
+    min_price = Column(Numeric(18,4), nullable=True)   # أدنى سعر بيع مسموح (تنبيه فقط)
     qty = Column(Numeric(18,4), nullable=False, default=0)
     avg_cost = Column(Numeric(18,4), nullable=False, default=0)
     reorder_level = Column(Numeric(18,4), nullable=False, default=0)
@@ -983,6 +984,8 @@ class SalesInvoice(Base):
     cogs_journal_entry_id = Column(Integer, ForeignKey("journal_entries.id"), nullable=True)
     zatca_status = Column(String(20), nullable=True)   # NULL/none = غير مرتبطة؛ reported/cleared = مرتبطة (تمنع التعديل والحذف)
     notes = Column(Text, nullable=True)
+    special_cases = Column(Text, nullable=True)   # JSON: قائمة وسوم الحالات الخاصة
+    round_adj = Column(Numeric(18, 2), nullable=False, default=0, server_default='0')   # فرق التقريب (مضاف للإجمالي)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     @property
@@ -1018,6 +1021,7 @@ class SalesOrder(Base):
     customer_code = Column(String(30), ForeignKey("customers.code"), nullable=False)
     status = Column(String(20), nullable=False, default="open")
     total = Column(Numeric(18, 2), nullable=False, default=0)
+    notes = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     lines = relationship("SalesOrderLine", backref="order", cascade="all, delete-orphan")
@@ -1049,6 +1053,7 @@ class DeliveryNote(Base):
     cogs_total = Column(Numeric(18, 2), nullable=False, default=0)
     invoice_status = Column(String(20), nullable=False, default="not_invoiced")
     journal_entry_id = Column(Integer, ForeignKey("journal_entries.id"), nullable=True)
+    notes = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     lines = relationship("DeliveryNoteLine", backref="delivery", cascade="all, delete-orphan")

@@ -357,6 +357,7 @@ def create_item(payload: ItemIn, db: Session = Depends(get_db)):
             unit=payload.unit,
             default_cost=default_cost,
             price=price,
+            min_price=getattr(payload, 'min_price', None),
             qty=opening_qty,
             avg_cost=default_cost if opening_qty > 0 else 0,
             reorder_level=reorder_level,
@@ -423,6 +424,7 @@ def update_item(
     numeric_fields = {
         "default_cost": "التكلفة الافتراضية",
         "price": "سعر البيع",
+        "min_price": "أدنى سعر بيع",
         "qty": "الكمية",
         "avg_cost": "متوسط التكلفة",
         "reorder_level": "حد إعادة الطلب",

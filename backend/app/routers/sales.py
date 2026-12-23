@@ -591,6 +591,13 @@ def _post_sales_invoice_journal(db: Session, invoice: SalesInvoice, subtotal, ta
             line_description=f"ضريبة القيمة المضافة المستحقة — فاتورة {invoice.inv_number}",
             tax_type_code=tax_type.code, tax_rate=tax_type.rate, tax_amount=tax_amount,
         ))
+    adj = _to_float(invoice.round_adj)
+    if abs(adj) >= 0.005:
+        db.add(JournalEntryLine(
+            entry_id=entry.id, line_no=4, account_code=revenue_account.code,
+            debit=(-adj if adj < 0 else 0), credit=(adj if adj > 0 else 0),
+            line_description=f"فرق تقريب — فاتورة {invoice.inv_number}",
+        ))
     invoice.journal_entry_id = entry.id
 
     if do_cogs:
@@ -696,7 +703,7 @@ def convert_sales_quote_to_order(quote_number: str, db: Session = Depends(get_db
 
     order = SalesOrder(
         so_number=_next_document_number(db, SalesOrder, "so_number", "SO"),
-        so_date=date.today(), customer_code=quote.customer_code, status="open", total=quote.total,
+        so_date=date.today(), customer_code=quote.customer_code, status="open", total=quote.total, notes=quote.notes,
     )
     db.add(order)
     db.flush()
@@ -737,7 +744,7 @@ def create_sales_order(payload: SalesOrderIn, db: Session = Depends(get_db)):
 
     order = SalesOrder(
         so_number=_next_document_number(db, SalesOrder, "so_number", "SO"),
-        so_date=payload.so_date, customer_code=customer.code, status="open", total=0,
+        so_date=payload.so_date, customer_code=customer.code, status="open", total=0, notes=payload.notes,
     )
     db.add(order)
     db.flush()
@@ -824,6 +831,7 @@ def create_delivery_note(payload: DeliveryNoteIn, db: Session = Depends(get_db))
             dn_date=payload.dn_date, customer_code=customer.code, so_number=payload.so_number,
             warehouse_id=payload.warehouse_id, location_id=payload.location_id,
             invoice_status="not_invoiced", cogs_total=0,
+            notes=(payload.notes or (db.query(SalesOrder.notes).filter(SalesOrder.so_number == payload.so_number).scalar() if payload.so_number else None)),
         )
         db.add(delivery)
         db.flush()
@@ -876,13 +884,133 @@ def create_delivery_note(payload: DeliveryNoteIn, db: Session = Depends(get_db))
 # =========================================================
 # SALES INVOICE
 # =========================================================
+
+import json as _json
+
+
+def _sc_json(lst):
+    if not lst:
+        return None
+    out = []
+    for x in lst:
+        x = str(x).strip()[:30]
+        if x and x not in out:
+            out.append(x)
+    return _json.dumps(out[:10], ensure_ascii=False) if out else None
+
+
+def _new_inv_number(db: Session, payload) -> str:
+    """رقم الفاتورة: يدوي إن أُدخل (فريد وبصيغة آمنة) وإلا تلقائي."""
+    m = (getattr(payload, "inv_number", None) or "").strip()
+    if not m:
+        return _next_document_number(db, SalesInvoice, "inv_number", "SINV")
+    if len(m) > 30 or not _re.fullmatch(r"[A-Za-z0-9\u0600-\u06FF][A-Za-z0-9\u0600-\u06FF_./-]*", m):
+        raise HTTPException(400, "رقم الفاتورة غير صالح: حروف وأرقام و - _ . / فقط (حتى 30 خانة)")
+    if db.query(SalesInvoice.inv_number).filter(func.lower(SalesInvoice.inv_number) == m.lower()).first():
+        raise HTTPException(400, f"رقم الفاتورة {m} مستخدم من قبل")
+    return m
+
+
+def _round_cfg(db: Session):
+    from app.routers.app_settings import _ss_get
+    _, cur = _ss_get(db)
+    mode = cur.get("roundMode") or "none"
+    try:
+        step = float(cur.get("roundStep") or 0.05)
+    except Exception:
+        step = 0.05
+    return mode, (step if step > 0 else 0.05)
+
+
+def _finalize_round(db: Session, invoice, total):
+    """تقريب إجمالي الفاتورة حسب إعدادات المبيعات؛ الفرق يُخزَّن في round_adj ويُرحَّل بسطر مستقل."""
+    import math
+    mode, step = _round_cfg(db)
+    total = round(_to_float(total), 2)
+    if mode == "none":
+        invoice.round_adj = 0
+        return total
+    q = total / step
+    r = {"nearest": math.floor(q + 0.5), "up": math.ceil(round(q, 9)), "down": math.floor(round(q, 9))}.get(mode, q) * step
+    r = round(r, 2)
+    invoice.round_adj = round(r - total, 2)
+    return r
+
+
+def _can_profit(user) -> bool:
+    from app.core.permissions import has_permission
+    from app.core.security import user_permissions
+    try:
+        role = getattr(user, "role_rel", None)
+        if role is not None and getattr(role, "code", None) == "admin" and getattr(role, "is_active", True):
+            return True
+        return has_permission(user_permissions(user), "sales_profit", "view")
+    except Exception:
+        return False
+
+
+def _out(inv, user):
+    """مخرجات الفاتورة مع إخفاء التكلفة والربح عمّن لا يملك صلاحية «الأرباح»."""
+    from app.core.permissions import has_permission
+    from app.core.security import user_permissions
+    o = SalesInvoiceOut.model_validate(inv)
+    ok = _can_profit(user)
+    if ok:
+        o.profit_visible = True
+        o.profit = round(float(o.subtotal or 0) - float(o.cogs_total or 0), 2) if not o.delivery_number else round(float(o.subtotal or 0) - sum(float(l.unit_cost or 0) * float(l.qty or 0) for l in o.lines), 2)
+    else:
+        o.cogs_total = 0
+        for l in o.lines:
+            l.unit_cost = 0
+    return o
+
+
 @si_router.get("", response_model=list[SalesInvoiceOut])
-def list_sales_invoices(db: Session = Depends(get_db)):
-    return (
+def list_sales_invoices(db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    rows = (
         db.query(SalesInvoice)
         .order_by(SalesInvoice.inv_date.desc(), SalesInvoice.inv_number.desc())
         .all()
     )
+    return [_out(r, current_user) for r in rows]
+
+
+@si_router.get("/price-hints")
+def price_hints(item_code: str, customer_code: Optional[str] = None, db: Session = Depends(get_db),
+                current_user=Depends(get_current_user)):
+    """أدنى سعر بيع + آخر سعر بيع (للعميل وعموماً) للصنف — الأسعار بالوحدة الأساسية."""
+    from app.core.permissions import has_permission
+    from app.core.security import user_permissions
+    item = db.query(Item).filter(Item.code == item_code).first()
+    if not item:
+        raise HTTPException(404, "الصنف غير موجود")
+
+    def last(cust):
+        q = (db.query(SalesInvoiceLine, SalesInvoice)
+             .join(SalesInvoice, SalesInvoice.inv_number == SalesInvoiceLine.inv_number)
+             .filter(SalesInvoiceLine.item_id == item.id, SalesInvoice.status != "cancelled"))
+        if cust:
+            q = q.filter(SalesInvoice.customer_code == cust)
+        r = q.order_by(SalesInvoice.inv_date.desc(), SalesInvoice.inv_number.desc()).first()
+        if not r:
+            return None
+        l, i = r
+        return {"price": float(l.unit_price or 0), "date": str(i.inv_date), "inv_number": i.inv_number, "customer_code": i.customer_code}
+
+    res = {
+        "item_code": item.code, "list_price": float(item.price or 0),
+        "min_price": float(item.min_price) if item.min_price is not None else None,
+        "last_customer": last(customer_code) if customer_code else None,
+        "last_any": last(None),
+        "profit_visible": False,
+    }
+    try:
+        if _can_profit(current_user):
+            res["profit_visible"] = True
+            res["avg_cost"] = float(item.avg_cost or 0)
+    except Exception:
+        pass
+    return res
 
 
 @si_router.post("", response_model=SalesInvoiceOut, status_code=201)
@@ -900,7 +1028,7 @@ def create_sales_invoice(
                   "الضريبة": float(inv.tax_amount or 0), "الإجمالي": float(inv.total or 0), "عدد الأصناف": len(inv.lines or [])},
            links=([{"type": "journal_entry", "ref": str(x)} for x in (inv.journal_entry_id, inv.cogs_journal_entry_id) if x]), fallback_actor=actor)
     db.commit()
-    return inv
+    return _out(inv, current_user)
 
 
 def _create_sales_invoice_core(payload, db, actor=None):
@@ -924,13 +1052,14 @@ def _create_sales_invoice_core(payload, db, actor=None):
 
         try:
             invoice = SalesInvoice(
-                inv_number=_next_document_number(db, SalesInvoice, "inv_number", "SINV"),
+                inv_number=_new_inv_number(db, payload),
                 inv_date=payload.inv_date, customer_code=customer.code,
                 customer_ref_number=payload.customer_ref_number,
                 delivery_number=delivery.dn_number, so_number=delivery.so_number,
                 warehouse_id=delivery.warehouse_id, location_id=delivery.location_id,
                 payment_terms_days=payment_terms_days, cost_center_code=payload.cost_center_code,
-                notes=payload.notes, status="posted",
+                notes=(payload.notes or delivery.notes or (db.query(SalesOrder.notes).filter(SalesOrder.so_number == delivery.so_number).scalar() if delivery.so_number else None)),
+                status="posted", special_cases=_sc_json(payload.special_cases),
                 subtotal=0, tax_amount=0, total=0, cogs_total=delivery.cogs_total,
             )
             db.add(invoice)
@@ -950,6 +1079,7 @@ def _create_sales_invoice_core(payload, db, actor=None):
             invoice.subtotal = subtotal
             invoice.tax_amount = tax_amount
             invoice.tax_type_code = tax_type.code if tax_type else None
+            total = _finalize_round(db, invoice, total)
             invoice.total = total
 
             _post_sales_invoice_journal(db, invoice, subtotal, tax_amount, total, tax_type, 0, include_cogs_journal=False)
@@ -981,7 +1111,7 @@ def _create_sales_invoice_core(payload, db, actor=None):
 
     try:
         invoice = SalesInvoice(
-            inv_number=_next_document_number(db, SalesInvoice, "inv_number", "SINV"),
+            inv_number=_new_inv_number(db, payload),
             inv_date=payload.inv_date,
             customer_code=customer.code,
             customer_ref_number=payload.customer_ref_number,
@@ -990,7 +1120,7 @@ def _create_sales_invoice_core(payload, db, actor=None):
             payment_terms_days=payment_terms_days,
             cost_center_code=payload.cost_center_code,
             notes=payload.notes,
-            status="posted",
+            status="posted", special_cases=_sc_json(payload.special_cases),
             subtotal=0, tax_amount=0, total=0, cogs_total=0,
         )
         db.add(invoice)
@@ -1039,6 +1169,7 @@ def _create_sales_invoice_core(payload, db, actor=None):
         invoice.subtotal = subtotal
         invoice.tax_amount = tax_amount
         invoice.tax_type_code = tax_type.code if tax_type else None
+        total = _finalize_round(db, invoice, total)
         invoice.total = total
         invoice.cogs_total = round(cogs_total, 2)
 
@@ -1171,7 +1302,10 @@ def update_sales_invoice(inv_number: str, payload: SalesInvoiceEditIn, db: Sessi
                         row.quantity = (_to_float(row.quantity) - line.qty) if allow_negative(db) else max(_to_float(row.quantity) - line.qty, 0)
             inv.cogs_total = round(cogs_total, 2)
         subtotal, tax_amount, total, tax_type = _resolve_invoice_tax(db, lines_total, payload.tax_type_code, payload.tax_calc_method, exempt_total)
+        total = _finalize_round(db, inv, total)
         inv.subtotal, inv.tax_amount, inv.total = subtotal, tax_amount, total
+        if payload.special_cases is not None:
+            inv.special_cases = _sc_json(payload.special_cases)
         inv.tax_type_code = tax_type.code if tax_type else None
         _post_sales_invoice_journal(db, inv, subtotal, tax_amount, total, tax_type, inv.cogs_total, include_cogs_journal=not inv.delivery_number)
         db.flush()
@@ -1185,7 +1319,7 @@ def update_sales_invoice(inv_number: str, payload: SalesInvoiceEditIn, db: Sessi
                links=[{"type": "journal_entry", "ref": str(x)} for x in (inv.journal_entry_id, inv.cogs_journal_entry_id) if x])
         db.commit()
         db.refresh(inv)
-        return inv
+        return _out(inv, current_user)
     except HTTPException:
         db.rollback()
         raise
@@ -1331,7 +1465,7 @@ def cancel_sales_invoice(inv_number: str, db: Session = Depends(get_db), current
            before={"الحالة": "مرحّلة", "الإجمالي": float(inv.total or 0)}, after={"الحالة": "ملغاة"},
            links=([{"type": "journal_entry", "ref": str(x)} for x in (inv.journal_entry_id, inv.cogs_journal_entry_id) if x]))
     db.commit()
-    return inv
+    return _out(inv, current_user)
 
 
 def _cancel_sales_invoice_core(inv_number: str, db: Session):

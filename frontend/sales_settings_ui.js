@@ -79,6 +79,11 @@
       '<div class="ss2-row"><div><b>نوع الضريبة الافتراضي</b><small>اتركه «بدون ضريبة» إن كانت مبيعاتك غير خاضعة.</small></div><select id="ssTax">' + opts + '</select></div>' +
       '<div class="ss2-row"><div><b>طريقة احتساب الضريبة</b><small>«شاملة»: السعر المكتوب يتضمن الضريبة. «غير شاملة»: تُضاف الضريبة فوق السعر.</small></div><div class="ss2-seg" id="ssMethod"><button type="button" data-v="exclusive" class="' + (draft.taxCalcMethod !== 'inclusive' ? 'on' : '') + '">غير شاملة</button><button type="button" data-v="inclusive" class="' + (draft.taxCalcMethod === 'inclusive' ? 'on' : '') + '">شاملة</button></div></div></div>' +
       '<div class="ss2-sec"><div class="ss2-sh"><b>🔔 التنبيهات</b></div><div class="ss2-row"><div><b>تأكيد قبل حفظ فاتورة فيها بنود معفاة من الضريبة</b><small>تظهر رسالة بأسماء البنود المعفاة قبل الحفظ لتفادي الخطأ.</small></div><input type="checkbox" id="ssConfirm" ' + (draft.confirmExempt !== false ? 'checked' : '') + ' style="width:20px;height:20px"></div></div>' +
+      '<div class="ss2-sec"><div class="ss2-sh"><b>🔢 تقريب الأرقام العشرية</b><div>يُقرَّب إجمالي الفاتورة النهائي، ويُرحَّل الفرق في سطر مستقل «فرق تقريب» بالقيد (على حساب إيرادات المبيعات). الضريبة لا تُقرَّب.</div></div>' +
+      '<div class="ss2-row"><div><b>نمط التقريب</b></div><select id="ssRoundMode">' + [['none', 'بدون تقريب'], ['nearest', 'لأقرب قيمة'], ['up', 'للأعلى دائماً'], ['down', 'للأسفل دائماً']].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === (draft.roundMode || 'none') ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
+      '<div class="ss2-row"><div><b>خطوة التقريب</b><small>مثال: 0.05 ← 12.33 تصبح 12.35</small></div><select id="ssRoundStep">' + [0.01, 0.05, 0.1, 0.25, 0.5, 1].map(function (v) { return '<option value="' + v + '"' + (Number(draft.roundStep) === v ? ' selected' : '') + '>' + v + '</option>'; }).join('') + '</select></div></div>' +
+      '<div class="ss2-sec"><div class="ss2-sh"><b>🏷️ الحالات الخاصة للفواتير</b><div>وسوم تختارها على الفاتورة وتفلتر وتبحث بها من قائمة الفواتير (سطر لكل حالة).</div></div>' +
+      '<div class="ss2-row" style="display:block"><textarea id="ssCases" rows="5" style="width:100%;padding:8px;border:1px solid #d5dde8;border-radius:9px;font:inherit">' + esc((draft.specialCases || []).join('\n')) + '</textarea></div></div>' +
       '<div class="ss2-sec"><div class="ss2-sh"><b>🧩 فصل القيود القديمة</b></div><div class="ss2-row"><div><b>فصل قيد التكلفة عن قيد المبيعات للفواتير والمرتجعات السابقة</b><small>الفواتير المنشأة قبل التحديث قيدها واحد مدمج. تُعاين الأعداد أولاً ثم تؤكد التنفيذ. الفترات المقفلة تُتخطّى والعملية آمنة للتكرار.</small></div><div><button type="button" class="btn secondary" id="ssSplitPrev">👁️ معاينة</button> <span id="ssSplitOut" style="margin-inline-start:8px"></span></div></div></div>' +
       '<div class="ss2-bar"><button type="button" class="btn" id="ssSave">💾 حفظ الإعدادات</button><span class="ss2-st" id="ssStat">' + (S.saved && S.updated_by ? 'آخر تعديل: ' + esc(S.updated_by) : '') + '</span></div></div>';
   }
@@ -112,7 +117,7 @@
   });
   document.addEventListener('change', function (e) {
     var t = e.target; if (!t.closest || !t.closest('#ssRoot') || !draft) return;
-    if (t.id === 'ssTax') draft.defaultTaxType = t.value; else if (t.id === 'ssConfirm') draft.confirmExempt = t.checked;
+    if (t.id === 'ssTax') draft.defaultTaxType = t.value; else if (t.id === 'ssConfirm') draft.confirmExempt = t.checked; else if (t.id === 'ssRoundMode') draft.roundMode = t.value; else if (t.id === 'ssRoundStep') draft.roundStep = Number(t.value); else if (t.id === 'ssCases') draft.specialCases = t.value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
   });
   function wrapTab() {
     var prev = window.activateTab; if (typeof prev !== 'function' || prev.__ss) return;

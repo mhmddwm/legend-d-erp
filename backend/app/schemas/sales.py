@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, field_validator, Field
 from typing import Optional, List
 from datetime import date, datetime
 
@@ -122,6 +122,8 @@ class SalesInvoiceLineIn(BaseModel):
 
 
 class SalesInvoiceIn(BaseModel):
+    inv_number: Optional[str] = None   # رقم يدوي (اختياري؛ فارغ = تلقائي)
+    special_cases: Optional[List[str]] = None
     inv_date: date
     customer_code: str
     customer_ref_number: Optional[str] = None
@@ -145,6 +147,7 @@ class SalesInvoiceUpdate(BaseModel):
 
 
 class SalesInvoiceEditIn(BaseModel):
+    special_cases: Optional[List[str]] = None
     inv_date: date
     customer_code: str
     customer_ref_number: Optional[str] = None
@@ -192,6 +195,23 @@ class SalesInvoiceOut(BaseModel):
     journal_entry_id: Optional[int] = None
     cogs_journal_entry_id: Optional[int] = None
     zatca_status: Optional[str] = None
+    special_cases: List[str] = []
+    round_adj: float = 0
+    profit: Optional[float] = None   # يظهر فقط لمن يملك صلاحية «الأرباح»
+    profit_visible: bool = False
+
+    @field_validator('special_cases', mode='before')
+    @classmethod
+    def _sc(cls, v):
+        import json
+        if v is None or v == '':
+            return []
+        if isinstance(v, str):
+            try:
+                v = json.loads(v)
+            except Exception:
+                return [x.strip() for x in v.split(',') if x.strip()]
+        return list(v)
     notes: Optional[str] = None
     created_at: Optional[datetime] = None
     lines: List[SILineOut] = []
@@ -207,6 +227,7 @@ class SOLineIn(BaseModel):
 
 
 class SalesOrderIn(BaseModel):
+    notes: Optional[str] = None
     so_date: date
     customer_code: str
     lines: List[SOLineIn]
@@ -222,6 +243,7 @@ class SOLineOut(BaseModel):
 
 
 class SalesOrderOut(BaseModel):
+    notes: Optional[str] = None
     so_number: str
     so_date: date
     customer_code: str
@@ -240,6 +262,7 @@ class DNLineIn(BaseModel):
 
 
 class DeliveryNoteIn(BaseModel):
+    notes: Optional[str] = None
     dn_date: date
     customer_code: str
     so_number: Optional[str] = None
@@ -259,6 +282,7 @@ class DNLineOut(BaseModel):
 
 
 class DeliveryNoteOut(BaseModel):
+    notes: Optional[str] = None
     dn_number: str
     dn_date: date
     customer_code: str

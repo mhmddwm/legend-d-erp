@@ -22,6 +22,7 @@ MODULES: List[Dict[str, str]] = [
     {"key": "purchasing", "name_ar": "المشتريات", "name_en": "Purchasing"},
     {"key": "sales", "name_ar": "المبيعات", "name_en": "Sales"},
     {"key": "pos", "name_ar": "نقاط البيع", "name_en": "Point of Sale"},
+    {"key": "sales_profit", "name_ar": "أرباح المبيعات (التكلفة والربح)", "name_en": "Sales Profit"},
     {"key": "customers", "name_ar": "العملاء", "name_en": "Customers"},
     {"key": "finance", "name_ar": "المالية والخزينة", "name_en": "Finance"},
     {"key": "assets", "name_ar": "الأصول الثابتة", "name_en": "Assets"},
@@ -53,7 +54,7 @@ def full_access() -> Dict[str, List[str]]:
 
 def view_only() -> Dict[str, List[str]]:
     """عرض فقط على كل الوحدات — تُستخدم لدور (مطّلع)."""
-    return {m: ["view"] for m in MODULE_KEYS}
+    return {m: ["view"] for m in MODULE_KEYS if m != "sales_profit"}
 
 
 def normalize_permissions(raw: Dict) -> Dict[str, List[str]]:

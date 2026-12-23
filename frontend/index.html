@@ -2222,6 +2222,7 @@ html[dir="ltr"] .brand-center{direction:ltr;}
 <div class="item-sec">③ الأسعار والتكلفة</div>
 <div class="field"><label>سعر الشراء (التكلفة)</label><input id="itemCost" type="number"></div>
 <div class="field"><label>سعر البيع (للوحدة الصغرى)</label><input id="itemPrice" type="number"></div>
+<div class="field"><label>أدنى سعر بيع (تنبيه في فاتورة المبيعات)</label><input id="itemMinPrice" type="number" min="0" step="any" placeholder="اختياري"></div>
 <div class="field"><label>متوسط التكلفة الحالي</label><input id="itemAvgPrice" type="number" disabled placeholder="يُحسب تلقائياً (متوسط مرجّح)"></div>
 <div class="field"><label>آخر سعر شراء</label><input id="itemLastPurchase" type="number" disabled placeholder="يُحسب تلقائياً من فواتير الشراء"></div>
 <div class="field" style="display:none"><label>قوائم الأسعار (قريباً)</label><input id="itemPriceLists" disabled placeholder="سيُفعَّل في مرحلة لاحقة"></div>
@@ -3070,6 +3071,10 @@ html[dir="ltr"] .brand-center{direction:ltr;}
         <div class="field"><label>مركز التكلفة</label><select id="siCostCenter"><option value="">— بدون —</option></select></div>
         <div class="field"><label>المستودع (يُخصَم منه المخزون)</label><select id="siWarehouse"><option value="">— بدون تحديد —</option></select></div>
       </div>
+      <div class="frow two" id="siV101Row">
+        <div class="field"><label>رقم الفاتورة (اتركه فارغاً للترقيم التلقائي)</label><input id="siManualNo" maxlength="30" placeholder="تلقائي" autocomplete="off"></div>
+        <div class="field"><label>حالات خاصة</label><div id="siCases" class="si-cases"></div></div>
+      </div>
       <div id="siTaxInfo" class="hint" style="margin:0 0 8px"></div>
       <div class="frow two" id="siTaxRow" style="display:none">
         <div class="field"><label>نوع الضريبة</label><select id="siTaxType" onchange="recalcSiTotals()"><option value="">— بدون ضريبة —</option></select></div>
@@ -3088,6 +3093,7 @@ html[dir="ltr"] .brand-center{direction:ltr;}
         <button class="add-line-btn" id="siAddLineBtn" onclick="addSiLine()">+ إضافة سطر</button>
       </div>
       <div id="siDeliveryLinesWrap" style="display:none"></div>
+      <div class="field" style="margin-top:10px"><label>ملاحظات الفاتورة</label><textarea id="siNotes" rows="2" style="width:100%" placeholder="تُنسخ تلقائياً من عرض السعر / أمر البيع / إذن التسليم"></textarea></div>
       <div class="totals-box">
         <div class="row"><span>الصافي قبل الضريبة</span><span id="siSubtotal">0.00</span></div>
         <div class="row"><span id="siTaxLabel">الضريبة</span><span id="siTaxAmount">0.00</span></div>
@@ -4123,7 +4129,7 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="i18n.js?v=20260806"></script>
 <script src="list_bar.js?v=20261330"></script>
-<script src="script.js?v=20261331"></script>
+<script src="script.js?v=20261332"></script>
 <script src="users_roles.js?v=20260806"></script>
 <script>
 
@@ -8053,10 +8059,11 @@ body.vertical-layout #dinvFormBox{margin-top:6px}
 <script src="sales_ext.js?v=20261330"></script>
 <script src="customers_ext.js?v=20261325"></script>
 <script src="company_ext.js?v=20261326"></script>
-<script src="sales_list_bar.js?v=20261330"></script>
+<script src="sales_list_bar.js?v=20261332"></script>
 <script src="sales_view_page.js?v=20261331"></script>
-<script src="sales_settings_ui.js?v=20261331"></script>
-<script src="sales_edit.js?v=20261331"></script>
+<script src="sales_settings_ui.js?v=20261332"></script>
+<script src="sales_edit.js?v=20261332"></script>
+<script src="sales_v101.js?v=20261332"></script>
 <script src="print_engine.js?v=20261330"></script>
 <script src="print_designer.js?v=20261328"></script>
 <script src="purchase_settings_ui.js?v=20261321"></script>

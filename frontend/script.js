@@ -2883,6 +2883,7 @@ async function submitItem(){
       default_warehouse_id: whVal ? parseInt(whVal) : null,
       default_location_id: locVal ? parseInt(locVal) : null,
       unit, default_cost, price: sale_price, reorder_level: reorder_point,
+      min_price: (document.getElementById('itemMinPrice')?.value||'')===''?null:(parseFloat(document.getElementById('itemMinPrice').value)||0),
     };
     let saved;
     if(editCode){
@@ -2953,6 +2954,7 @@ function editItem(code){
   document.getElementById('itemUnit').value=editUnitTemplate ? String(editUnitTemplate.id||editUnitTemplate.name||editUnitTemplate.base) : (it.unit||'');
   document.getElementById('itemCost').value=it.default_cost||0;
   document.getElementById('itemPrice').value=it.price||0;
+  { const mp=document.getElementById('itemMinPrice'); if(mp) mp.value=(it.min_price==null?'':it.min_price); }
   document.getElementById('itemOpenQty').value=it.qty||0;
   document.getElementById('itemOpenQty').disabled=true; // الكمية الافتتاحية لا تُعدَّل بعد أول حفظ — تُصحَّح عبر حركات مخزون
   document.getElementById('itemReorder').value=it.reorder_level||0;
@@ -6367,6 +6369,9 @@ async function submitSalesInvoice(){
     await api(_editing?'PUT':'POST', _editing?('/api/sales-invoices/'+encodeURIComponent(_editing)):'/api/sales-invoices',{
       inv_date, customer_code, customer_ref_number, delivery_number, payment_terms_days, cost_center_code,
       warehouse_id, tax_type_code, tax_calc_method,
+      inv_number: _editing ? undefined : ((document.getElementById('siManualNo')?.value||'').trim()||null),
+      special_cases: (window.SalesV101 ? SalesV101.cases() : []),
+      notes: (document.getElementById('siNotes')?.value||'').trim()||null,
       lines: delivery_number ? [] : valid.map(l=>{
         // المخزون والقيود بالوحدة الأساسية: الكمية × المعامل، والسعر ÷ المعامل
         const it=(items||[]).find(i=>i.code===l.itemCode);
@@ -6406,7 +6411,7 @@ function renderSalesInvoices(){
   body.innerHTML=data.map(inv=>{
     const cust=(customers||[]).find(c=>c.code===inv.customer_code);
     return `<tr>
-      <td><a href="#/sales_invoice_view/${encodeURIComponent(inv.inv_number)}" target="_blank" rel="noopener" class="pinv-num-link" title="فتح الفاتورة في تبويب جديد" onclick="event.stopPropagation()">${siEsc(inv.inv_number)}</a></td>
+      <td><a href="#/sales_invoice_view/${encodeURIComponent(inv.inv_number)}" target="_blank" rel="noopener" class="pinv-num-link" title="فتح الفاتورة في تبويب جديد" onclick="event.stopPropagation()">${siEsc(inv.inv_number)}</a>${(inv.special_cases||[]).map(c=>'<span class="si-badge">'+siEsc(c)+'</span>').join('')}</td>
       <td>${siEsc(inv.inv_date)}</td>
       <td>${siEsc(cust?cust.name:inv.customer_code)}</td>
       <td>${fmt(inv.total)}${(inv.tax_amount && Number(inv.tax_amount)>0)?`<div style="font-size:10.5px;color:#0b67c2;margin-top:2px">شامل ضريبة ${fmt(inv.tax_amount)}</div>`:''}</td>
@@ -8424,6 +8429,7 @@ window.openSubModule=openSubModule;
       unit: baseUnit,
       default_cost: num('itemCost'),
       price: num('itemPrice'),
+      min_price: (document.getElementById('itemMinPrice')?.value||'')===''?null:num('itemMinPrice'),
       reorder_level: num('itemReorder'),
     };
     try{

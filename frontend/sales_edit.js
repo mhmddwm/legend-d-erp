@@ -48,6 +48,7 @@
       if (!siLines.length) addSiLine(); else renderSiLines();
     }
     banner(true, num);
+    if (window.SalesV101) SalesV101.fillForEdit(inv);
     try { recalcSiTotals(); } catch (e) { }
     var box = $('siNewFormBox'); if (box && box.scrollIntoView) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }

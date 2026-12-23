@@ -256,7 +256,9 @@ def put_print_templates(payload: dict, db: Session = Depends(get_db), user=Depen
 
 # ================= إعدادات المبيعات =================
 SS_KEY = "sales_settings"
-SS_DEFAULTS = {"defaultTaxType": "", "taxCalcMethod": "exclusive", "confirmExempt": True}
+SS_DEFAULTS = {"defaultTaxType": "", "taxCalcMethod": "exclusive", "confirmExempt": True,
+               "roundMode": "none", "roundStep": 0.05,
+               "specialCases": ["عميل مميز", "بيع بخسارة", "عينة / هدية", "تحت المراجعة", "طلب خاص"]}
 
 
 def _ss_get(db: Session):
@@ -296,12 +298,31 @@ def put_sales_settings(payload: SettingsIn, db: Session = Depends(get_db),
         new["taxCalcMethod"] = inc["taxCalcMethod"]
     if "confirmExempt" in inc:
         new["confirmExempt"] = bool(inc["confirmExempt"])
+    if "roundMode" in inc:
+        if inc["roundMode"] not in ("none", "nearest", "up", "down"):
+            raise HTTPException(400, "نمط التقريب غير صحيح")
+        new["roundMode"] = inc["roundMode"]
+    if "roundStep" in inc:
+        try:
+            st = float(inc["roundStep"])
+        except Exception:
+            st = 0
+        if st not in (0.01, 0.05, 0.1, 0.25, 0.5, 1.0):
+            raise HTTPException(400, "خطوة التقريب غير مدعومة")
+        new["roundStep"] = st
+    if "specialCases" in inc:
+        lst = []
+        for x in (inc["specialCases"] or []):
+            x = str(x).strip()[:30]
+            if x and x not in lst:
+                lst.append(x)
+        new["specialCases"] = lst[:30]
     who = getattr(user, "full_name", None) or getattr(user, "username", None) or "مستخدم النظام"
     if row:
         row.value = json.dumps(new, ensure_ascii=False); row.updated_by = who
     else:
         db.add(AppSetting(key=SS_KEY, value=json.dumps(new, ensure_ascii=False), updated_by=who))
-    labels = {"defaultTaxType": "نوع الضريبة الافتراضي", "taxCalcMethod": "طريقة الاحتساب", "confirmExempt": "تأكيد البنود المعفاة"}
+    labels = {"defaultTaxType": "نوع الضريبة الافتراضي", "taxCalcMethod": "طريقة الاحتساب", "confirmExempt": "تأكيد البنود المعفاة", "roundMode": "نمط التقريب", "roundStep": "خطوة التقريب", "specialCases": "الحالات الخاصة"}
     ch = [k for k in new if new[k] != before.get(k)]
     if ch:
         db.add(AuditLog(entity_type="sales_settings", entity_id="all", action="update", actor=who,

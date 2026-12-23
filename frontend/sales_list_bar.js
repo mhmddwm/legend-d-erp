@@ -26,6 +26,8 @@
     else if ((m = new RegExp('\\s(?:اكثر من|اكثر|اعلي من|اعلي|فوق|يزيد عن|اكبر من)\\s*' + NUM).exec(t))) { t = t.replace(m[0], ' '); var v1 = numOf(m[1], m[2]); if (v1 != null) am(v1, null, 'أكثر من ' + v1); }
     else if ((m = new RegExp('\\s(?:اقل من|اقل|دون|تحت|اصغر من)\\s*' + NUM).exec(t))) { t = t.replace(m[0], ' '); var v2 = numOf(m[1], m[2]); if (v2 != null) am(null, v2, 'أقل من ' + v2); }
     else if ((m = new RegExp('\\s(?:بقيمه|بمبلغ|مبلغ|قيمتها|قيمه)\\s*' + NUM).exec(t))) { t = t.replace(m[0], ' '); var v3 = numOf(m[1], m[2]); if (v3 != null) am(v3, v3, 'يساوي ' + v3); }
+    t = (' ' + t + ' ').replace(/\s(?:حال[ةه]|حالات)\s(?=\S)/g, ' ');
+    ((window.SalesSettings && SalesSettings.get().specialCases) || []).forEach(function (cs) { var nc = ' ' + N(cs) + ' '; if (!set.x_case && (' ' + t + ' ').indexOf(nc) >= 0) { set.x_case = cs; t = (' ' + t + ' ').replace(nc, ' '); note('حالة خاصة: ' + cs, ['x_case']); } });
     // العميل
     var words = function () { return t.split(/\s+/).filter(Boolean); }, W = words().map(function (w) { return w.replace(R(/^ال/), ''); });
     var trig = R(/(?:عميل|للعميل|العملاء|عند|لدي|لدى|من شركه|من مؤسسه|شركه|مؤسسه)/).test(orig), best = null, bestScore = 0, tie = false, bestToks = [], tokCount = {}, itemWords = {};
@@ -73,6 +75,7 @@
       ],
       extras: [
         { key: 'tax', label: 'الضريبة', type: 'select', get: function (d) { return Number(d.tax_amount) > 0 ? 'with' : 'none'; }, options: function () { return [['with', 'مع ضريبة'], ['none', 'بدون ضريبة']]; } },
+        { key: 'case', label: 'حالة خاصة', type: 'select', get: function (d) { return (d.special_cases || []).join('|'); }, match: function (d, v) { return (d.special_cases || []).indexOf(v) >= 0; }, options: function (data) { var s = {}; ((window.SalesSettings && SalesSettings.get().specialCases) || []).forEach(function (x) { s[x] = 1; }); data.forEach(function (d) { (d.special_cases || []).forEach(function (x) { s[x] = 1; }); }); return Object.keys(s).map(function (u) { return [u, u]; }); } },
         { key: 'src', label: 'المصدر', type: 'select', get: function (d) { return d.delivery_number ? 'delivery' : 'direct'; }, options: function () { return [['direct', 'فاتورة مباشرة'], ['delivery', 'من إذن تسليم']]; } },
         { key: 'cc', label: 'مركز التكلفة', type: 'select', get: function (d) { return d.cost_center_code || ''; }, options: function (data) { return Array.from(new Set(data.map(function (d) { return d.cost_center_code; }).filter(Boolean))).sort().map(function (u) { return [u, u]; }); } },
         { key: 'duedate', label: 'تاريخ الاستحقاق', type: 'daterange', get: function (d) { return d.due_date; } },
@@ -82,7 +85,7 @@
       ],
       summary: function (out) {
         var f = function (n) { return fmt(n); }, act = out.filter(function (d) { return d.status !== 'cancelled'; }), s = function (k) { return act.reduce(function (a, d) { return a + Number(d[k] || 0); }, 0); };
-        return '<span>📄 <b>' + out.length + '</b> فاتورة</span><span>الإجمالي <b>' + f(s('total')) + '</b></span><span>الضريبة <b>' + f(s('tax_amount')) + '</b></span><span>الربح التقديري <b>' + f(s('subtotal') - s('cogs_total')) + '</b></span>';
+        return '<span>📄 <b>' + out.length + '</b> فاتورة</span><span>الإجمالي <b>' + f(s('total')) + '</b></span><span>الضريبة <b>' + f(s('tax_amount')) + '</b></span>' + (out.some(function (d) { return d.profit_visible; }) ? '<span>الربح التقديري <b>' + f(s('subtotal') - s('cogs_total')) + '</b></span>' : '');
       }
     });
   }
