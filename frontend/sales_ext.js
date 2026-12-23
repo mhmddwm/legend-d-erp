@@ -112,32 +112,8 @@
     return company;
   }
   function companyForm(done, why) {
-    css();
-    getCompany(true).then(function (c) {
-      var old = $('seCompany'); if (old) old.remove();
-      var ov = document.createElement('div'); ov.className = 'se-ov'; ov.id = 'seCompany';
-      ov.innerHTML = '<div class="se-box"><div class="se-hd"><h3>🏢 بيانات المنشأة (للفاتورة المطبوعة ورمز QR)</h3><button type="button" id="seKX">✕</button></div><div class="se-bd">' +
-        (why ? '<div class="se-note">' + esc(why) + '</div>' : '') +
-        '<label>اسم المنشأة (كما في السجل التجاري / شهادة الضريبة) *</label><input id="seKName" value="' + esc(c.name_ar) + '">' +
-        '<label>الرقم الضريبي (15 رقماً يبدأ وينتهي بـ 3) *</label><input id="seKVat" inputmode="numeric" maxlength="15" value="' + esc(c.vat_number) + '" placeholder="3XXXXXXXXXXXXX3">' +
-        '<div class="se-g2"><div><label>السجل التجاري</label><input id="seKCr" value="' + esc(c.cr_number) + '"></div><div><label>الهاتف</label><input id="seKPhone" value="' + esc(c.phone) + '"></div></div>' +
-        '<label>العنوان (الشارع / الحي)</label><input id="seKAddr" value="' + esc(c.address) + '">' +
-        '<div class="se-g2"><div><label>المدينة</label><input id="seKCity" value="' + esc(c.city) + '"></div><div><label>الرمز البريدي</label><input id="seKPost" value="' + esc(c.postal_code) + '"></div></div>' +
-        '<div class="se-err" id="seKErr"></div><div class="se-ft"><button type="button" class="btn" id="seKSave">💾 حفظ</button><button type="button" class="btn secondary" id="seKCancel">إلغاء</button></div></div></div>';
-      document.body.appendChild(ov);
-      var close = function () { ov.remove(); };
-      $('seKX').onclick = $('seKCancel').onclick = close;
-      $('seKSave').onclick = async function () {
-        var er = $('seKErr'); er.textContent = '';
-        var vat = $('seKVat').value.replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); }).trim();
-        if (!$('seKName').value.trim()) { er.textContent = 'اسم المنشأة إجباري'; return; }
-        if (!/^3\d{13}3$/.test(vat)) { er.textContent = 'الرقم الضريبي يجب أن يكون 15 رقماً يبدأ بالرقم 3 وينتهي بالرقم 3'; return; }
-        try {
-          company = await api('PUT', '/api/app-settings/company', { settings: { name_ar: $('seKName').value, vat_number: vat, cr_number: $('seKCr').value, phone: $('seKPhone').value, address: $('seKAddr').value, city: $('seKCity').value, postal_code: $('seKPost').value } });
-          close(); if (done) done(company);
-        } catch (e) { er.textContent = e && e.message || String(e); }
-      };
-    });
+    if (why) { try { alert(why); } catch (e) { } }
+    if (window.CompanyProfile) window.CompanyProfile.open();       // شاشة «معلومات الحساب» هي المصدر الرسمي لبيانات المنشأة
   }
 
   /* ================= ZATCA TLV / QR (المرحلة الأولى) ================= */
@@ -184,7 +160,7 @@
     if (!inv) { alert('تعذّر العثور على الفاتورة'); return; }
     var co = await getCompany(true);
     if (!co.name_ar || !co.vat_number) {
-      companyForm(function () { printInvoice(invNumber); }, 'لطباعة فاتورة مطابقة لمتطلبات هيئة الزكاة والضريبة والجمارك أدخل اسم المنشأة والرقم الضريبي أولاً (تُحفظ مرة واحدة).');
+      companyForm(null, 'لطباعة فاتورة مطابقة لمتطلبات هيئة الزكاة والضريبة والجمارك أدخل اسم المنشأة والرقم الضريبي في «الإعدادات العامة ← معلومات الحساب» ثم أعد الطباعة.');
       return;
     }
     var w = window.open('', '_blank');
@@ -194,7 +170,7 @@
 
   function buildPrintHtml(inv, co) {
     var cust = (customers || []).find(function (c) { return c.code === inv.customer_code; });
-    var cl = computeLines(inv), hasTax = Number(inv.tax_amount) > 0;
+    var CP = window.CompanyProfile; var cl = computeLines(inv), hasTax = Number(inv.tax_amount) > 0;
     var b64 = zatcaBase64(co.name_ar, co.vat_number, invTimestamp(inv), r2(inv.total).toFixed(2), r2(inv.tax_amount).toFixed(2));
     var qr = qrSvg(b64, 170);
     var rows = cl.rows.map(function (x, i) {
@@ -205,7 +181,7 @@
     }).join('');
     var title = hasTax ? ((cust && cust.customer_type === 'commercial') ? 'فاتورة ضريبية' : 'فاتورة ضريبية مبسطة') : 'فاتورة مبيعات';
     var tsShow = String(inv.inv_date || '') + (inv.created_at ? ' ' + new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(inv.created_at) ? inv.created_at : inv.created_at + 'Z').toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }) : '');
-    return '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>' + esc(title) + ' ' + esc(inv.inv_number) + '</title><style>' +
+    return '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>' + CP.PRINT_CSS + '</style><title>' + esc(title) + ' ' + esc(inv.inv_number) + '</title><style>' +
       '*{box-sizing:border-box}body{font-family:Tahoma,Arial,sans-serif;margin:0;background:#eef1f5;color:#111;font-size:13px}' +
       '.bar{position:sticky;top:0;background:#0f2744;padding:10px 16px;display:flex;gap:10px}.bar button{background:#1565c0;color:#fff;border:0;border-radius:8px;padding:8px 18px;font:inherit;cursor:pointer;font-weight:700}' +
       '.page{width:210mm;min-height:297mm;margin:14px auto;background:#fff;padding:14mm 13mm;position:relative}' +
@@ -220,10 +196,7 @@
       '@media print{body{background:#fff}.bar{display:none}.page{margin:0;box-shadow:none;width:auto;min-height:0;padding:8mm}@page{size:A4;margin:8mm}}' +
       '</style></head><body><div class="bar"><button onclick="window.print()">🖨️ طباعة / حفظ PDF</button></div><div class="page">' +
       (inv.status === 'cancelled' ? '<div class="wm">ملغاة</div>' : '') +
-      '<div class="hd"><div class="co"><h1>' + esc(co.name_ar) + '</h1>' + (co.name_en ? '<div>' + esc(co.name_en) + '</div>' : '') +
-      '<div>الرقم الضريبي: <b>' + esc(co.vat_number) + '</b>' + (co.cr_number ? ' &nbsp;|&nbsp; السجل التجاري: ' + esc(co.cr_number) : '') + '</div>' +
-      ((co.address || co.city) ? '<div>' + esc([co.address, co.city, co.postal_code].filter(Boolean).join('، ')) + '</div>' : '') + (co.phone ? '<div>هاتف: <span dir="ltr">' + esc(co.phone) + '</span></div>' : '') + '</div>' +
-      '<div class="tt"><h2>' + esc(title) + '</h2><div class="en">' + (hasTax ? ((cust && cust.customer_type === 'commercial') ? 'Tax Invoice' : 'Simplified Tax Invoice') : 'Sales Invoice') + '</div></div></div>' +
+      CP.printHeaderHtml(co, title, (hasTax ? ((cust && cust.customer_type === 'commercial') ? 'Tax Invoice' : 'Simplified Tax Invoice') : 'Sales Invoice')) +
       '<div class="meta"><div><b>رقم الفاتورة:</b>' + esc(inv.inv_number) + '</div><div><b>التاريخ والوقت:</b>' + esc(tsShow) + '</div>' +
       '<div><b>العميل:</b>' + esc(cust ? cust.name : inv.customer_code) + '</div>' + (cust && cust.vat_number ? '<div><b>الرقم الضريبي للعميل:</b>' + esc(cust.vat_number) + '</div>' : '') + (cust && (cust.street || cust.city) ? '<div><b>عنوان العميل:</b>' + esc([cust.building_no, cust.street, cust.district, cust.city, cust.postal_code].filter(Boolean).join('، ')) + '</div>' : '') + '<div><b>تاريخ الاستحقاق:</b>' + esc(inv.due_date || inv.inv_date) + '</div>' +
       (inv.customer_ref_number ? '<div><b>مرجع العميل:</b>' + esc(inv.customer_ref_number) + '</div>' : '') + '</div>' +
@@ -231,7 +204,7 @@
       '<div class="bot"><div class="qr">' + (inv.status === 'cancelled' ? '' : qr + '<small>رمز QR — هيئة الزكاة والضريبة والجمارك</small>') + '</div>' +
       '<div class="tot">' + (hasTax ? '<div><span>الإجمالي بدون ضريبة</span><b>' + money(inv.subtotal) + '</b></div><div><span>ضريبة القيمة المضافة</span><b>' + money(inv.tax_amount) + '</b></div>' : '') +
       '<div class="g"><span>' + (hasTax ? 'إجمالي الفاتورة شامل الضريبة' : 'إجمالي الفاتورة') + '</span><b>' + money(inv.total) + ' ر.س</b></div></div></div>' +
-      '<div class="foot">' + esc(co.name_ar) + ' — الرقم الضريبي ' + esc(co.vat_number) + ' — شكراً لتعاملكم معنا</div></div></body></html>';
+      CP.printFooterHtml(co) + (co.invoice_footer ? '' : '<div class="foot">' + esc(co.name_ar) + ' — الرقم الضريبي ' + esc(co.vat_number) + ' — شكراً لتعاملكم معنا</div>') + '</div></body></html>';
   }
 
   /* ================= المسودات ================= */
@@ -429,7 +402,7 @@
     var act = document.querySelector('#panel-sales_invoices .po-actions');
     if (act && !$('siDraftsTop')) {
       var b1 = document.createElement('button'); b1.className = 'btn secondary'; b1.id = 'siDraftsTop'; b1.innerHTML = '📂 المسودات<span class="si-draftcount"></span>'; b1.onclick = listDrafts;
-      var b2 = document.createElement('button'); b2.className = 'btn secondary'; b2.id = 'siCompanyBtn'; b2.textContent = '🏢 بيانات المنشأة'; b2.title = 'اسم المنشأة والرقم الضريبي للفاتورة المطبوعة ورمز QR'; b2.onclick = function () { companyForm(); };
+      var b2 = document.createElement('button'); b2.className = 'btn secondary'; b2.id = 'siCompanyBtn'; b2.textContent = '🏢 بيانات المنشأة'; b2.title = 'تعديل بيانات المنشأة الرسمية (معلومات الحساب)'; b2.onclick = function () { companyForm(); };
       act.insertBefore(b1, act.firstChild); act.insertBefore(b2, act.firstChild);
     }
     updCount();

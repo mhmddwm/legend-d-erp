@@ -52,7 +52,9 @@ def put_purchase_settings(payload: SettingsIn, db: Session = Depends(get_db),
     changed = {k: [before[k], merged[k]] for k in merged if before.get(k) != merged[k]}
     if changed:
         db.add(AuditLog(entity_type="purchase_settings", entity_id="purchase", action="update", actor=who,
-                        details=json.dumps(changed, ensure_ascii=False)[:2000]))
+                        details=json.dumps({"summary": "تعديل بيانات المنشأة: " + "، ".join(_CO_LABELS.get(k, k) for k in changed),
+                                            "before": {k: v[0] for k, v in changed.items()}, "after": {k: v[1] for k, v in changed.items()}},
+                                           ensure_ascii=False)[:3500]))
     db.commit()
     return {"settings": merged, "changed": list(changed.keys())}
 
@@ -89,7 +91,16 @@ def put_purchase_fields(payload: FieldsIn, db: Session = Depends(get_db),
 
 # ---------------- بيانات المنشأة (للفاتورة المطبوعة ورمز QR الزكاة والضريبة) ----------------
 COMPANY_KEY = "company_profile"
-COMPANY_FIELDS = ["name_ar", "name_en", "vat_number", "cr_number", "address", "city", "postal_code", "phone", "email"]
+COMPANY_FIELDS = ["name_ar", "name_en", "activity", "vat_number", "cr_number", "address", "building_no", "street", "additional_no",
+                  "district", "city", "postal_code", "short_address", "phone", "mobile", "email", "website",
+                  "bank_name", "bank_account_name", "iban", "invoice_footer", "invoice_terms"]
+_CO_LABELS = {"name_ar": "الاسم", "name_en": "الاسم الإنجليزي", "activity": "النشاط", "vat_number": "الرقم الضريبي", "cr_number": "السجل التجاري",
+              "building_no": "رقم المبنى", "street": "الشارع", "additional_no": "الرقم الفرعي", "district": "الحي", "city": "المدينة",
+              "postal_code": "الرمز البريدي", "short_address": "العنوان المختصر", "phone": "الهاتف", "mobile": "الجوال", "email": "البريد",
+              "website": "الموقع", "bank_name": "البنك", "bank_account_name": "اسم الحساب", "iban": "الآيبان", "invoice_footer": "تذييل الفاتورة",
+              "invoice_terms": "الشروط والأحكام", "logo": "الشعار", "address": "العنوان"}
+COMPANY_LONG = {"invoice_footer": 300, "invoice_terms": 1500}
+COMPANY_LOGO_MAX = 450_000   # حرف base64 (~330KB صورة)
 
 
 def _vat_ok(v: str) -> bool:
@@ -97,8 +108,7 @@ def _vat_ok(v: str) -> bool:
     return len(v) == 15 and v.isdigit() and v[0] == "3" and v[-1] == "3"
 
 
-@router.get("/company")
-def get_company(db: Session = Depends(get_db)):
+def _company_load(db) -> dict:
     row = db.query(AppSetting).filter(AppSetting.key == COMPANY_KEY).first()
     data = {}
     if row and row.value:
@@ -106,32 +116,71 @@ def get_company(db: Session = Depends(get_db)):
             data = json.loads(row.value)
         except ValueError:
             data = {}
-    return {k: data.get(k, "") for k in COMPANY_FIELDS}
+    return data
+
+
+@router.get("/company")
+def get_company(db: Session = Depends(get_db)):
+    data = _company_load(db)
+    out = {k: data.get(k, "") for k in COMPANY_FIELDS}
+    out["logo"] = data.get("logo", "")
+    return out
 
 
 @router.put("/company")
 def put_company(payload: SettingsIn, db: Session = Depends(get_db), user=Depends(require_permission("sales", "approve"))):
+    """يدمج الحقول المرسلة فقط مع المحفوظ (فالإرسال الجزئي لا يمسح بقية البيانات)."""
+    import re
     from fastapi import HTTPException
-    clean = {k: str(payload.settings.get(k) or "").strip()[:200] for k in COMPANY_FIELDS}
+    before = _company_load(db)
+    clean = {k: before.get(k, "") for k in COMPANY_FIELDS}
+    tr = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+    for k in COMPANY_FIELDS:
+        if k in payload.settings:
+            v = str(payload.settings.get(k) or "").strip()[:COMPANY_LONG.get(k, 200)]
+            if k in ("vat_number", "cr_number", "building_no", "additional_no", "postal_code", "phone", "mobile", "iban"):
+                v = v.translate(tr).replace(" ", "")
+            if k in ("short_address", "iban"):
+                v = v.upper()
+            clean[k] = v
     if clean["vat_number"] and not _vat_ok(clean["vat_number"]):
         raise HTTPException(400, "الرقم الضريبي غير صحيح — يجب أن يكون 15 رقماً يبدأ بالرقم 3 وينتهي بالرقم 3")
     if not clean["name_ar"]:
         raise HTTPException(400, "اسم المنشأة إجباري")
+    if clean["postal_code"] and not re.fullmatch(r"\d{5}", clean["postal_code"]):
+        raise HTTPException(400, "الرمز البريدي يجب أن يكون 5 أرقام")
+    for k, lbl in (("building_no", "رقم المبنى"), ("additional_no", "الرقم الفرعي")):
+        if clean[k] and not re.fullmatch(r"\d{4}", clean[k]):
+            raise HTTPException(400, f"{lbl} يجب أن يكون 4 أرقام")
+    if clean["short_address"] and not re.fullmatch(r"[A-Z]{4}\d{4}", clean["short_address"]):
+        raise HTTPException(400, "العنوان المختصر: 4 أحرف إنجليزية ثم 4 أرقام (مثال RRRD2929)")
+    if clean["iban"] and not re.fullmatch(r"SA\d{22}", clean["iban"]):
+        raise HTTPException(400, "رقم الآيبان السعودي: SA يتبعها 22 رقماً")
+    if clean["email"] and "@" not in clean["email"]:
+        raise HTTPException(400, "البريد الإلكتروني غير صحيح")
+    logo = before.get("logo", "")
+    if "logo" in payload.settings:
+        lg = str(payload.settings.get("logo") or "")
+        if lg and not re.match(r"^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$", lg):
+            raise HTTPException(400, "الشعار يجب أن يكون صورة PNG أو JPG أو WEBP")
+        if len(lg) > COMPANY_LOGO_MAX:
+            raise HTTPException(400, "حجم الشعار كبير — الحد الأقصى حوالي 300 كيلوبايت")
+        logo = lg
+    clean["logo"] = logo
     who = getattr(user, "full_name", None) or getattr(user, "username", None) or "مستخدم النظام"
     row = db.query(AppSetting).filter(AppSetting.key == COMPANY_KEY).first()
-    before = {}
     if row:
-        try:
-            before = json.loads(row.value or "{}")
-        except ValueError:
-            before = {}
         row.value = json.dumps(clean, ensure_ascii=False)
         row.updated_by = who
     else:
         db.add(AppSetting(key=COMPANY_KEY, value=json.dumps(clean, ensure_ascii=False), updated_by=who))
-    changed = {k: [before.get(k, ""), clean[k]] for k in clean if before.get(k, "") != clean[k]}
+    changed = {k: [before.get(k, ""), clean[k]] for k in clean if k != "logo" and before.get(k, "") != clean[k]}
+    if before.get("logo", "") != logo:
+        changed["logo"] = ["[شعار]" if before.get("logo") else "", "[شعار جديد]" if logo else "[محذوف]"]
     if changed:
         db.add(AuditLog(entity_type="company_profile", entity_id="company", action="update", actor=who,
-                        details=json.dumps(changed, ensure_ascii=False)[:2000]))
+                        details=json.dumps({"summary": "تعديل بيانات المنشأة: " + "، ".join(_CO_LABELS.get(k, k) for k in changed),
+                                            "before": {k: v[0] for k, v in changed.items()}, "after": {k: v[1] for k, v in changed.items()}},
+                                           ensure_ascii=False)[:3500]))
     db.commit()
     return clean

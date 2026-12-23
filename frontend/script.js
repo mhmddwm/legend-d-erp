@@ -3580,12 +3580,35 @@ function pinvMetaLine(inv){
     if(m.length) has=`<div style="font-size:11px;color:#1d4a85;margin-top:2px">🔎 ${m.join(' · ')}</div>`;}
   return (parts.length?`<div style="font-size:10.5px;color:#7a8699;margin-top:2px">${parts.join(' · ')}</div>`:'')+has;
 }
-function pinvPayChip(inv){
-  if(!inv||inv.status==='cancelled'||!inv.pay_status) return '';
-  const p=PINV_PAY[inv.pay_status]; let h=p?pinvChip(p[0]+((inv.pay_status==='partial'||inv.pay_status==='unpaid')&&Number(inv.balance_due)>0?' — متبقي '+fmt(inv.balance_due):''),p[1]):'';
-  if(inv.is_overdue) h+=' '+pinvChip('⏰ متأخرة','#b3261e');
-  return '<div>'+h+'</div>';
+// عمر التأخير بالأيام (موجب = متأخرة، سالب = لم تستحق بعد) للفواتير المفتوحة فقط
+function pinvAgeDays(inv){
+  if(!inv||!inv.due_date||inv.status==='cancelled'||!(inv.pay_status==='unpaid'||inv.pay_status==='partial')) return null;
+  const t=new Date(); const today=Date.UTC(t.getFullYear(),t.getMonth(),t.getDate());
+  const p=String(inv.due_date).slice(0,10).split('-').map(Number); if(p.length<3||!p[0]) return null;
+  return Math.round((today-Date.UTC(p[0],p[1]-1,p[2]))/86400000);
 }
+function pinvAgeBucket(d){return d==null?'':d<=0?(d>=-7?'soon':'notdue'):d<=30?'b1':d<=60?'b2':d<=90?'b3':'b4';}
+window.pinvAgeDays=pinvAgeDays; window.pinvAgeBucket=pinvAgeBucket;
+const PINV_AGE_COL={b1:'#b26a00',b2:'#d4560a',b3:'#c62828',b4:'#7f0000'};
+// خلية «حالة السداد» في قائمة الفواتير: شريحة واحدة نظيفة + سطر صغير للمبلغ + شريحة التقادم
+function pinvPayCell(inv){
+  if(!inv||inv.status==='cancelled') return '<span style="color:#9aa6b8">—</span>';
+  const ps=inv.pay_status; const p=PINV_PAY[ps]; if(!p) return '';
+  const net=Number(inv.total||0)-Number(inv.returned_total||0), paid=Number(inv.paid_total||0), bal=Number(inv.balance_due||0);
+  const ic={unpaid:'⭕',partial:'🌗',paid:'✅',overpaid:'➕',settled:'↩️'}[ps]||'';
+  let h=pinvChip(ic+' '+p[0],p[1]);
+  let sub='';
+  if(ps==='partial') sub='متبقي <b>'+fmt(bal)+'</b>';
+  else if(ps==='unpaid'&&bal>0.005&&paid>0.005) sub='متبقي <b>'+fmt(bal)+'</b>';
+  else if(ps==='overpaid') sub='رصيد دائن <b>'+fmt(paid-net)+'</b>';
+  if(sub) h+='<div style="font-size:10.5px;color:#64748b;margin-top:2px">'+sub+'</div>';
+  const d=pinvAgeDays(inv), b=pinvAgeBucket(d);
+  if(b==='soon') h+='<div>'+pinvChip(d===0?'⏳ تستحق اليوم':'⏳ تستحق بعد '+(-d)+' يوم','#1d4a85')+'</div>';
+  else if(PINV_AGE_COL[b]) h+='<div>'+pinvChip('⏰ متأخرة '+d+' يوم',PINV_AGE_COL[b])+'</div>';
+  return h;
+}
+window.pinvPayCell=pinvPayCell;
+function pinvPayChip(inv){return '';}   // نُقل إلى عمود «حالة السداد»
 function pinvDeliveryChip(inv){
   const d=PINV_DLV[inv&&inv.delivery_status]; return d?'<div>'+pinvChip(d[0],d[1])+'</div>':'';
 }
@@ -3612,7 +3635,8 @@ function renderInvoices(){
       <td>${pinvEsc(inv.supplier_inv_number||'-')}</td>
       <td>${fmt(inv.total)}${(inv.tax_amount && Number(inv.tax_amount)>0) ? `<div style="font-size:10.5px;color:#0b67c2;margin-top:2px">شامل ضريبة ${fmt(inv.tax_amount)}</div>` : ''}${(Number(inv.returned_total)>0) ? `<div style="font-size:10.5px;color:#b45309;margin-top:2px">↩️ مرتجع −${fmt(inv.returned_total)}</div><div style="font-size:11px;color:#15803d;font-weight:700;margin-top:1px">الصافي ${fmt(inv.net_total)}</div>` : ''}</td>
       <td>${pinvEsc(inv.due_date||'-')}</td>
-      <td>${getPinvBadge(inv)}${pinvPayChip(inv)}</td>
+      <td>${pinvPayCell(inv)}</td>
+      <td>${getPinvBadge(inv)}</td>
       ${window.PCF?PCF.listCells(inv):''}
       <td style="text-align:center" onclick="event.stopPropagation()">
         <button type="button" class="pinv-actions-btn" onclick="togglePinvActionsMenu(event,'${pinvEsc(inv.inv_number)}')" title="الإجراءات">⋮</button>
@@ -10357,6 +10381,10 @@ async function migrateSuppliersCache(){
           options:()=>[['unpaid','غير مسددة'],['partial','مسددة جزئياً'],['open','عليها رصيد (غير مسددة أو جزئية)'],['paid','تم السداد'],['overpaid','مدفوعة بزيادة'],['overdue','⏰ متأخرة السداد'],['settled','لا مستحق (مرتجعة بالكامل)'],['cancelled','ملغاة']],
           match:(d,v)=>v==='overdue'?!!d.is_overdue:(v==='open'?(d.pay_status==='unpaid'||d.pay_status==='partial'):d.pay_status===v),
           count:(data,v)=>data.filter(d=>v==='overdue'?!!d.is_overdue:(v==='open'?(d.pay_status==='unpaid'||d.pay_status==='partial'):d.pay_status===v)).length},
+        {key:'age',label:'تقادم الاستحقاق',type:'select',get:d=>pinvAgeBucket(pinvAgeDays(d)),
+          options:()=>[['soon','تستحق خلال 7 أيام'],['b1','متأخرة 1–30 يوم'],['b2','متأخرة 31–60 يوم'],['b3','متأخرة 61–90 يوم'],['b4','متأخرة أكثر من 90 يوم'],['late','كل المتأخرة']],
+          match:(d,v)=>{const b=pinvAgeBucket(pinvAgeDays(d));return v==='late'?['b1','b2','b3','b4'].includes(b):b===v;},
+          count:(data,v)=>data.filter(d=>{const b=pinvAgeBucket(pinvAgeDays(d));return v==='late'?['b1','b2','b3','b4'].includes(b):b===v;}).length},
         {key:'by',label:'المنشئ (المستخدم)',type:'select',get:d=>d.created_by||'',
           options:data=>[...new Set(data.map(d=>d.created_by).filter(Boolean))].sort().map(u=>[u,u])},
         {key:'src',label:'المصدر',type:'select',get:d=>d.source||'',
