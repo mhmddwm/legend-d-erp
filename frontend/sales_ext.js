@@ -218,8 +218,8 @@
   function updCount() { var n = allDrafts().length; document.querySelectorAll('.si-draftcount').forEach(function (e) { e.textContent = n ? ' (' + n + ')' : ''; }); }
   function custName(c) { var x = (customers || []).find(function (k) { return k.code === c; }); return x ? x.name : (c || ''); }
   function saveDraft() {
-    var lines = (siLines || []).filter(function (l) { return l.itemCode || l.free; }).map(function (l) { return { itemCode: l.itemCode, free: !!l.free, description: l.description || '', revAcc: l.revAcc || '', qty: l.qty, price: l.price, unit: l.unit, exempt: !!l.exempt }; });
-    var d = { dn: g('siDeliveryNote'), cust: g('siCustomer'), ref: g('siCustomerRef'), date: g('siDate'), terms: g('siTerms'), cc: g('siCostCenter'), wh: g('siWarehouse'), tax: g('siTaxType'), method: g('siTaxCalcMethod'), lines: lines };
+    var lines = (siLines || []).filter(function (l) { return l.itemCode || l.free; }).map(function (l) { return { itemCode: l.itemCode, free: !!l.free, description: l.description || '', revAcc: l.revAcc || '', qty: l.qty, price: l.price, unit: l.unit, exempt: !!l.exempt, dpct: l.dpct || 0, damt: l.damt || 0 }; });
+    var d = { dn: g('siDeliveryNote'), cust: g('siCustomer'), ref: g('siCustomerRef'), date: g('siDate'), terms: g('siTerms'), cc: g('siCostCenter'), wh: g('siWarehouse'), tax: g('siTaxType'), method: g('siTaxCalcMethod'), lines: lines, invd: window.SalesDisc ? SalesDisc.inv() : null };
     if (!d.cust && !lines.length) { var er = $('siErr'); if (er) er.textContent = 'لا يوجد ما يُحفظ كمسودة — اختر عميلاً أو أضف صنفاً أولاً'; return; }
     var a = allDrafts(), id = window.__siDraftId, i = id ? a.findIndex(function (x) { return x.id === id; }) : -1;
     d.id = id || ('S' + Date.now().toString(36)); d.at = Date.now();
@@ -235,7 +235,7 @@
     toggleSalesInvoiceNewForm(true);
     setv('siDeliveryNote', d.dn); setv('siCustomer', d.cust); setv('siCustomerRef', d.ref); setv('siDate', d.date); setv('siTerms', d.terms);
     setv('siCostCenter', d.cc); setv('siWarehouse', d.wh); setv('siTaxType', d.tax); setv('siTaxCalcMethod', d.method || 'exclusive');
-    if (!d.dn) { var base = (typeof lineCounter !== 'undefined') ? lineCounter : 0; siLines = (d.lines || []).map(function (l, i) { return { id: ++lineCounter, itemCode: l.itemCode, free: !!l.free, description: l.description || '', revAcc: l.revAcc || '', qty: l.qty, price: l.price, unit: l.unit, exempt: !!l.exempt }; }); if (!siLines.length) addSiLine(); else renderSiLines(); }
+    if (!d.dn) { var base = (typeof lineCounter !== 'undefined') ? lineCounter : 0; siLines = (d.lines || []).map(function (l, i) { return { id: ++lineCounter, itemCode: l.itemCode, free: !!l.free, description: l.description || '', revAcc: l.revAcc || '', qty: l.qty, price: l.price, unit: l.unit, exempt: !!l.exempt, dpct: l.dpct || 0, damt: l.damt || 0 }; }); if (window.SalesDisc && d.invd) SalesDisc.setInv(d.invd.pct, d.invd.amt); if (!siLines.length) addSiLine(); else renderSiLines(); }
     window.__siDraftId = id;
     var er = $('siErr'); if (er) er.textContent = '';
     try { recalcSiTotals(); } catch (e) { }

@@ -41,11 +41,12 @@
     else {
       siLines = (inv.lines || []).map(function (l) {
         var it = (items || []).find(function (x) { return x.id === l.item_id; }) || {};
-        if (l.description) return { id: ++lineCounter, free: true, itemCode: '', description: l.description, revAcc: l.revenue_account_code || '', qty: Number(l.qty) || 0, price: Number(l.unit_price) || 0, unit: '', exempt: !!l.tax_exempt };
-        var v = siLineView(l, it);
+        if (l.description) return { id: ++lineCounter, free: true, itemCode: '', description: l.description, revAcc: l.revenue_account_code || '', dpct: Number(l.discount_pct) || 0, damt: Number(l.discount_amount) || 0, qty: Number(l.qty) || 0, price: Number(l.list_price != null ? l.list_price : l.unit_price) || 0, unit: '', exempt: !!l.tax_exempt };
+        var v = siLineView(l.list_price != null ? Object.assign({}, l, { unit_price: l.list_price }) : l, it);
         window.__siEditOwn[it.code] = (window.__siEditOwn[it.code] || 0) + (Number(l.qty) || 0);
-        return { id: ++lineCounter, itemCode: it.code || '', qty: v.qty, price: v.price, unit: v.unit || '', exempt: !!l.tax_exempt };
+        return { id: ++lineCounter, itemCode: it.code || '', qty: v.qty, price: v.price, unit: v.unit || '', exempt: !!l.tax_exempt, dpct: Number(l.discount_pct) || 0, damt: Number(l.discount_amount) || 0 };
       });
+      if (window.SalesDisc) SalesDisc.setInv(inv.invoice_discount_pct, inv.invoice_discount_amount);
       if (!siLines.length) addSiLine(); else renderSiLines();
     }
     banner(true, num);

@@ -25,7 +25,7 @@
   function renderCases() {
     var box = $('siCases'); if (!box) return;
     var all = (settings().specialCases || []).slice(); sel.forEach(function (x) { if (all.indexOf(x) < 0) all.push(x); });
-    box.innerHTML = all.length ? all.map(function (x) { return '<button type="button" class="si-case' + (sel.indexOf(x) >= 0 ? ' on' : '') + '" data-c="' + esc(x) + '">' + esc(x) + '</button>'; }).join('') : '<small style="color:#889">عرّف الحالات من «إعدادات المبيعات»</small>';
+    box.innerHTML = all.length ? all.map(function (x) { var st = (settings().specialCaseStyles || {})[x] || {}, c = st.color || '#b45309', on = sel.indexOf(x) >= 0; return '<button type="button" class="si-case' + (on ? ' on' : '') + '" data-c="' + esc(x) + '" style="border-color:' + c + ';' + (on ? 'background:' + c + ';color:#fff' : 'color:' + c) + '">' + (st.icon ? esc(st.icon) + ' ' : '') + esc(x) + '</button>'; }).join('') : '<small style="color:#889">عرّف الحالات من «إعدادات المبيعات»</small>';
   }
   document.addEventListener('click', function (e) {
     var b = e.target.closest && e.target.closest('#siCases .si-case'); if (!b) return;
@@ -114,9 +114,10 @@
       (dn.lines || []).forEach(function (l) { lines.push({ item_id: l.item_id, qty: l.qty, unit_price: l.unit_price, unit_cost: 0, tax_exempt: false, description: l.description }); lt += l.qty * l.unit_price; });
     } else {
       ((typeof siLines!=="undefined"?siLines:[]) || []).filter(function (l) { return (l.itemCode || (l.free && l.description)) && l.qty > 0; }).forEach(function (l) {
-        if (l.free) { var ex0 = !!(l.exempt && tax); lines.push({ item_id: 0, description: l.description, revenue_account_code: l.revAcc || null, qty: l.qty, unit_price: l.price, unit_cost: 0, tax_exempt: ex0, unit_factor: 1 }); lt += l.qty * l.price; if (ex0) ex += l.qty * l.price; return; }
+        var SD = window.SalesDisc, fn = SD && SD.on() ? SD.netOf(l) : l.qty * l.price;
+        if (l.free) { var ex0 = !!(l.exempt && tax); lines.push({ item_id: 0, description: l.description, revenue_account_code: l.revAcc || null, qty: l.qty, unit_price: fn / l.qty, unit_cost: 0, tax_exempt: ex0, unit_factor: 1 }); lt += fn; if (ex0) ex += fn; return; }
         var it = (items || []).find(function (i) { return i.code === l.itemCode; }) || {}, f = (typeof getItemUnitFactor === 'function' ? getItemUnitFactor(it, l.unit) : 1) || 1, exm = !!(l.exempt && tax);
-        lines.push({ item_id: it.id, qty: l.qty * f, unit_price: l.price / f, unit_cost: 0, tax_exempt: exm, unit_name: l.unit || null, unit_factor: f }); lt += l.qty * l.price; if (exm) ex += l.qty * l.price;
+        lines.push({ item_id: it.id, qty: l.qty * f, unit_price: fn / (l.qty * f), unit_cost: 0, tax_exempt: exm, unit_name: l.unit || null, unit_factor: f }); lt += fn; if (exm) ex += fn;
       });
     }
     if (!lines.length) { err.textContent = 'أضف صنفاً واحداً على الأقل لعرض المعاينة'; return; }
@@ -124,7 +125,7 @@
     var sub = r0.subtotal + ex, tot = r0.total + ex, rt = roundTotal(tot);
     var due = new Date(($('siDate') || {}).value || Date.now()); due.setDate(due.getDate() + (parseInt(($('siTerms') || {}).value, 10) || 0));
     var inv = { inv_number: (($('siManualNo') || {}).value || '').trim() || (isEdit() ? window.__siEditing : 'معاينة'), inv_date: ($('siDate') || {}).value, customer_code: cust, customer_ref_number: ($('siCustomerRef') || {}).value || null,
-      delivery_number: dnNo || null, subtotal: sub, tax_amount: r0.tax, total: rt, status: 'posted', payment_terms_days: parseInt(($('siTerms') || {}).value, 10) || 0, notes: ($('siNotes') || {}).value || '', lines: lines, created_at: new Date().toISOString(), tax_type_code: tax || null, due_date: due.toISOString().slice(0, 10) };
+      delivery_number: dnNo || null, subtotal: sub, tax_amount: r0.tax, total: rt, status: 'posted', payment_terms_days: parseInt(($('siTerms') || {}).value, 10) || 0, notes: ($('siNotes') || {}).value || '', lines: lines, discount_total: (window.SalesDisc && SalesDisc.on() ? SalesDisc.calc().discTotal : 0), created_at: new Date().toISOString(), tax_type_code: tax || null, due_date: due.toISOString().slice(0, 10) };
     try {
       var T = PrintEngine.TYPES.sales_invoice, model = T.build(inv), co = await PrintEngine.company(), cfg; await PrintEngine.store && PrintEngine.templatesFor;
       try { await api('GET', '/api/app-settings/print-templates').then(function (x) { PrintEngine.store.templates = x.templates || []; PrintEngine.store.loaded = true; }); } catch (e) { }

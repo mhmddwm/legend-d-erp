@@ -113,7 +113,7 @@
     var box = $('siWarn'); if (!box) return; var cu = ($('siCustomer') || {}).value;
     if (!cu || ($('siNewFormBox') || {}).style && $('siNewFormBox').style.display === 'none') { box.style.display = 'none'; lastWarn = []; return; }
     var lines = [], L = (typeof siLines !== 'undefined' ? siLines : []);
-    L.forEach(function (l) { if (!l.itemCode || !(l.qty > 0)) return; var it = (items || []).find(function (i) { return i.code === l.itemCode; }), f = (it && typeof getItemUnitFactor === 'function' ? getItemUnitFactor(it, l.unit) : 1) || 1; lines.push({ item_code: l.itemCode, qty: l.qty * f, unit_price: l.price / f }); });
+    L.forEach(function (l) { if (!l.itemCode || !(l.qty > 0)) return; var it = (items || []).find(function (i) { return i.code === l.itemCode; }), f = (it && typeof getItemUnitFactor === 'function' ? getItemUnitFactor(it, l.unit) : 1) || 1; lines.push({ item_code: l.itemCode, qty: l.qty * f, unit_price: (window.SalesDisc && SalesDisc.on() ? SalesDisc.netOf(l) / (l.qty || 1) : l.price) / f }); });
     var total = Number(String(($('siTotal') || {}).textContent).replace(/[^\d.\-]/g, '')) || 0;
     try {
       var r = await api('POST', '/api/sales-smart/check', { customer_code: cu, inv_date: ($('siDate') || {}).value || null, total: total, editing: window.__siEditing || null, lines: lines });

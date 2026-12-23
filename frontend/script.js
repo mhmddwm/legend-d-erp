@@ -6354,17 +6354,18 @@ function recalcSiTotals(){
     const dn=(deliveryNotes||[]).find(x=>x.dn_number===dnNumber);
     linesTotal = dn ? (dn.lines||[]).reduce((s,l)=>s+Number(l.qty)*Number(l.unit_price),0) : 0;
   }else{
-    linesTotal = siLines.reduce((s,l)=>s+l.qty*l.price,0);
+    linesTotal = window.SalesDisc ? SalesDisc.calc().total : siLines.reduce((s,l)=>s+l.qty*l.price,0);
   }
   const taxTypeCode=document.getElementById('siTaxType')?.value||'';
   const calcMethod=document.getElementById('siTaxCalcMethod')?.value||'exclusive';
-  const exemptTotal = (!dnNumber && taxTypeCode) ? siLines.reduce((s,l)=>s+(l.exempt?l.qty*l.price:0),0) : 0;
+  const exemptTotal = (!dnNumber && taxTypeCode) ? (window.SalesDisc ? SalesDisc.calc().exempt : siLines.reduce((s,l)=>s+(l.exempt?l.qty*l.price:0),0)) : 0;
   const r0=(typeof pinvTaxPreview==='function') ? pinvTaxPreview(linesTotal-exemptTotal, taxTypeCode, calcMethod) : {subtotal:linesTotal-exemptTotal, tax:0, total:linesTotal-exemptTotal, taxType:null};
   const r=Object.assign({}, r0, {subtotal:r0.subtotal+exemptTotal, total:r0.total+exemptTotal});
   const subEl=document.getElementById('siSubtotal'); if(subEl) subEl.textContent=fmt(r.subtotal);
   const taxEl=document.getElementById('siTaxAmount'); if(taxEl) taxEl.textContent=fmt(r.tax);
   const taxLabel=document.getElementById('siTaxLabel'); if(taxLabel) taxLabel.textContent = r.taxType ? `الضريبة (${taxLbl(r.taxType)})` : 'الضريبة';
   const totalEl=document.getElementById('siTotal'); if(totalEl) totalEl.textContent=fmt(r.total);
+  try{ if(window.SalesDisc) SalesDisc.paint(); }catch(e){}
 }
 window.recalcSiTotals = recalcSiTotals;
 
@@ -6394,12 +6395,13 @@ async function submitSalesInvoice(){
       special_cases: (window.SalesV101 ? SalesV101.cases() : []),
       notes: (document.getElementById('siNotes')?.value||'').trim()||null,
       ...(_editing ? {} : (window.__advPayload||{})),
+      ...(window.SalesDisc && !delivery_number ? SalesDisc.payload() : {}),
       lines: delivery_number ? [] : valid.map(l=>{
-        if(l.free) return {free:true, description:String(l.description).trim(), revenue_account_code:l.revAcc||null, qty:l.qty, unit_price:l.price, tax_exempt: !!(l.exempt && tax_type_code), unit_factor:1};
+        if(l.free) return {free:true, description:String(l.description).trim(), revenue_account_code:l.revAcc||null, qty:l.qty, unit_price:l.price, tax_exempt: !!(l.exempt && tax_type_code), unit_factor:1, ...(window.SalesDisc?SalesDisc.linePayload(l):{})};
         // المخزون والقيود بالوحدة الأساسية: الكمية × المعامل، والسعر ÷ المعامل
         const it=(items||[]).find(i=>i.code===l.itemCode);
         const factor = it ? (getItemUnitFactor(it, l.unit)||1) : 1;
-        return {item_code:l.itemCode, qty:l.qty*factor, unit_price: factor ? l.price/factor : l.price, tax_exempt: !!(l.exempt && tax_type_code), unit_name: l.unit||null, unit_factor: factor||1};
+        return {item_code:l.itemCode, qty:l.qty*factor, unit_price: factor ? l.price/factor : l.price, tax_exempt: !!(l.exempt && tax_type_code), unit_name: l.unit||null, unit_factor: factor||1, ...(window.SalesDisc?SalesDisc.linePayload(l):{})};
       }),
     });
     siLines=[];
@@ -6434,7 +6436,7 @@ function renderSalesInvoices(){
   body.innerHTML=data.map(inv=>{
     const cust=(customers||[]).find(c=>c.code===inv.customer_code);
     return `<tr>
-      <td><a href="#/sales_invoice_view/${encodeURIComponent(inv.inv_number)}" target="_blank" rel="noopener" class="pinv-num-link" title="فتح الفاتورة في تبويب جديد" onclick="event.stopPropagation()">${siEsc(inv.inv_number)}</a>${(inv.special_cases||[]).map(c=>'<span class="si-badge">'+siEsc(c)+'</span>').join('')}</td>
+      <td><a href="#/sales_invoice_view/${encodeURIComponent(inv.inv_number)}" target="_blank" rel="noopener" class="pinv-num-link" title="فتح الفاتورة في تبويب جديد" onclick="event.stopPropagation()">${siEsc(inv.inv_number)}</a>${(inv.special_cases||[]).map(c=>(window.SalesSettings&&SalesSettings.badge)?SalesSettings.badge(c):'<span class="si-badge">'+siEsc(c)+'</span>').join('')}</td>
       <td>${siEsc(inv.inv_date)}</td>
       <td>${siEsc(cust?cust.name:inv.customer_code)}</td>
       <td>${fmt(inv.total)}${(inv.tax_amount && Number(inv.tax_amount)>0)?`<div style="font-size:10.5px;color:#0b67c2;margin-top:2px">شامل ضريبة ${fmt(inv.tax_amount)}</div>`:''}</td>

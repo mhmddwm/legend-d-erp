@@ -1028,20 +1028,68 @@ def _prep_direct_lines(db: Session, lines):
     return out
 
 
-def _add_direct_lines(db: Session, inv, prepared, inv_date, warehouse_id, location_id):
+def _discount_cfg(db: Session):
+    from app.routers.app_settings import _ss_get
+    _, cur = _ss_get(db)
+    return bool(cur.get("discountsEnabled")), (cur.get("discountScope") or "both")
+
+
+def _calc_discounts(db: Session, prepared, inv_pct: float = 0, inv_amt: float = 0):
+    """يحسب خصم البند وخصم الفاتورة (يُوزَّع على البنود بنسبة صافيها).
+    يعيد (قائمة لكل سطر: السعر الأصلي/النسبة/المبلغ/الصافي النهائي، خصم الفاتورة، إجمالي الخصومات)."""
+    enabled, scope = _discount_cfg(db)
+    inv_pct, inv_amt = float(inv_pct or 0), float(inv_amt or 0)
+    rows, any_line = [], False
+    for item, ln in prepared:
+        gross = ln.qty * ln.unit_price
+        pct, amt = float(getattr(ln, "discount_pct", 0) or 0), float(getattr(ln, "discount_amount", 0) or 0)
+        if pct > 100:
+            raise HTTPException(400, "نسبة الخصم لا تتجاوز 100%")
+        d = gross * pct / 100 if pct > 0 else amt
+        if d > gross + 0.005:
+            raise HTTPException(400, "خصم البند أكبر من قيمته")
+        d = min(d, gross)
+        if d > 0:
+            any_line = True
+        rows.append({"gross": gross, "pct": pct, "amt": round(d, 2) if pct <= 0 else round(d, 2), "net": gross - d})
+    any_inv = inv_pct > 0 or inv_amt > 0
+    if (any_line or any_inv) and not enabled:
+        raise HTTPException(400, "الخصومات غير مفعّلة في إعدادات المبيعات")
+    if any_line and scope == "invoice":
+        raise HTTPException(400, "الخصم مسموح على كامل الفاتورة فقط (إعدادات المبيعات)")
+    if any_inv and scope == "line":
+        raise HTTPException(400, "الخصم مسموح على البنود فقط (إعدادات المبيعات)")
+    if inv_pct > 100:
+        raise HTTPException(400, "نسبة الخصم لا تتجاوز 100%")
+    sum_net = sum(r["net"] for r in rows)
+    inv_d = sum_net * inv_pct / 100 if inv_pct > 0 else inv_amt
+    if inv_d > sum_net + 0.005:
+        raise HTTPException(400, "خصم الفاتورة أكبر من إجماليها")
+    inv_d = min(inv_d, sum_net)
+    for r in rows:
+        r["alloc"] = (inv_d * r["net"] / sum_net) if sum_net > 0 else 0.0
+        r["final"] = r["net"] - r["alloc"]
+    return rows, round(inv_d, 2), round(sum(r["gross"] for r in rows) - sum(r["final"] for r in rows), 2)
+
+
+def _add_direct_lines(db: Session, inv, prepared, inv_date, warehouse_id, location_id, calc=None):
     """يضيف السطور ويخصم المخزون للأصناف المخزنية. يعيد (إجمالي السطور، إجمالي المعفى، إجمالي التكلفة)."""
     lines_total = cogs_total = exempt_total = 0.0
-    for item, line in prepared:
+    for i, (item, line) in enumerate(prepared):
         free = bool(getattr(line, "free", False))
         unit_cost = 0.0 if free else _to_float(item.avg_cost)
+        c = calc[i] if calc else None
+        eff_net = c["final"] if c else line.qty * line.unit_price
+        eff_price = round(eff_net / line.qty, 4) if c else line.unit_price
         db.add(SalesInvoiceLine(
-            inv_number=inv.inv_number, item_id=item.id, qty=line.qty, unit_price=line.unit_price, unit_cost=unit_cost,
+            inv_number=inv.inv_number, item_id=item.id, qty=line.qty, unit_price=eff_price, unit_cost=unit_cost,
             tax_exempt=bool(line.tax_exempt), unit_name=line.unit_name or None, unit_factor=line.unit_factor or 1,
             description=((line.description or "").strip()[:300] if free else None),
-            revenue_account_code=(((line.revenue_account_code or "").strip() or None) if free else None)))
-        lines_total += line.qty * line.unit_price
+            revenue_account_code=(((line.revenue_account_code or "").strip() or None) if free else None),
+            list_price=(line.unit_price if c else None), discount_pct=(c["pct"] if c else 0), discount_amount=(c["amt"] if c else 0)))
+        lines_total += eff_net
         if line.tax_exempt:
-            exempt_total += line.qty * line.unit_price
+            exempt_total += eff_net
         if free:
             continue
         cogs_total += line.qty * unit_cost
@@ -1214,7 +1262,10 @@ def _create_sales_invoice_core(payload, db, actor=None):
         db.add(invoice)
         db.flush()
 
-        lines_total, exempt_total, cogs_total = _add_direct_lines(db, invoice, prepared_lines, payload.inv_date, payload.warehouse_id, payload.location_id)
+        calc, inv_d, disc_total = _calc_discounts(db, prepared_lines, payload.invoice_discount_pct, payload.invoice_discount_amount)
+        invoice.discount_total, invoice.invoice_discount_amount = disc_total, inv_d
+        invoice.invoice_discount_pct = payload.invoice_discount_pct or 0
+        lines_total, exempt_total, cogs_total = _add_direct_lines(db, invoice, prepared_lines, payload.inv_date, payload.warehouse_id, payload.location_id, calc)
 
         subtotal, tax_amount, total, tax_type = _resolve_invoice_tax(
             db, lines_total, payload.tax_type_code, payload.tax_calc_method, exempt_total
@@ -1289,7 +1340,7 @@ def _restore_invoice_stock(db: Session, inv: SalesInvoice, why: str):
 
 def _inv_snapshot(inv: SalesInvoice):
     return {"العميل": inv.customer_code, "التاريخ": str(inv.inv_date), "الصافي": float(inv.subtotal or 0),
-            "الضريبة": float(inv.tax_amount or 0), "الإجمالي": float(inv.total or 0), "عدد الأصناف": len(inv.lines or [])}
+            "الضريبة": float(inv.tax_amount or 0), "الإجمالي": float(inv.total or 0), "الخصم": float(inv.discount_total or 0), "عدد الأصناف": len(inv.lines or [])}
 
 
 @si_router.put("/{inv_number}", response_model=SalesInvoiceOut)
@@ -1326,7 +1377,10 @@ def update_sales_invoice(inv_number: str, payload: SalesInvoiceEditIn, db: Sessi
             inv.warehouse_id = payload.warehouse_id
             inv.location_id = payload.location_id
             prepared = _prep_direct_lines(db, payload.lines)
-            lines_total, exempt_total, cogs_total = _add_direct_lines(db, inv, prepared, payload.inv_date, payload.warehouse_id, payload.location_id)
+            calc, inv_d, disc_total = _calc_discounts(db, prepared, payload.invoice_discount_pct, payload.invoice_discount_amount)
+            inv.discount_total, inv.invoice_discount_amount = disc_total, inv_d
+            inv.invoice_discount_pct = payload.invoice_discount_pct or 0
+            lines_total, exempt_total, cogs_total = _add_direct_lines(db, inv, prepared, payload.inv_date, payload.warehouse_id, payload.location_id, calc)
             inv.cogs_total = round(cogs_total, 2)
         subtotal, tax_amount, total, tax_type = _resolve_invoice_tax(db, lines_total, payload.tax_type_code, payload.tax_calc_method, exempt_total)
         total = _finalize_round(db, inv, total)

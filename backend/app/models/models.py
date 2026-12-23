@@ -986,6 +986,9 @@ class SalesInvoice(Base):
     notes = Column(Text, nullable=True)
     special_cases = Column(Text, nullable=True)   # JSON: قائمة وسوم الحالات الخاصة
     round_adj = Column(Numeric(18, 2), nullable=False, default=0, server_default='0')   # فرق التقريب (مضاف للإجمالي)
+    discount_total = Column(Numeric(18, 2), nullable=False, default=0, server_default='0')            # v104: إجمالي الخصومات
+    invoice_discount_pct = Column(Numeric(9, 4), nullable=False, default=0, server_default='0')
+    invoice_discount_amount = Column(Numeric(18, 2), nullable=False, default=0, server_default='0')
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     @property
@@ -1011,6 +1014,9 @@ class SalesInvoiceLine(Base):
     unit_factor = Column(Numeric(18, 6), nullable=False, default=1, server_default='1')
     description = Column(String(300), nullable=True)            # وصف البند الحر
     revenue_account_code = Column(String(20), nullable=True)    # حساب إيراد مخصص للبند الحر
+    list_price = Column(Numeric(18, 4), nullable=True)          # v104: السعر قبل الخصم (unit_price = الفعلي بعد الخصمين)
+    discount_pct = Column(Numeric(9, 4), nullable=False, default=0, server_default="0")
+    discount_amount = Column(Numeric(18, 2), nullable=False, default=0, server_default="0")
 
 
 class SalesOrder(Base):
