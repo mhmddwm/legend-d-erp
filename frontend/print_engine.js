@@ -259,6 +259,7 @@
       paper: { size: sz, orient: 'portrait', margin: th ? 3 : 12 },
       style: { accent: '#0f2744', font: 'Tahoma, Arial, sans-serif', size: th ? (sz === 't58' ? 10 : 11) : (sz === 'a5' ? 10.5 : 12), header: th ? 'centered' : 'classic', table: 'grid', density: 'normal', radius: 6, boldTotals: true },
       show: { logo: true, companyEn: true, activity: false, vat: true, cr: true, address: true, contact: true, title: true, titleEn: true, meta: true, party: true, partyVat: true, partyAddress: true, partyPhone: true, lines: true, rowNumbers: true, totals: true, words: !!T.words || !!T.voucher, qr: !!T.qr, bank: !T.voucher && !th, terms: !th, footer: true, signatures: !!(T.voucher || T.key === 'journal_entry' || T.key === 'stocktake' || T.key === 'grn' || T.key === 'delivery_note') && !th, notes: true, watermark: true, status: false },
+      qr: { pos: th ? 'bottom-center' : 'bottom-right', size: th ? (sz === 't58' ? 128 : 151) : 150, x: 600, y: 40 },
       texts: { title: '', top: '', bottom: '', copyLabel: '', sigs: (T.sigs || []).slice(), emptyRows: 0, sigHeight: 38 },
       meta: T.meta.map(function (m) { return Object.assign({}, m); }), cols: T.cols.map(function (c) { return Object.assign({}, c); }), totals: T.totals.map(function (m) { return Object.assign({}, m); })
     };
@@ -268,7 +269,7 @@
   }
   function mergeCfg(type, saved) { // دمج قالب محفوظ مع الافتراضي (يضيف أي عناصر جديدة ويحافظ على ترتيب المستخدم)
     var base = defaultCfg(type, saved && saved.paper && saved.paper.size), out = JSON.parse(JSON.stringify(base)); if (!saved) return out;
-    ['paper', 'style', 'show', 'texts'].forEach(function (k) { Object.assign(out[k], saved[k] || {}); });
+    ['paper', 'style', 'show', 'texts', 'qr'].forEach(function (k) { Object.assign(out[k], saved[k] || {}); });
     ['meta', 'cols', 'totals'].forEach(function (k) {
       var sv = saved[k]; if (!Array.isArray(sv)) return; var res = [];
       sv.forEach(function (s) { var b = base[k].find(function (x) { return x.key === s.key; }); if (b) res.push(Object.assign({}, b, s)); });
@@ -285,6 +286,10 @@
     if (c.key === 'qty' || c.key === 'sys' || c.key === 'counted' || c.key === 'diff') return nq(v);
     if (c.align === 'n') return n2(v); return esc(v);
   }
+  var DRAG_JS = '<script>(function(){var q=document.querySelector(".qr");if(!q)return;q.style.cursor="move";q.style.outline="1px dashed #1a73e8";q.title="اسحب لتحريك الرمز";var pg=document.querySelector(".pg"),d=null;' +
+    'q.addEventListener("mousedown",function(e){e.preventDefault();var r=q.getBoundingClientRect(),p=pg.getBoundingClientRect();d={dx:e.clientX-r.left,dy:e.clientY-r.top,px:p.left,py:p.top,w:r.width,h:r.height};q.style.position="absolute";q.style.margin="0";q.style.zIndex=5;q.style.left=(r.left-p.left)+"px";q.style.top=(r.top-p.top)+"px"});' +
+    'document.addEventListener("mousemove",function(e){if(!d)return;var x=Math.max(0,Math.min(pg.offsetWidth-d.w,e.clientX-d.px-d.dx)),y=Math.max(0,e.clientY-d.py-d.dy);q.style.left=x+"px";q.style.top=y+"px"});' +
+    'document.addEventListener("mouseup",function(){if(!d)return;d=null;parent.postMessage({pdQr:{x:Math.round(parseFloat(q.style.left)),y:Math.round(parseFloat(q.style.top))}},"*")})})();<\/script>';
   function render(model, cfg, co, opt) {
     opt = opt || {}; co = co || {};
     var sz = cfg.paper.size, th = isThermal(sz), P = PAPER[sz], st = cfg.style, sh = cfg.show, tx = cfg.texts, acc = st.accent || '#0f2744';
@@ -342,12 +347,19 @@
       if (tl.length) tot = '<div class="tt">' + tl.map(function (t) { return '<div class="' + (t.strong ? 'g' : '') + '"><span>' + esc(t.label) + '</span><b>' + n2(t.value) + (t.strong ? ' ر.س' : '') + '</b></div>'; }).join('') + '</div>';
     }
     var words = sh.words && model.amount ? '<div class="wd"><b>المبلغ كتابةً:</b> ' + esc(tafqeet(model.amount)) + '</div>' : '';
-    var qr = '';
+    var qr = '', qrTop = '', qrFree = '', qc = cfg.qr || {}, qpos = qc.pos || (th ? 'bottom-center' : 'bottom-right'), qsz = Number(qc.size) || (th ? (sz === 't58' ? 128 : 151) : 150);
     if (sh.qr && T.qr && model.qrOn !== false && co.vat_number && co.name_ar && model.amount !== undefined) {
       var b64 = zatcaB64(co.name_ar, co.vat_number, tsOf(model.date, model.created), r2(model.amount).toFixed(2), r2(model.vatAmount || 0).toFixed(2));
-      qr = '<div class="qr">' + qrSvg(b64) + (th ? '' : '<small>رمز QR — هيئة الزكاة والضريبة والجمارك</small>') + '</div>';
+      var qsvg = qrSvg(b64), qbox = function (extra) { return '<div class="qr" style="width:' + qsz + 'px;' + (extra || '') + '">' + qsvg + '</div>'; };
+      if (qpos === 'free') qrFree = qbox('position:absolute;margin:0;left:' + (Number(qc.x) || 0) + 'px;top:' + (Number(qc.y) || 0) + 'px;z-index:5');
+      else if (/^top-/.test(qpos)) qrTop = '<div style="text-align:' + (qpos === 'top-left' ? 'left' : qpos === 'top-right' ? 'right' : 'center') + ';margin-bottom:8px">' + qbox('display:inline-block;margin:0') + '</div>';
+      else qr = qbox(th || qpos === 'bottom-center' ? 'margin:8px auto' : 'margin:0');
     }
-    var below = th ? (tot + words + qr) : '<div class="bt">' + (qr || '<div></div>') + tot + '</div>' + words;
+    var below;
+    if (th) below = tot + words + qr;
+    else if (qpos === 'bottom-center') below = '<div class="bt">' + (tot || '<div></div>') + '</div>' + words + (qr ? '<div style="margin-top:10px">' + qr + '</div>' : '');
+    else if (qpos === 'bottom-left') below = '<div class="bt">' + tot + (qr || '<div></div>') + '</div>' + words;
+    else below = '<div class="bt">' + (qr || '<div></div>') + tot + '</div>' + words;
     var bank = sh.bank && (co.bank_name || co.iban) ? '<div class="bk"><b>البيانات البنكية:</b> ' + [co.bank_name && esc(co.bank_name), co.bank_account_name && 'اسم الحساب: ' + esc(co.bank_account_name), co.iban && 'الآيبان: <b dir="ltr">' + esc(co.iban) + '</b>'].filter(Boolean).join(' &nbsp;|&nbsp; ') + '</div>' : '';
     var notes = sh.notes && model.notes ? '<div class="nt"><b>ملاحظات:</b> ' + esc(model.notes) + '</div>' : '';
     var terms = sh.terms && co.invoice_terms ? '<div class="tm"><b>الشروط والأحكام:</b>\n' + esc(co.invoice_terms) + '</div>' : '';
@@ -377,7 +389,7 @@
       '.wm{position:absolute;top:38%;right:16%;font-size:90px;color:rgba(200,30,30,.16);transform:rotate(-24deg);font-weight:900;pointer-events:none}.cut{height:10mm}' +
       '@page{size:' + (th ? P.w + 'mm auto' : (sz.toUpperCase() + (land ? ' landscape' : ''))) + ';margin:0}@media print{.pg{margin:0}}';
     var top = tx.top ? '<div class="nt" style="margin-bottom:8px">' + esc(tx.top) + '</div>' : '', bottom = tx.bottom ? '<div class="nt">' + esc(tx.bottom) + '</div>' : '';
-    return '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>' + esc(title) + ' ' + esc(model.number || '') + '</title><style>' + css + '</style></head><body><div class="pg">' + wm + head + top + meta + party + lines + below + notes + bottom + bank + terms + sigs + stl + foot + (th ? '<div class="cut"></div>' : '') + '</div></body></html>';
+    return '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>' + esc(title) + ' ' + esc(model.number || '') + '</title><style>' + css + '</style></head><body><div class="pg">' + wm + qrFree + qrTop + head + top + meta + party + lines + below + notes + bottom + bank + terms + sigs + stl + foot + (th ? '<div class="cut"></div>' : '') + '</div>' + (opt.edit ? DRAG_JS : '') + '</body></html>';
   }
 
   /* ================= التخزين ================= */

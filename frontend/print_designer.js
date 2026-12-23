@@ -80,7 +80,7 @@
       txt('texts.title', 'تغيير عنوان المستند', 'مثال: فاتورة بيع') + txt('texts.copyLabel', 'وسم النسخة', 'مثال: نسخة العميل') + '</div><div class="pd-hint">بيانات الشركة والشعار تُعدَّل من الإعدادات العامة ← معلومات الحساب.</div>');
     b += section('meta', '🗂️ بيانات المستند والطرف', ck('show.meta', 'إظهار بيانات المستند') + '<div style="margin:6px 0">' + listEd('meta', false) + '</div>' + (T.partyLabel ? '<div class="pd-grid2">' + ck('show.party', 'بيانات ' + T.partyLabel) + ck('show.partyVat', 'الرقم الضريبي') + ck('show.partyAddress', 'العنوان') + ck('show.partyPhone', 'الهاتف') + '</div>' : ''));
     b += section('lines', '📋 جدول البنود', ck('show.lines', 'إظهار الجدول') + ck('show.rowNumbers', 'ترقيم الصفوف') + '<div style="margin:6px 0"><div class="pd-hint" style="margin:0 0 4px">الأعمدة (✓ إظهار — الاسم — العرض % — الترتيب)</div>' + listEd('cols', true) + '</div>' + (th ? '' : '<div class="pd-r">' + num('texts.emptyRows', 'صفوف فارغة إضافية', { max: 30 }) + '<div></div></div>'));
-    b += section('tot', '🧮 الإجماليات والتفقيط والباركود', ck('show.totals', 'إظهار الإجماليات') + '<div style="margin:6px 0">' + listEd('totals', false) + '</div>' + (T.words !== undefined ? ck('show.words', 'المبلغ كتابةً (تفقيط)') : '') + (T.qr ? ck('show.qr', 'رمز QR (هيئة الزكاة والضريبة)') : ''));
+    b += section('tot', '🧮 الإجماليات والتفقيط والباركود', ck('show.totals', 'إظهار الإجماليات') + '<div style="margin:6px 0">' + listEd('totals', false) + '</div>' + (T.words !== undefined ? ck('show.words', 'المبلغ كتابةً (تفقيط)') : '') + (T.qr ? ck('show.qr', 'رمز QR (هيئة الزكاة والضريبة)') + '<div class="pd-r" style="margin-top:6px">' + sel('qr.pos', 'مكان رمز QR', [['bottom-right', 'أسفل يمين'], ['bottom-left', 'أسفل يسار'], ['bottom-center', 'أسفل وسط'], ['top-right', 'أعلى يمين'], ['top-left', 'أعلى يسار'], ['top-center', 'أعلى وسط'], ['free', 'حر (بالسحب)']]) + num('qr.size', 'حجم الرمز (px)', { min: 60, max: 260 }) + '</div><div class="pd-hint">💡 يمكنك سحب الرمز بالفأرة داخل المعاينة لوضعه في أي مكان.</div>' : ''));
     b += section('foot', '📝 التذييل والتواقيع', '<div class="pd-grid2">' + (th ? '' : ck('show.bank', 'البيانات البنكية') + ck('show.terms', 'الشروط والأحكام')) + ck('show.notes', 'ملاحظات المستند') + ck('show.footer', 'عبارة التذييل') + ck('show.watermark', 'علامة «ملغاة»') + ck('show.status', 'سطر الحالة') + ck('show.signatures', 'خانات التوقيع') + '</div>' +
       '<div class="pd-r one" style="margin-top:8px"><div><label>أسماء خانات التوقيع (سطر لكل خانة)</label><textarea data-sigs="1">' + esc((c.texts.sigs || []).join('\n')) + '</textarea></div>' + num('texts.sigHeight', 'ارتفاع خانة التوقيع (px)', { min: 20, max: 120 }) + txt('texts.top', 'نص أعلى الجدول', '') + txt('texts.bottom', 'نص أسفل الجدول', '') + '</div>');
     return b;
@@ -125,7 +125,7 @@
     var t = cur(), st = $('pdStage'); if (!t || !st) return;
     try {
       var cfg = PE().mergeCfg(S.type, t.cfg), model = S.docId && S.model ? S.model : PE().sampleModel(S.type);
-      var html = PE().render(model, cfg, S.co), P = PE().PAPER[cfg.paper.size], land = cfg.paper.orient === 'landscape' && !PE().isThermal(cfg.paper.size);
+      var html = PE().render(model, cfg, S.co, { edit: true }), P = PE().PAPER[cfg.paper.size], land = cfg.paper.orient === 'landscape' && !PE().isThermal(cfg.paper.size);
       var wmm = PE().isThermal(cfg.paper.size) ? P.w : (land ? P.h : P.w), wpx = Math.round(wmm * 3.7795), avail = st.clientWidth - 28, k = Math.min(1, avail / wpx);
       var fr = st.querySelector('iframe'); if (!fr) { fr = document.createElement('iframe'); st.appendChild(fr); }
       fr.style.width = wpx + 'px'; fr.style.height = '600px'; fr.style.transform = 'scale(' + k + ')'; fr.style.marginBottom = '0';
@@ -144,6 +144,7 @@
     } else if (th) c.style.size = sz === 't58' ? 10 : 11;
   }
   function bind() {
+    if (!window._pdQrMsg) { window._pdQrMsg = true; window.addEventListener('message', function (e) { var q = e.data && e.data.pdQr, t = cur(); if (!q || !t || !$('pdStage')) return; t.cfg.qr = t.cfg.qr || {}; t.cfg.qr.pos = 'free'; t.cfg.qr.x = q.x; t.cfg.qr.y = q.y; touch(); var c = $('pdCtl'); if (c) c.innerHTML = controls(); }); }
     var root = $('panel-print_templates');
     root.onclick = function (e) {
       var el;
