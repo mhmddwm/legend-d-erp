@@ -2111,6 +2111,7 @@ html[dir="ltr"] .brand-center{direction:ltr;}
         </span>
         <button type="button" class="btn" onclick="openNewItem()">＋ إضافة منتج</button>
         <button class="btn secondary" onclick="openItemImport()">⭱ استيراد Excel</button>
+        <button class="btn secondary" onclick="ImportCenter.open('items')">⭱ استيراد من نظام آخر</button>
         <span id="itemExportWrap" style="position:relative;display:inline-block">
           <button type="button" class="btn secondary" onclick="ItemsExport.toggle(event)">⭳ تصدير ▾</button>
           <div id="itemExportMenu" style="display:none;position:absolute;top:calc(100% + 6px);inset-inline-end:0;min-width:230px;background:#fff;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 14px 36px rgba(15,39,66,.2);z-index:60;padding:6px;text-align:start">
@@ -2268,7 +2269,7 @@ html[dir="ltr"] .brand-center{direction:ltr;}
     <div class="formcard supplier-search-card">
       <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap">
         <h3>البحث عن الموردين</h3>
-        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn secondary" onclick="openSupplierAgingReport()">📊 أعمار الديون</button><button class="btn secondary" onclick="openSupplierImport()">استيراد</button><button class="btn" onclick="startSupplierAdd()">+ إضافة المورد</button></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn secondary" onclick="openSupplierAgingReport()">📊 أعمار الديون</button><button class="btn secondary" onclick="ImportCenter.open('suppliers')">⭱ استيراد من نظام آخر</button><button class="btn secondary" onclick="openSupplierImport()">استيراد</button><button class="btn" onclick="startSupplierAdd()">+ إضافة المورد</button></div>
       </div>
       <div class="frow">
         <div class="field"><label>الاسم</label><input id="supSearchName" list="supNamesList" placeholder="اكتب الاسم لاقتراح المورد"><datalist id="supNamesList"></datalist></div>
@@ -3170,7 +3171,7 @@ html[dir="ltr"] .brand-center{direction:ltr;}
       </div>
       <div class="po-actions">
         <button class="btn secondary" onclick="renderCustomers()">تحديث</button>
-        <button class="btn secondary" onclick="CustomerImport.open()">⭱ استيراد من نظام آخر</button>
+        <button class="btn secondary" onclick="ImportCenter.open('customers')">⭱ استيراد من نظام آخر</button>
         <button class="btn" onclick="window.toggleCustomerNewForm()">+ عميل جديد</button>
       </div>
     </div>
@@ -8059,7 +8060,7 @@ body.vertical-layout #dinvFormBox{margin-top:6px}
 <script src="qrcode_gen.js?v=20261323"></script>
 <script src="sales_ext.js?v=20261339"></script>
 <script src="customers_ext.js?v=20261325"></script>
-<script src="customers_import.js?v=20261340"></script>
+<script src="import_center.js?v=20261341"></script>
 <script src="company_ext.js?v=20261326"></script>
 <script src="sales_list_bar.js?v=20261333"></script>
 <script src="sales_view_page.js?v=20261331"></script>

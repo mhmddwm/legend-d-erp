@@ -33,7 +33,7 @@ from app.routers import (
     sales_smart,
     purchase_docs,
     stocktakes,
-    customer_import,
+    import_center,
 )
 
 
@@ -264,7 +264,7 @@ app.include_router(
 )
 
 app.include_router(
-    customer_import.router,
+    import_center.router,
     dependencies=PROTECTED,
 )
 

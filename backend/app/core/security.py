@@ -164,6 +164,7 @@ ROUTE_MODULES = [
     ("/api/delivery-notes", "sales"),
     ("/api/sales-quotes", "sales"),
     ("/api/sales-returns", "sales"),
+    ("/api/import-center", "data_import"),
     ("/api/customers", "customers"),
     ("/api/items", "inventory"),
     ("/api/stock-moves", "inventory"),
