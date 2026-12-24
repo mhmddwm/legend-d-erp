@@ -68,12 +68,13 @@
       '.ss2-row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:13px 18px;border-bottom:1px solid #f0f3f8}.ss2-row:last-child{border:0}.ss2-row b{display:block;font-size:14.5px}.ss2-row small{display:block;color:#7a8898;font-size:12.5px;margin-top:2px;line-height:1.6}' +
       '.ss2-row select{padding:8px 10px;border:1px solid #d5dde8;border-radius:9px;font:inherit;min-width:220px;background:#fff}.ss2-seg{display:inline-flex;border:1px solid #d5dde8;border-radius:9px;overflow:hidden}.ss2-seg button{border:0;background:#fff;padding:8px 14px;font:inherit;cursor:pointer}.ss2-seg button.on{background:#1565c0;color:#fff}' +
       '.ss2-sw{position:relative;display:inline-block;width:46px;height:26px}.ss2-sw input{opacity:0;width:0;height:0}.ss2-sw i{position:absolute;inset:0;background:#cbd5e1;border-radius:26px;cursor:pointer;transition:.2s}.ss2-sw i:before{content:"";position:absolute;width:20px;height:20px;top:3px;right:3px;background:#fff;border-radius:50%;transition:.2s}.ss2-sw input:checked+i{background:#16a34a}.ss2-sw input:checked+i:before{right:23px}' +
+      '.ssbc-chip{background:#eef2ff;border:1px solid #c7d2fe;border-radius:999px;padding:3px 10px;font-size:12.5px}.ssbc-chip b{cursor:pointer;color:#b91c1c;margin-inline-start:6px}' +
       '.ssc-r{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:7px 0;border-bottom:1px dashed #e3e9f1}.ssc-r select,.ssc-r input.ssc-nm{padding:6px 8px;border:1px solid #d5dde8;border-radius:8px;font:inherit}.ssc-nm{width:150px}.ssc-co{width:38px;height:32px;padding:0;border:1px solid #d5dde8;border-radius:8px;background:#fff}.ssc-sw i{display:inline-block;width:16px;height:16px;border-radius:50%;margin:0 2px;cursor:pointer;border:1px solid #fff;box-shadow:0 0 0 1px #cbd5e1}.ssc-pv{min-width:110px}.ssc-rm{border:0;background:#fee2e2;color:#b91c1c;border-radius:8px;padding:5px 9px;cursor:pointer}body.no-si-cases #siCasesField,body.no-si-cases [id$="x_case-w"]{display:none!important}' +
       '.ss2-bar{display:flex;gap:10px;align-items:center;margin-top:6px}.ss2-st{font-size:13px}.ss2-st.ok{color:#2e7d32}.ss2-st.err{color:#c62828}';
     document.head.appendChild(s);
   }
 
-  var casesOpen = false, ICONS = ['', '⭐', '🔥', '⚠️', '✅', '❗', '💎', '🕒', '🎁', '🔒', '📌', '🚩', '❤️', '🛑'], PAL = ['#e11d48', '#f97316', '#eab308', '#16a34a', '#0ea5e9', '#6366f1', '#a855f7', '#64748b'],
+  var bcOpen = false, casesOpen = false, ICONS = ['', '⭐', '🔥', '⚠️', '✅', '❗', '💎', '🕒', '🎁', '🔒', '📌', '🚩', '❤️', '🛑'], PAL = ['#e11d48', '#f97316', '#eab308', '#16a34a', '#0ea5e9', '#6366f1', '#a855f7', '#64748b'],
     SHAPES = [['pill', 'كبسولة'], ['square', 'مربع'], ['outline', 'إطار'], ['tag', 'علم']];
   function styleOf(name, st) {
     st = st || (S.settings.specialCaseStyles || {})[name] || {}; var c = st.color || '#b45309', sh = st.shape || 'pill';
@@ -121,6 +122,12 @@
       '<div class="ss2-sec"><div class="ss2-sh"><b>💸 الخصومات</b><div>خصم النسبة أو المبلغ على كل بند، أو على كامل الفاتورة قبل الضريبة. يظهر الخصم في الفاتورة المطبوعة وتُحتسب الضريبة على الصافي.</div></div>' +
       '<div class="ss2-row"><div><b>تفعيل الخصومات</b><small>عند الإيقاف لا تظهر حقول الخصم في الفاتورة ويرفضها النظام.</small></div><label class="ss2-sw"><input type="checkbox" id="ssDiscOn"' + (draft.discountsEnabled ? ' checked' : '') + '><i></i></label></div>' +
       (draft.discountsEnabled ? '<div class="ss2-row"><div><b>نطاق الخصم</b><small>«على البند»: حقل خصم لكل بند. «على الفاتورة»: خصم واحد على الإجمالي يُوزَّع على البنود.</small></div><div class="ss2-seg" id="ssDiscScope">' + [['line', 'على البند'], ['invoice', 'على الفاتورة'], ['both', 'الاثنان']].map(function (o) { return '<button type="button" data-v="' + o[0] + '"' + ((draft.discountScope || 'both') === o[0] ? ' class="on"' : '') + '>' + o[1] + '</button>'; }).join('') + '</div></div>' : '') + '</div>' +
+      '<div class="ss2-sec"><div class="ss2-sh"><b>📉 البيع بأقل من التكلفة</b><div>عند الإيقاف يرفض النظام حفظ فاتورة فيها صنف سعره الفعلي (بعد الخصم) أقل من متوسط تكلفته، إلا الأصناف التي تضيفها في قائمة المسموح لها.</div></div>' +
+      '<div class="ss2-row"><div><b>السماح بالبيع بأقل من التكلفة</b><small>' + (draft.allowBelowCost === false ? 'غير مسموح إلا للأصناف في القائمة.' : 'مسموح لكل الأصناف (يظهر تنبيه فقط).') + '</small></div>' +
+      '<div style="display:flex;gap:10px;align-items:center"><label class="ss2-sw"><input type="checkbox" id="ssBcOn"' + (draft.allowBelowCost !== false ? ' checked' : '') + '><i></i></label>' +
+      '<button type="button" class="btn secondary" id="ssBcBtn"' + (draft.allowBelowCost !== false ? ' disabled title="القائمة تُستخدم عند إيقاف السماح العام"' : '') + '>📋 الأصناف المسموحة (' + (draft.belowCostItems || []).length + ') ' + (bcOpen ? '▴' : '▾') + '</button></div></div>' +
+      (bcOpen && draft.allowBelowCost === false ? '<div class="ss2-row" style="display:block"><div style="display:flex;gap:6px;flex-wrap:wrap"><input id="ssBcIn" list="ssBcDl" placeholder="ابحث بكود أو اسم الصنف…" style="flex:1;min-width:220px;padding:7px 9px;border:1px solid #d5dde8;border-radius:8px;font:inherit"><datalist id="ssBcDl">' + (typeof items !== 'undefined' ? items : []).filter(function (i) { return !i.is_free_text; }).slice(0, 3000).map(function (i) { return '<option value="' + esc(i.code) + '">' + esc(i.name) + '</option>'; }).join('') + '</datalist><button type="button" class="btn secondary" id="ssBcAdd">➕ إضافة</button></div>' +
+        '<div id="ssBcList" style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">' + ((draft.belowCostItems || []).map(function (c) { var it = (typeof items !== 'undefined' ? items : []).find(function (x) { return x.code === c; }); return '<span class="ssbc-chip">' + esc(c) + (it ? ' — ' + esc(it.name) : '') + ' <b data-c="' + esc(c) + '">✕</b></span>'; }).join('') || '<small style="color:#889">لا توجد أصناف مستثناة.</small>') + '</div></div>' : '') + '</div>' +
       '<div class="ss2-sec"><div class="ss2-sh"><b>🧩 فصل القيود القديمة</b></div><div class="ss2-row"><div><b>فصل قيد التكلفة عن قيد المبيعات للفواتير والمرتجعات السابقة</b><small>الفواتير المنشأة قبل التحديث قيدها واحد مدمج. تُعاين الأعداد أولاً ثم تؤكد التنفيذ. الفترات المقفلة تُتخطّى والعملية آمنة للتكرار.</small></div><div><button type="button" class="btn secondary" id="ssSplitPrev">👁️ معاينة</button> <span id="ssSplitOut" style="margin-inline-start:8px"></span></div></div></div>' +
       '<div class="ss2-bar"><button type="button" class="btn" id="ssSave">💾 حفظ الإعدادات</button><span class="ss2-st" id="ssStat">' + (S.saved && S.updated_by ? 'آخر تعديل: ' + esc(S.updated_by) : '') + '</span></div></div>';
   }
@@ -150,6 +157,13 @@
     var t = e.target; if (!t.closest || !t.closest('#ssRoot')) return;
     var sg = t.closest('#ssMethod button'); if (sg) { draft.taxCalcMethod = sg.dataset.v; render(); return; }
     if (t.closest('#ssSave')) save();
+    if (t.closest('#ssBcBtn')) { bcOpen = !bcOpen; render(); return; }
+    if (t.closest('#ssBcAdd')) {
+      var inp = $('ssBcIn'), v = (inp.value || '').trim(), it = (typeof items !== 'undefined' ? items : []).find(function (x) { return x.code === v || x.name === v; });
+      if (!it) { if (typeof toast === 'function') toast('اختر صنفاً موجوداً من القائمة', 'error'); return; }
+      draft.belowCostItems = draft.belowCostItems || []; if (draft.belowCostItems.indexOf(it.code) < 0) draft.belowCostItems.push(it.code); render(); return;
+    }
+    var bx = t.closest('#ssBcList b'); if (bx) { draft.belowCostItems = (draft.belowCostItems || []).filter(function (c) { return c !== bx.dataset.c; }); render(); return; }
     if (t.closest('#ssCasesBtn')) { casesOpen = !casesOpen; render(); return; }
     if (t.closest('#ssCaseAdd')) { var k = (draft.specialCases || []).length + 1, nm = 'حالة ' + k; while ((draft.specialCases || []).indexOf(nm) >= 0) nm += '+'; draft.specialCases = (draft.specialCases || []).concat(nm); (draft.specialCaseStyles = draft.specialCaseStyles || {})[nm] = { color: PAL[(k - 1) % PAL.length], icon: '', shape: 'pill' }; render(); return; }
     var rm = t.closest('.ssc-rm'); if (rm) { var ri = +rm.closest('.ssc-r').dataset.i, rn = draft.specialCases[ri]; draft.specialCases.splice(ri, 1); delete (draft.specialCaseStyles || {})[rn]; render(); return; }
@@ -168,6 +182,7 @@
   document.addEventListener('change', function (e) {
     var t = e.target; if (!t.closest || !t.closest('#ssRoot') || !draft) return;
     if (t.id === 'ssCasesOn') { draft.specialCasesEnabled = t.checked; render(); return; }
+    if (t.id === 'ssBcOn') { draft.allowBelowCost = t.checked; if (!t.checked) bcOpen = true; render(); return; }
     if (t.id === 'ssDiscOn') { draft.discountsEnabled = t.checked; render(); return; }
     var rw = t.closest('.ssc-r');
     if (rw) {

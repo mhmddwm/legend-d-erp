@@ -1028,6 +1028,24 @@ def _prep_direct_lines(db: Session, lines):
     return out
 
 
+def _check_below_cost(db: Session, prepared, calc):
+    """يمنع البيع بأقل من التكلفة إن كان غير مسموح في الإعدادات، إلا للأصناف المستثناة في القائمة."""
+    from app.routers.app_settings import _ss_get
+    _, cur = _ss_get(db)
+    if cur.get("allowBelowCost", True) or not calc:
+        return
+    allowed = set(cur.get("belowCostItems") or [])
+    bad = []
+    for (item, ln), c in zip(prepared, calc):
+        if getattr(ln, "free", False) or item.code in allowed or _to_float(item.avg_cost) <= 0:
+            continue
+        q = ln.qty or 0
+        if q > 0 and c["final"] / q < _to_float(item.avg_cost) - 0.0001:
+            bad.append(f"{item.code} — {item.name}")
+    if bad:
+        raise HTTPException(400, "البيع بأقل من التكلفة غير مسموح لهذه الأصناف: " + "، ".join(dict.fromkeys(bad)))
+
+
 def _discount_cfg(db: Session):
     from app.routers.app_settings import _ss_get
     _, cur = _ss_get(db)
@@ -1263,6 +1281,7 @@ def _create_sales_invoice_core(payload, db, actor=None):
         db.flush()
 
         calc, inv_d, disc_total = _calc_discounts(db, prepared_lines, payload.invoice_discount_pct, payload.invoice_discount_amount)
+        _check_below_cost(db, prepared_lines, calc)
         invoice.discount_total, invoice.invoice_discount_amount = disc_total, inv_d
         invoice.invoice_discount_pct = payload.invoice_discount_pct or 0
         lines_total, exempt_total, cogs_total = _add_direct_lines(db, invoice, prepared_lines, payload.inv_date, payload.warehouse_id, payload.location_id, calc)
@@ -1378,6 +1397,7 @@ def update_sales_invoice(inv_number: str, payload: SalesInvoiceEditIn, db: Sessi
             inv.location_id = payload.location_id
             prepared = _prep_direct_lines(db, payload.lines)
             calc, inv_d, disc_total = _calc_discounts(db, prepared, payload.invoice_discount_pct, payload.invoice_discount_amount)
+            _check_below_cost(db, prepared, calc)
             inv.discount_total, inv.invoice_discount_amount = disc_total, inv_d
             inv.invoice_discount_pct = payload.invoice_discount_pct or 0
             lines_total, exempt_total, cogs_total = _add_direct_lines(db, inv, prepared, payload.inv_date, payload.warehouse_id, payload.location_id, calc)

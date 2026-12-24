@@ -258,7 +258,7 @@ def put_print_templates(payload: dict, db: Session = Depends(get_db), user=Depen
 SS_KEY = "sales_settings"
 SS_DEFAULTS = {"defaultTaxType": "", "taxCalcMethod": "exclusive", "confirmExempt": True,
                "roundMode": "none", "roundStep": 0.05,
-               "discountsEnabled": False, "discountScope": "both",
+               "discountsEnabled": False, "discountScope": "both", "allowBelowCost": True, "belowCostItems": [],
                "specialCasesEnabled": True, "specialCaseStyles": {},
                "specialCases": ["عميل مميز", "بيع بخسارة", "عينة / هدية", "تحت المراجعة", "طلب خاص"]}
 
@@ -334,6 +334,15 @@ def put_sales_settings(payload: SettingsIn, db: Session = Depends(get_db),
             shape = v.get("shape") if v.get("shape") in ("pill", "square", "outline", "tag") else "pill"
             st[k] = {"color": col, "icon": str(v.get("icon") or "")[:4], "shape": shape}
         new["specialCaseStyles"] = st
+    if "allowBelowCost" in inc:
+        new["allowBelowCost"] = bool(inc["allowBelowCost"])
+    if "belowCostItems" in inc:
+        seen = []
+        for c in (inc["belowCostItems"] or [])[:500]:
+            c = str(c).strip()[:50]
+            if c and c not in seen:
+                seen.append(c)
+        new["belowCostItems"] = seen
     if "discountsEnabled" in inc:
         new["discountsEnabled"] = bool(inc["discountsEnabled"])
     if "discountScope" in inc:
@@ -345,7 +354,7 @@ def put_sales_settings(payload: SettingsIn, db: Session = Depends(get_db),
         row.value = json.dumps(new, ensure_ascii=False); row.updated_by = who
     else:
         db.add(AppSetting(key=SS_KEY, value=json.dumps(new, ensure_ascii=False), updated_by=who))
-    labels = {"defaultTaxType": "نوع الضريبة الافتراضي", "taxCalcMethod": "طريقة الاحتساب", "confirmExempt": "تأكيد البنود المعفاة", "roundMode": "نمط التقريب", "roundStep": "خطوة التقريب", "specialCases": "الحالات الخاصة", "specialCasesEnabled": "تفعيل الحالات الخاصة", "specialCaseStyles": "ألوان/أشكال الحالات", "discountsEnabled": "تفعيل الخصومات", "discountScope": "نطاق الخصم"}
+    labels = {"defaultTaxType": "نوع الضريبة الافتراضي", "taxCalcMethod": "طريقة الاحتساب", "confirmExempt": "تأكيد البنود المعفاة", "roundMode": "نمط التقريب", "roundStep": "خطوة التقريب", "specialCases": "الحالات الخاصة", "specialCasesEnabled": "تفعيل الحالات الخاصة", "specialCaseStyles": "ألوان/أشكال الحالات", "discountsEnabled": "تفعيل الخصومات", "allowBelowCost": "السماح بالبيع بأقل من التكلفة", "belowCostItems": "أصناف مسموح بيعها بأقل من التكلفة", "discountScope": "نطاق الخصم"}
     ch = [k for k in new if new[k] != before.get(k)]
     if ch:
         db.add(AuditLog(entity_type="sales_settings", entity_id="all", action="update", actor=who,

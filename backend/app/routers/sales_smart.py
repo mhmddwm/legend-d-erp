@@ -83,6 +83,8 @@ def check(body: CheckIn, db: Session = Depends(get_db), current_user=Depends(get
         dup = q.first()
         if dup:
             out.append({"level": "warn", "code": "duplicate", "text": f"فاتورة مشابهة لنفس العميل بنفس المبلغ والتاريخ: {dup.inv_number} — تأكد أنها ليست مكررة"})
+    from app.routers.app_settings import _ss_get
+    cfg_ss = _ss_get(db)[1]
     prof = _can_profit(current_user)
     for ln in body.lines:
         if not ln.item_code or ln.unit_price <= 0:
@@ -94,7 +96,8 @@ def check(body: CheckIn, db: Session = Depends(get_db), current_user=Depends(get
         if it.min_price is not None and ln.unit_price < _f(it.min_price) - 0.0001:
             out.append({"level": "warn", "code": "below_min", "text": f"{nm}: السعر أقل من الحد الأدنى المحدد"})
         if prof and _f(it.avg_cost) > 0 and ln.unit_price < _f(it.avg_cost) - 0.0001:
-            out.append({"level": "danger", "code": "below_cost", "text": f"{nm}: بيع بأقل من التكلفة"})
+            _allow = cfg_ss.get("allowBelowCost", True) or it.code in (cfg_ss.get("belowCostItems") or [])
+            out.append({"level": "warn" if _allow else "danger", "code": "below_cost", "text": f"{nm}: بيع بأقل من التكلفة" + ("" if _allow else " — غير مسموح (إعدادات المبيعات)")})
         last = (db.query(SalesInvoiceLine.unit_price).join(SalesInvoice, SalesInvoice.inv_number == SalesInvoiceLine.inv_number)
                 .filter(SalesInvoiceLine.item_id == it.id, SalesInvoice.customer_code == cust.code, SalesInvoice.status != "cancelled",
                         SalesInvoice.inv_number != (body.editing or ""))
