@@ -274,6 +274,19 @@ def _ss_get(db: Session):
     return row, cur
 
 
+def can_below_cost(user) -> bool:
+    """مدير النظام أو من يملك صلاحية «إدارة الأصناف المسموح بيعها بأقل من التكلفة»."""
+    from app.core.permissions import has_permission
+    from app.core.security import user_permissions
+    try:
+        role = getattr(user, "role_rel", None)
+        if role is not None and getattr(role, "code", None) == "admin" and getattr(role, "is_active", True):
+            return True
+        return has_permission(user_permissions(user), "sales_below_cost", "view")
+    except Exception:
+        return False
+
+
 @router.get("/sales")
 def get_sales_settings(db: Session = Depends(get_db)):
     row, cur = _ss_get(db)
@@ -349,6 +362,8 @@ def put_sales_settings(payload: SettingsIn, db: Session = Depends(get_db),
         if inc["discountScope"] not in ("line", "invoice", "both"):
             raise HTTPException(400, "نطاق الخصم غير صحيح")
         new["discountScope"] = inc["discountScope"]
+    if (new.get("allowBelowCost") != before.get("allowBelowCost") or new.get("belowCostItems") != before.get("belowCostItems")) and not can_below_cost(user):
+        raise HTTPException(403, "ليس لديك صلاحية تعديل إعدادات البيع بأقل من التكلفة")
     who = getattr(user, "full_name", None) or getattr(user, "username", None) or "مستخدم النظام"
     if row:
         row.value = json.dumps(new, ensure_ascii=False); row.updated_by = who

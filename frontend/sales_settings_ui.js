@@ -6,7 +6,9 @@
   var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
   var S = { settings: { defaultTaxType: '', taxCalcMethod: 'exclusive', confirmExempt: true }, loaded: false, saved: false, updated_by: '' }, draft = null;
 
+  var canBc = true;
   function load(force) {
+    api('GET', '/api/sales-smart/below-cost').then(function (r) { canBc = !!r.can_edit; }).catch(function () { });
     if (S.loaded && !force) return Promise.resolve(S.settings);
     return api('GET', '/api/app-settings/sales').then(function (r) { S.settings = Object.assign(S.settings, r.settings || {}); S.saved = !!r.saved; S.updated_by = r.updated_by || ''; S.loaded = true; applyCases(); return S.settings; })
       .catch(function () { return S.settings; });
@@ -123,8 +125,8 @@
       '<div class="ss2-row"><div><b>تفعيل الخصومات</b><small>عند الإيقاف لا تظهر حقول الخصم في الفاتورة ويرفضها النظام.</small></div><label class="ss2-sw"><input type="checkbox" id="ssDiscOn"' + (draft.discountsEnabled ? ' checked' : '') + '><i></i></label></div>' +
       (draft.discountsEnabled ? '<div class="ss2-row"><div><b>نطاق الخصم</b><small>«على البند»: حقل خصم لكل بند. «على الفاتورة»: خصم واحد على الإجمالي يُوزَّع على البنود.</small></div><div class="ss2-seg" id="ssDiscScope">' + [['line', 'على البند'], ['invoice', 'على الفاتورة'], ['both', 'الاثنان']].map(function (o) { return '<button type="button" data-v="' + o[0] + '"' + ((draft.discountScope || 'both') === o[0] ? ' class="on"' : '') + '>' + o[1] + '</button>'; }).join('') + '</div></div>' : '') + '</div>' +
       '<div class="ss2-sec"><div class="ss2-sh"><b>📉 البيع بأقل من التكلفة</b><div>عند الإيقاف يرفض النظام حفظ فاتورة فيها صنف سعره الفعلي (بعد الخصم) أقل من متوسط تكلفته، إلا الأصناف التي تضيفها في قائمة المسموح لها.</div></div>' +
-      '<div class="ss2-row"><div><b>السماح بالبيع بأقل من التكلفة</b><small>' + (draft.allowBelowCost === false ? 'غير مسموح إلا للأصناف في القائمة.' : 'مسموح لكل الأصناف (يظهر تنبيه فقط).') + '</small></div>' +
-      '<div style="display:flex;gap:10px;align-items:center"><label class="ss2-sw"><input type="checkbox" id="ssBcOn"' + (draft.allowBelowCost !== false ? ' checked' : '') + '><i></i></label>' +
+      '<div class="ss2-row"><div><b>السماح بالبيع بأقل من التكلفة</b><small>' + (canBc ? '' : '🔒 للعرض فقط — تعديلها يحتاج صلاحية خاصة. ') + (draft.allowBelowCost === false ? 'غير مسموح إلا للأصناف في القائمة.' : 'مسموح لكل الأصناف (يظهر تنبيه فقط).') + '</small></div>' +
+      '<div style="display:flex;gap:10px;align-items:center"><label class="ss2-sw"><input type="checkbox" id="ssBcOn"' + (draft.allowBelowCost !== false ? ' checked' : '') + (canBc ? '' : ' disabled') + '><i></i></label>' +
       '<button type="button" class="btn secondary" id="ssBcBtn"' + (draft.allowBelowCost !== false ? ' disabled title="القائمة تُستخدم عند إيقاف السماح العام"' : '') + '>📋 الأصناف المسموحة (' + (draft.belowCostItems || []).length + ') ' + (bcOpen ? '▴' : '▾') + '</button></div></div>' +
       (bcOpen && draft.allowBelowCost === false ? '<div class="ss2-row" style="display:block"><div style="display:flex;gap:6px;flex-wrap:wrap"><input id="ssBcIn" list="ssBcDl" placeholder="ابحث بكود أو اسم الصنف…" style="flex:1;min-width:220px;padding:7px 9px;border:1px solid #d5dde8;border-radius:8px;font:inherit"><datalist id="ssBcDl">' + (typeof items !== 'undefined' ? items : []).filter(function (i) { return !i.is_free_text; }).slice(0, 3000).map(function (i) { return '<option value="' + esc(i.code) + '">' + esc(i.name) + '</option>'; }).join('') + '</datalist><button type="button" class="btn secondary" id="ssBcAdd">➕ إضافة</button></div>' +
         '<div id="ssBcList" style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">' + ((draft.belowCostItems || []).map(function (c) { var it = (typeof items !== 'undefined' ? items : []).find(function (x) { return x.code === c; }); return '<span class="ssbc-chip">' + esc(c) + (it ? ' — ' + esc(it.name) : '') + ' <b data-c="' + esc(c) + '">✕</b></span>'; }).join('') || '<small style="color:#889">لا توجد أصناف مستثناة.</small>') + '</div></div>' : '') + '</div>' +
@@ -157,6 +159,7 @@
     var t = e.target; if (!t.closest || !t.closest('#ssRoot')) return;
     var sg = t.closest('#ssMethod button'); if (sg) { draft.taxCalcMethod = sg.dataset.v; render(); return; }
     if (t.closest('#ssSave')) save();
+    if (!canBc && t.closest('#ssBcAdd, #ssBcList b')) { if (typeof toast === 'function') toast('ليس لديك صلاحية تعديل هذه القائمة', 'error'); return; }
     if (t.closest('#ssBcBtn')) { bcOpen = !bcOpen; render(); return; }
     if (t.closest('#ssBcAdd')) {
       var inp = $('ssBcIn'), v = (inp.value || '').trim(), it = (typeof items !== 'undefined' ? items : []).find(function (x) { return x.code === v || x.name === v; });
@@ -206,7 +209,7 @@
     new MutationObserver(function () { if (box.style.display !== 'none' && box.style.display !== '') { if (S.loaded) applyToForm(); else load().then(applyToForm); } }).observe(box, { attributes: true, attributeFilter: ['style', 'class'] });
   }
   function init() { wrapToggle(); wrapSubmit(); wrapTab(); watchForm(); load(); }
-  window.SalesSettings = { badge: badge, caseStyle: styleOf, applyCases: applyCases, load: load, get: function () { return S.settings; }, apply: applyToForm };
+  window.SalesSettings = { reload: function () { return load(true); }, badge: badge, caseStyle: styleOf, applyCases: applyCases, load: load, get: function () { return S.settings; }, apply: applyToForm };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(init, 0); }); else setTimeout(init, 0);
   document.addEventListener('erp:loaded', function () { load(true).then(function () { var b = $('siNewFormBox'); if (b && b.style.display === 'block') info(); }); });
 })();

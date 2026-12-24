@@ -262,3 +262,45 @@ def send_email(body: EmailIn, db: Session = Depends(get_db), current_user=Depend
         except Exception:
             db.rollback()
     return {"sent": True}
+
+
+# ---------------- الأصناف المسموح بيعها بأقل من التكلفة (من شاشة المنتج) ----------------
+class BelowCostItemIn(BaseModel):
+    code: str
+    allowed: bool
+
+
+@router.get("/below-cost")
+def below_cost_state(db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    from app.routers.app_settings import _ss_get, can_below_cost
+    cur = _ss_get(db)[1]
+    return {"allow": bool(cur.get("allowBelowCost", True)), "items": cur.get("belowCostItems") or [], "can_edit": can_below_cost(current_user)}
+
+
+@router.put("/below-cost-item")
+def below_cost_item(body: BelowCostItemIn, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    import json as _j
+    from app.models.audit_log import AuditLog
+    from app.models.models import AppSetting
+    from app.routers.app_settings import SS_KEY, _ss_get, can_below_cost
+    if not can_below_cost(current_user):
+        raise HTTPException(403, "ليس لديك صلاحية تعديل الأصناف المسموح بيعها بأقل من التكلفة")
+    code = (body.code or "").strip()
+    if not db.query(Item).filter(Item.code == code).first():
+        raise HTTPException(404, "الصنف غير موجود")
+    row, cur = _ss_get(db)
+    items = [c for c in (cur.get("belowCostItems") or []) if c != code]
+    if body.allowed:
+        items.append(code)
+    if items == (cur.get("belowCostItems") or []):
+        return {"items": items, "changed": False}
+    cur["belowCostItems"] = items
+    who = getattr(current_user, "full_name", None) or getattr(current_user, "username", None) or "مستخدم النظام"
+    if row:
+        row.value, row.updated_by = _j.dumps(cur, ensure_ascii=False), who
+    else:
+        db.add(AppSetting(key=SS_KEY, value=_j.dumps(cur, ensure_ascii=False), updated_by=who))
+    db.add(AuditLog(entity_type="sales_settings", entity_id=code, action="update", actor=who,
+                    details=_j.dumps({"summary": ("السماح" if body.allowed else "منع") + f" ببيع الصنف {code} بأقل من التكلفة (من شاشة المنتج)"}, ensure_ascii=False)))
+    db.commit()
+    return {"items": items, "changed": True}
