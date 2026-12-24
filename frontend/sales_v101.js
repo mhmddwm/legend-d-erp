@@ -12,7 +12,8 @@
 
   function css() {
     if ($('v101Css')) return; var s = document.createElement('style'); s.id = 'v101Css';
-    s.textContent = '.si-cases{display:flex;flex-wrap:wrap;gap:6px}.si-case{border:1px solid #cbd5e1;background:#fff;border-radius:16px;padding:3px 11px;font:inherit;font-size:12.5px;cursor:pointer}.si-case.on{background:#fff4dc;border-color:#e8b84a;color:#7a5200;font-weight:700}' +
+    s.textContent = '.sc-dd{position:relative}.sc-btn{width:100%;min-height:38px;display:flex;align-items:center;gap:4px;flex-wrap:wrap;text-align:right;background:#fff;border:1px solid #d5dde8;border-radius:8px;padding:4px 10px;font:inherit;cursor:pointer}.sc-btn .si-badge{margin:0}.sc-car{margin-inline-start:auto;color:#667}.sc-pop{position:absolute;z-index:50;inset-inline:0;top:100%;margin-top:2px;background:#fff;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 8px 24px rgba(15,39,68,.18);max-height:260px;overflow:auto}.sc-pop[hidden]{display:none}.sc-it{display:flex;align-items:center;gap:7px;padding:8px 12px;cursor:pointer;font-size:13px}.sc-it:hover{background:#f3f7fc}.sc-it.on{background:#fff8e6}.sc-dot{width:11px;height:11px;border-radius:50%;display:inline-block}.sc-add{padding:9px 12px;border-top:1px solid #e3e9f1;color:#1d4a85;font-weight:600;cursor:pointer;position:sticky;bottom:0;background:#fff}.sc-add:hover{background:#f3f7fc}' +
+      '.si-cases{display:flex;flex-wrap:wrap;gap:6px}.si-case{border:1px solid #cbd5e1;background:#fff;border-radius:16px;padding:3px 11px;font:inherit;font-size:12.5px;cursor:pointer}.si-case.on{background:#fff4dc;border-color:#e8b84a;color:#7a5200;font-weight:700}' +
       '.si-h{font-size:11.5px;color:#64748b;margin-top:3px;line-height:1.7}.si-h a{color:#1d4a85;cursor:pointer;text-decoration:underline;margin-inline-end:6px}.si-h .w{color:#c62828;font-weight:700}.si-h .pf{color:#2e7d32;font-weight:700}' +
       '.si-badge{display:inline-block;background:#fff4dc;color:#7a5200;border:1px solid #f1d79a;border-radius:10px;padding:0 7px;font-size:11px;margin-inline-start:4px}' +
       '#siPrevBtn{margin-inline-start:8px}.v101-mod{position:fixed;inset:0;background:rgba(15,39,68,.55);z-index:9999;display:flex;align-items:center;justify-content:center}.v101-mod .bx{background:#fff;border-radius:12px;width:min(900px,96vw);height:92vh;display:flex;flex-direction:column;overflow:hidden}.v101-mod .hd{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1px solid #e3e9f1}.v101-mod iframe{flex:1;border:0;background:#eef1f5}';
@@ -22,14 +23,34 @@
   function isEdit() { return !!window.__siEditing; }
 
   /* ---------- الحالات الخاصة ---------- */
+  var ddOpen = false, PALX = ['#e11d48', '#f97316', '#eab308', '#16a34a', '#0ea5e9', '#6366f1', '#a855f7', '#64748b'];
+  function badgeOf(x) { return (window.SalesSettings && SalesSettings.badge) ? SalesSettings.badge(x) : '<span class="si-badge">' + esc(x) + '</span>'; }
   function renderCases() {
     var box = $('siCases'); if (!box) return;
     var all = (settings().specialCases || []).slice(); sel.forEach(function (x) { if (all.indexOf(x) < 0) all.push(x); });
-    box.innerHTML = all.length ? all.map(function (x) { var st = (settings().specialCaseStyles || {})[x] || {}, c = st.color || '#b45309', on = sel.indexOf(x) >= 0; return '<button type="button" class="si-case' + (on ? ' on' : '') + '" data-c="' + esc(x) + '" style="border-color:' + c + ';' + (on ? 'background:' + c + ';color:#fff' : 'color:' + c) + '">' + (st.icon ? esc(st.icon) + ' ' : '') + esc(x) + '</button>'; }).join('') : '<small style="color:#889">عرّف الحالات من «إعدادات المبيعات»</small>';
+    var st = settings().specialCaseStyles || {};
+    box.innerHTML = '<div class="sc-dd"><button type="button" class="sc-btn">' + (sel.length ? sel.map(badgeOf).join('') : '<span style="color:#889">اختر الحالة الخاصة…</span>') + '<i class="sc-car">▾</i></button>' +
+      '<div class="sc-pop"' + (ddOpen ? '' : ' hidden') + '>' + (all.length ? all.map(function (x) {
+        var s1 = st[x] || {}, on = sel.indexOf(x) >= 0;
+        return '<label class="sc-it' + (on ? ' on' : '') + '" data-c="' + esc(x) + '"><input type="checkbox"' + (on ? ' checked' : '') + '> <span class="sc-dot" style="background:' + (s1.color || '#b45309') + '"></span> ' + (s1.icon ? esc(s1.icon) + ' ' : '') + esc(x) + '</label>';
+      }).join('') : '<div style="padding:8px;color:#889;font-size:12px">لا توجد حالات بعد.</div>') +
+      '<div class="sc-add" role="button">➕ إضافة حالة جديدة</div></div></div>';
   }
   document.addEventListener('click', function (e) {
-    var b = e.target.closest && e.target.closest('#siCases .si-case'); if (!b) return;
-    var c = b.dataset.c, i = sel.indexOf(c); if (i >= 0) sel.splice(i, 1); else sel.push(c); renderCases();
+    var t = e.target; if (!t.closest) return;
+    var cont = t.closest('#siCases');
+    if (!cont) { if (ddOpen) { ddOpen = false; var p = document.querySelector('#siCases .sc-pop'); if (p) p.hidden = true; } return; }
+    if (t.closest('.sc-btn')) { ddOpen = !ddOpen; var pp = cont.querySelector('.sc-pop'); if (pp) pp.hidden = !ddOpen; return; }
+    var it = t.closest('.sc-it');
+    if (it) { e.preventDefault(); var c = it.dataset.c, k = sel.indexOf(c); if (k >= 0) sel.splice(k, 1); else sel.push(c); renderCases(); return; }
+    if (t.closest('.sc-add')) {
+      var nm = (prompt('اسم الحالة الجديدة:') || '').trim().slice(0, 30); if (!nm) return;
+      var cur = (settings().specialCases || []).slice(); if (cur.indexOf(nm) >= 0) { if (sel.indexOf(nm) < 0) sel.push(nm); renderCases(); return; }
+      var styles = Object.assign({}, settings().specialCaseStyles || {}); styles[nm] = { color: PALX[cur.length % PALX.length], icon: '', shape: 'pill' };
+      api('PUT', '/api/app-settings/sales', { settings: { specialCases: cur.concat(nm), specialCaseStyles: styles } })
+        .then(function () { sel.push(nm); return window.SalesSettings && SalesSettings.reload ? SalesSettings.reload() : null; })
+        .then(function () { renderCases(); }).catch(function (er) { alert(er.message || 'تعذّرت إضافة الحالة (يلزم صلاحية تعديل إعدادات المبيعات)'); });
+    }
   });
 
   /* ---------- تلميحات الأسعار على الأسطر ---------- */

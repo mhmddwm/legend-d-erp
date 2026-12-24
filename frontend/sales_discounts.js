@@ -34,6 +34,7 @@
   function css() {
     if ($('sdCss')) return; var s = document.createElement('style'); s.id = 'sdCss';
     s.textContent = '.sd-box{display:flex;gap:4px;align-items:center;margin-top:4px;font-size:11.5px;color:#7a5c00}.sd-box input{width:62px!important;padding:3px 5px!important;font-size:12px!important;border:1px solid #e6c36a!important;background:#fffbea!important}' +
+      'table:has(> #siLinesBody){table-layout:auto!important}#siLinesBody td.linetotal{white-space:nowrap;min-width:118px;font-variant-numeric:tabular-nums}#siLinesBody td:last-child{width:44px;min-width:44px;white-space:nowrap}' +
       '#siDiscRow .sdi{display:flex;gap:6px;align-items:center}#siDiscRow input{width:80px;padding:4px 6px;border:1px solid #e6c36a;background:#fffbea;border-radius:6px;font:inherit}';
     document.head.appendChild(s);
   }
