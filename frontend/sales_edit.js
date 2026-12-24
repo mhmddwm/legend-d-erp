@@ -46,6 +46,7 @@
         window.__siEditOwn[it.code] = (window.__siEditOwn[it.code] || 0) + (Number(l.qty) || 0);
         return { id: ++lineCounter, itemCode: it.code || '', qty: v.qty, price: v.price, unit: v.unit || '', exempt: !!l.tax_exempt, dpct: Number(l.discount_pct) || 0, damt: Number(l.discount_amount) || 0 };
       });
+      if (window.SalesCharges) SalesCharges.setFromInvoice(inv);
       if (window.SalesDisc) SalesDisc.setInv(inv.invoice_discount_pct, inv.invoice_discount_amount);
       if (!siLines.length) addSiLine(); else renderSiLines();
     }

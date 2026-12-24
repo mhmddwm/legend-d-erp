@@ -988,6 +988,7 @@ class SalesInvoice(Base):
     round_adj = Column(Numeric(18, 2), nullable=False, default=0, server_default='0')   # فرق التقريب (مضاف للإجمالي)
     discount_total = Column(Numeric(18, 2), nullable=False, default=0, server_default='0')            # v104: إجمالي الخصومات
     invoice_discount_pct = Column(Numeric(9, 4), nullable=False, default=0, server_default='0')
+    outside_charges_total = Column(Numeric(18, 2), nullable=False, default=0, server_default='0')   # v108: رسوم خارج الفاتورة (على ذمة العميل)
     invoice_discount_amount = Column(Numeric(18, 2), nullable=False, default=0, server_default='0')
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -998,6 +999,19 @@ class SalesInvoice(Base):
         return self.inv_date + timedelta(days=self.payment_terms_days or 0)
 
     lines = relationship("SalesInvoiceLine", backref="invoice", cascade="all, delete-orphan")
+    charges = relationship("SalesInvoiceCharge", backref="invoice", cascade="all, delete-orphan", order_by="SalesInvoiceCharge.id")
+
+
+class SalesInvoiceCharge(Base):
+    """رسوم إضافية على الفاتورة: inside = ضمن الفاتورة وخاضعة للضريبة، outside = على ذمة العميل خارج إجمالي الفاتورة وضريبتها."""
+    __tablename__ = "sales_invoice_charges"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    inv_number = Column(String(30), ForeignKey("sales_invoices.inv_number", ondelete="CASCADE"), nullable=False, index=True)
+    type_code = Column(String(30), nullable=True)
+    name = Column(String(100), nullable=False)
+    mode = Column(String(10), nullable=False, default="inside")
+    account_code = Column(String(20), nullable=True)
+    amount = Column(Numeric(18, 2), nullable=False, default=0)
 
 
 class SalesInvoiceLine(Base):

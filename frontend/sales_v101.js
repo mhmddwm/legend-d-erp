@@ -142,11 +142,12 @@
       });
     }
     if (!lines.length) { err.textContent = 'أضف صنفاً واحداً على الأقل لعرض المعاينة'; return; }
+    if (window.SalesCharges) lt += SalesCharges.inside();
     var r0 = (typeof pinvTaxPreview === 'function') ? pinvTaxPreview(lt - ex, tax, method) : { subtotal: lt - ex, tax: 0, total: lt - ex };
     var sub = r0.subtotal + ex, tot = r0.total + ex, rt = roundTotal(tot);
     var due = new Date(($('siDate') || {}).value || Date.now()); due.setDate(due.getDate() + (parseInt(($('siTerms') || {}).value, 10) || 0));
     var inv = { inv_number: (($('siManualNo') || {}).value || '').trim() || (isEdit() ? window.__siEditing : 'معاينة'), inv_date: ($('siDate') || {}).value, customer_code: cust, customer_ref_number: ($('siCustomerRef') || {}).value || null,
-      delivery_number: dnNo || null, subtotal: sub, tax_amount: r0.tax, total: rt, status: 'posted', payment_terms_days: parseInt(($('siTerms') || {}).value, 10) || 0, notes: ($('siNotes') || {}).value || '', lines: lines, discount_total: (window.SalesDisc && SalesDisc.on() ? SalesDisc.calc().discTotal : 0), created_at: new Date().toISOString(), tax_type_code: tax || null, due_date: due.toISOString().slice(0, 10) };
+      delivery_number: dnNo || null, subtotal: sub, tax_amount: r0.tax, total: rt, status: 'posted', payment_terms_days: parseInt(($('siTerms') || {}).value, 10) || 0, notes: ($('siNotes') || {}).value || '', lines: lines, discount_total: (window.SalesDisc && SalesDisc.on() ? SalesDisc.calc().discTotal : 0), charges: (window.SalesCharges ? SalesCharges.state().filter(function (r) { return +r.amount > 0; }).map(function (r) { var t = ((settings().chargeTypes || []).find(function (x) { return x.code === r.type; })) || {}; return { name: t.name || '', mode: t.mode || 'inside', amount: +r.amount }; }) : []), outside_charges_total: (window.SalesCharges ? SalesCharges.outside() : 0), created_at: new Date().toISOString(), tax_type_code: tax || null, due_date: due.toISOString().slice(0, 10) };
     try {
       var T = PrintEngine.TYPES.sales_invoice, model = T.build(inv), co = await PrintEngine.company(), cfg; await PrintEngine.store && PrintEngine.templatesFor;
       try { await api('GET', '/api/app-settings/print-templates').then(function (x) { PrintEngine.store.templates = x.templates || []; PrintEngine.store.loaded = true; }); } catch (e) { }

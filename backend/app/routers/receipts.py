@@ -176,8 +176,13 @@ def invoice_returned(db, inv_number: str) -> float:
               .filter(SalesReturn.inv_number == inv_number, SalesReturn.status != "cancelled").scalar())
 
 
+def inv_due(inv) -> float:
+    """المستحق على العميل = إجمالي الفاتورة + الرسوم خارج الفاتورة (v108)."""
+    return _f(inv.total) + _f(getattr(inv, "outside_charges_total", 0))
+
+
 def invoice_outstanding(db, inv: SalesInvoice) -> float:
-    return round(_f(inv.total) - invoice_returned(db, inv.inv_number) - invoice_paid(db, inv.inv_number), 2)
+    return round(inv_due(inv) - invoice_returned(db, inv.inv_number) - invoice_paid(db, inv.inv_number), 2)
 
 
 OPENING = "OPENING"      # تخصيص «الرصيد الافتتاحي» في سندات القبض
@@ -419,10 +424,10 @@ def open_invoices(db, customer_code: str) -> list:
     for inv in db.query(SalesInvoice).filter(SalesInvoice.customer_code == customer_code, SalesInvoice.status == "posted") \
             .order_by(SalesInvoice.inv_date, SalesInvoice.inv_number).all():
         ret, paid = invoice_returned(db, inv.inv_number), invoice_paid(db, inv.inv_number)
-        outstanding = round(_f(inv.total) - ret - paid, 2)
+        outstanding = round(inv_due(inv) - ret - paid, 2)
         if outstanding > 0.01:
             out.append({"inv_number": inv.inv_number, "inv_date": inv.inv_date.isoformat(), "due_date": inv.due_date.isoformat(),
-                        "total": _f(inv.total), "returned": ret, "paid": paid, "outstanding": outstanding,
+                        "total": inv_due(inv), "returned": ret, "paid": paid, "outstanding": outstanding,
                         "days_overdue": max((date_type.today() - inv.due_date).days, 0)})
     return out
 
@@ -453,7 +458,7 @@ def search_open_invoices(q: str = "", limit: int = Query(50, le=200), db: Sessio
         if outstanding <= 0.01:
             continue
         out.append({"inv_number": inv.inv_number, "inv_date": inv.inv_date.isoformat(), "due_date": inv.due_date.isoformat(),
-                    "customer_code": inv.customer_code, "customer_name": c.name if c else "", "total": _f(inv.total),
+                    "customer_code": inv.customer_code, "customer_name": c.name if c else "", "total": inv_due(inv),
                     "outstanding": outstanding, "days_overdue": max((date_type.today() - inv.due_date).days, 0)})
         if len(out) >= limit:
             break
@@ -473,7 +478,7 @@ def customer_statement(customer_code: str, db: Session = Depends(get_db)):
                    "description": "رصيد افتتاحي", "debit": ob if ob > 0 else 0.0, "credit": -ob if ob < 0 else 0.0})
     for inv in db.query(SalesInvoice).filter(SalesInvoice.customer_code == customer_code, SalesInvoice.status == "posted").all():
         mv.append({"date": inv.inv_date, "doc_type": "sales_invoice", "doc_number": inv.inv_number,
-                   "description": f"فاتورة مبيعات {inv.inv_number}", "debit": _f(inv.total), "credit": 0.0})
+                   "description": f"فاتورة مبيعات {inv.inv_number}" + (f" (تشمل رسوماً خارج الفاتورة {_f(inv.outside_charges_total):,.2f})" if _f(inv.outside_charges_total) else ""), "debit": inv_due(inv), "credit": 0.0})
     for rt in db.query(SalesReturn).filter(SalesReturn.customer_code == customer_code, SalesReturn.status != "cancelled").all():
         mv.append({"date": rt.rt_date, "doc_type": "sales_return", "doc_number": rt.rt_number,
                    "description": f"مرتجع مبيعات {rt.rt_number} (على فاتورة {rt.inv_number})", "debit": 0.0, "credit": _f(rt.total)})

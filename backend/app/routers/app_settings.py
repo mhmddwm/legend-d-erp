@@ -258,7 +258,7 @@ def put_print_templates(payload: dict, db: Session = Depends(get_db), user=Depen
 SS_KEY = "sales_settings"
 SS_DEFAULTS = {"defaultTaxType": "", "taxCalcMethod": "exclusive", "confirmExempt": True,
                "roundMode": "none", "roundStep": 0.05,
-               "discountsEnabled": False, "discountScope": "both", "allowBelowCost": True, "belowCostItems": [],
+               "discountsEnabled": False, "discountScope": "both", "allowBelowCost": True, "belowCostItems": [], "chargesEnabled": False, "chargeTypes": [],
                "specialCasesEnabled": True, "specialCaseStyles": {},
                "specialCases": ["عميل مميز", "بيع بخسارة", "عينة / هدية", "تحت المراجعة", "طلب خاص"]}
 
@@ -347,6 +347,35 @@ def put_sales_settings(payload: SettingsIn, db: Session = Depends(get_db),
             shape = v.get("shape") if v.get("shape") in ("pill", "square", "outline", "tag") else "pill"
             st[k] = {"color": col, "icon": str(v.get("icon") or "")[:4], "shape": shape}
         new["specialCaseStyles"] = st
+    if "chargesEnabled" in inc:
+        new["chargesEnabled"] = bool(inc["chargesEnabled"])
+    if "chargeTypes" in inc:
+        from app.models.models import Account
+        out, used = [], set()
+        for i, t in enumerate((inc["chargeTypes"] or [])[:30]):
+            if not isinstance(t, dict):
+                continue
+            name = str(t.get("name") or "").strip()[:60]
+            if not name:
+                raise HTTPException(400, "اسم الرسم مطلوب")
+            mode = t.get("mode")
+            if mode not in ("inside", "outside"):
+                raise HTTPException(400, f"نوع المعالجة غير صحيح للرسم «{name}»")
+            acc = str(t.get("account") or "").strip()
+            if mode == "outside" and not acc:
+                raise HTTPException(400, f"الرسم «{name}» خارج الفاتورة: اختر حساب الإيراد (مثل إيرادات أخرى)")
+            if acc and not db.query(Account).filter(Account.code == acc).first():
+                raise HTTPException(400, f"حساب الرسم «{name}» غير موجود بدليل الحسابات")
+            code = str(t.get("code") or "").strip()[:30] or f"CH{i + 1}"
+            while code in used:
+                code += "x"
+            used.add(code)
+            try:
+                da = max(float(t.get("default_amount") or 0), 0)
+            except (TypeError, ValueError):
+                da = 0
+            out.append({"code": code, "name": name, "mode": mode, "account": acc, "default_amount": da})
+        new["chargeTypes"] = out
     if "allowBelowCost" in inc:
         new["allowBelowCost"] = bool(inc["allowBelowCost"])
     if "belowCostItems" in inc:
@@ -369,7 +398,7 @@ def put_sales_settings(payload: SettingsIn, db: Session = Depends(get_db),
         row.value = json.dumps(new, ensure_ascii=False); row.updated_by = who
     else:
         db.add(AppSetting(key=SS_KEY, value=json.dumps(new, ensure_ascii=False), updated_by=who))
-    labels = {"defaultTaxType": "نوع الضريبة الافتراضي", "taxCalcMethod": "طريقة الاحتساب", "confirmExempt": "تأكيد البنود المعفاة", "roundMode": "نمط التقريب", "roundStep": "خطوة التقريب", "specialCases": "الحالات الخاصة", "specialCasesEnabled": "تفعيل الحالات الخاصة", "specialCaseStyles": "ألوان/أشكال الحالات", "discountsEnabled": "تفعيل الخصومات", "allowBelowCost": "السماح بالبيع بأقل من التكلفة", "belowCostItems": "أصناف مسموح بيعها بأقل من التكلفة", "discountScope": "نطاق الخصم"}
+    labels = {"defaultTaxType": "نوع الضريبة الافتراضي", "taxCalcMethod": "طريقة الاحتساب", "confirmExempt": "تأكيد البنود المعفاة", "roundMode": "نمط التقريب", "roundStep": "خطوة التقريب", "specialCases": "الحالات الخاصة", "specialCasesEnabled": "تفعيل الحالات الخاصة", "specialCaseStyles": "ألوان/أشكال الحالات", "discountsEnabled": "تفعيل الخصومات", "allowBelowCost": "السماح بالبيع بأقل من التكلفة", "belowCostItems": "أصناف مسموح بيعها بأقل من التكلفة", "discountScope": "نطاق الخصم", "chargesEnabled": "تفعيل الرسوم الإضافية", "chargeTypes": "أنواع الرسوم الإضافية"}
     ch = [k for k in new if new[k] != before.get(k)]
     if ch:
         db.add(AuditLog(entity_type="sales_settings", entity_id="all", action="update", actor=who,

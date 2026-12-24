@@ -126,7 +126,25 @@ class SalesInvoiceLineIn(BaseModel):
     discount_amount: float = Field(default=0, ge=0)    # أو مبلغ إجمالي للبند
 
 
+class ChargeIn(BaseModel):
+    type_code: str
+    amount: float = Field(gt=0)
+
+
+class ChargeOut(BaseModel):
+    id: int
+    type_code: Optional[str] = None
+    name: str
+    mode: str
+    account_code: Optional[str] = None
+    amount: float
+
+    class Config:
+        from_attributes = True
+
+
 class SalesInvoiceIn(BaseModel):
+    charges: List[ChargeIn] = []
     invoice_discount_pct: float = Field(default=0, ge=0)
     invoice_discount_amount: float = Field(default=0, ge=0)
     inv_number: Optional[str] = None   # رقم يدوي (اختياري؛ فارغ = تلقائي)
@@ -156,6 +174,7 @@ class SalesInvoiceUpdate(BaseModel):
 
 
 class SalesInvoiceEditIn(BaseModel):
+    charges: List[ChargeIn] = []
     invoice_discount_pct: float = Field(default=0, ge=0)
     invoice_discount_amount: float = Field(default=0, ge=0)
     special_cases: Optional[List[str]] = None
@@ -214,6 +233,8 @@ class SalesInvoiceOut(BaseModel):
     special_cases: List[str] = []
     round_adj: float = 0
     discount_total: float = 0
+    outside_charges_total: float = 0
+    charges: List[ChargeOut] = []
     invoice_discount_pct: float = 0
     invoice_discount_amount: float = 0
     profit: Optional[float] = None   # يظهر فقط لمن يملك صلاحية «الأرباح»

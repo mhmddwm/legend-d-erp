@@ -88,7 +88,7 @@ def calc_receivable(db: Session, customer_code: str) -> float:
     """الرصيد المستحق على العميل = فواتير مبيعات مرحّلة ناقص مرتجعات
     (لاحقاً: ناقص مدفوعات عملاء عند بنائها في مرحلة تالية)."""
     invoiced = (
-        db.query(func.coalesce(func.sum(SalesInvoice.total), 0))
+        db.query(func.coalesce(func.sum(SalesInvoice.total + SalesInvoice.outside_charges_total), 0))
         .filter(SalesInvoice.customer_code == customer_code, SalesInvoice.status != "cancelled")
         .scalar()
     )
@@ -120,7 +120,7 @@ def bulk_receivables(db: Session):
     from app.models.service_catalog import ServiceInvoice
     from app.models.receipts import CustomerReceipt, CustomerReceiptAllocation
     from app.models.pos import PosSale
-    inv = dict(db.query(SalesInvoice.customer_code, func.coalesce(func.sum(SalesInvoice.total), 0))
+    inv = dict(db.query(SalesInvoice.customer_code, func.coalesce(func.sum(SalesInvoice.total + SalesInvoice.outside_charges_total), 0))
                .filter(SalesInvoice.status != "cancelled").group_by(SalesInvoice.customer_code).all())
     ret = dict(db.query(SalesReturn.customer_code, func.coalesce(func.sum(SalesReturn.total), 0))
                .filter(SalesReturn.status != "cancelled").group_by(SalesReturn.customer_code).all())
@@ -572,7 +572,7 @@ def _post_sales_invoice_journal(db: Session, invoice: SalesInvoice, subtotal, ta
         source_type="sales_invoice",
         source_ref=invoice.inv_number,
         cost_center_code=invoice.cost_center_code,
-        total_amount=total,
+        total_amount=_to_float(total) + _to_float(invoice.outside_charges_total),
     )
 
     db.add(JournalEntryLine(
@@ -582,9 +582,13 @@ def _post_sales_invoice_journal(db: Session, invoice: SalesInvoice, subtotal, ta
     ))
     # بنود حرة بحساب إيراد مخصص: تُفصل في سطور مستقلة (الصافي بعد الضريبة الشاملة إن وُجدت)
     custom = {}
+    from app.models.models import SalesInvoiceCharge
+    _chg = db.query(SalesInvoiceCharge).filter(SalesInvoiceCharge.inv_number == invoice.inv_number).all()
+    _chg_in = [c for c in _chg if c.mode != "outside"]
+    _chg_out = [c for c in _chg if c.mode == "outside"]
     _lines = db.query(SalesInvoiceLine).filter(SalesInvoiceLine.inv_number == invoice.inv_number).all()
-    if any((x.revenue_account_code or "") not in ("", revenue_account.code) for x in _lines):
-        g_all = sum(_to_float(x.qty) * _to_float(x.unit_price) for x in _lines)
+    if any((x.revenue_account_code or "") not in ("", revenue_account.code) for x in _lines) or any((c.account_code or "") not in ("", revenue_account.code) for c in _chg_in):
+        g_all = sum(_to_float(x.qty) * _to_float(x.unit_price) for x in _lines) + sum(_to_float(c.amount) for c in _chg_in)
         g_ex = sum(_to_float(x.qty) * _to_float(x.unit_price) for x in _lines if x.tax_exempt)
         t_amt = _to_float(tax_amount)
         base = _to_float(subtotal) - g_ex
@@ -597,6 +601,11 @@ def _post_sales_invoice_journal(db: Session, invoice: SalesInvoice, subtotal, ta
             g = _to_float(x.qty) * _to_float(x.unit_price)
             n = round(g / (1 + rate) if (incl and not x.tax_exempt) else g, 2)
             custom[x.revenue_account_code] = round(custom.get(x.revenue_account_code, 0) + n, 2)
+        for c in _chg_in:
+            if (c.account_code or "") in ("", revenue_account.code):
+                continue
+            n = round(_to_float(c.amount) / (1 + rate) if incl else _to_float(c.amount), 2)
+            custom[c.account_code] = round(custom.get(c.account_code, 0) + n, 2)
     main_credit = round(_to_float(subtotal) - sum(custom.values()), 2)
     db.add(JournalEntryLine(
         entry_id=entry.id, line_no=2, account_code=revenue_account.code,
@@ -615,6 +624,11 @@ def _post_sales_invoice_journal(db: Session, invoice: SalesInvoice, subtotal, ta
             line_description=f"ضريبة القيمة المضافة المستحقة — فاتورة {invoice.inv_number}",
             tax_type_code=tax_type.code, tax_rate=tax_type.rate, tax_amount=tax_amount,
         ))
+    for _k, c in enumerate(_chg_out):      # رسوم خارج الفاتورة: مدين العميل / دائن حساب الإيراد المحدد (بلا ضريبة)
+        db.add(JournalEntryLine(entry_id=entry.id, line_no=40 + 2 * _k, account_code=receivable_account.code, debit=_to_float(c.amount), credit=0,
+                                line_description=f"{c.name} (خارج الفاتورة) على العميل {invoice.customer_code} — فاتورة {invoice.inv_number}"))
+        db.add(JournalEntryLine(entry_id=entry.id, line_no=41 + 2 * _k, account_code=c.account_code, debit=0, credit=_to_float(c.amount),
+                                line_description=f"{c.name} — فاتورة {invoice.inv_number}"))
     adj = _to_float(invoice.round_adj)
     if abs(adj) >= 0.005:
         db.add(JournalEntryLine(
@@ -1028,6 +1042,39 @@ def _prep_direct_lines(db: Session, lines):
     return out
 
 
+def _apply_charges(db: Session, inv, charges) -> float:
+    """يستبدل رسوم الفاتورة الإضافية. يعيد مجموع الرسوم «داخل الفاتورة» (تُضاف لوعاء الضريبة)،
+    ويخزّن مجموع «خارج الفاتورة» في inv.outside_charges_total (على ذمة العميل بلا ضريبة)."""
+    from app.routers.app_settings import _ss_get
+    from app.models.models import SalesInvoiceCharge, Account
+    db.query(SalesInvoiceCharge).filter(SalesInvoiceCharge.inv_number == inv.inv_number).delete()
+    db.expire(inv, ["charges"])
+    inv.outside_charges_total = 0
+    if not charges:
+        return 0.0
+    _, cur = _ss_get(db)
+    if not cur.get("chargesEnabled"):
+        raise HTTPException(400, "الرسوم الإضافية غير مفعّلة في إعدادات المبيعات")
+    types = {t["code"]: t for t in (cur.get("chargeTypes") or [])}
+    inside = outside = 0.0
+    for c in charges:
+        t = types.get(c.type_code)
+        if not t:
+            raise HTTPException(400, f"نوع الرسم غير موجود: {c.type_code}")
+        if t.get("account") and not db.query(Account).filter(Account.code == t["account"]).first():
+            raise HTTPException(400, f"حساب الرسم «{t['name']}» غير موجود بدليل الحسابات")
+        amt = round(float(c.amount), 2)
+        db.add(SalesInvoiceCharge(inv_number=inv.inv_number, type_code=t["code"], name=t["name"], mode=t["mode"],
+                                  account_code=t.get("account") or None, amount=amt))
+        if t["mode"] == "outside":
+            outside += amt
+        else:
+            inside += amt
+    inv.outside_charges_total = round(outside, 2)
+    db.flush()
+    return round(inside, 2)
+
+
 def _check_below_cost(db: Session, prepared, calc):
     """يمنع البيع بأقل من التكلفة إن كان غير مسموح في الإعدادات، إلا للأصناف المستثناة في القائمة."""
     from app.routers.app_settings import _ss_get
@@ -1232,6 +1279,7 @@ def _create_sales_invoice_core(payload, db, actor=None):
                     qty=dline.qty, unit_price=dline.unit_price, unit_cost=dline.unit_cost,
                 ))
                 lines_total += _to_float(dline.qty) * _to_float(dline.unit_price)
+            lines_total += _apply_charges(db, invoice, payload.charges)
 
             subtotal, tax_amount, total, tax_type = _resolve_invoice_tax(
                 db, lines_total, payload.tax_type_code, payload.tax_calc_method
@@ -1285,6 +1333,7 @@ def _create_sales_invoice_core(payload, db, actor=None):
         invoice.discount_total, invoice.invoice_discount_amount = disc_total, inv_d
         invoice.invoice_discount_pct = payload.invoice_discount_pct or 0
         lines_total, exempt_total, cogs_total = _add_direct_lines(db, invoice, prepared_lines, payload.inv_date, payload.warehouse_id, payload.location_id, calc)
+        lines_total += _apply_charges(db, invoice, payload.charges)
 
         subtotal, tax_amount, total, tax_type = _resolve_invoice_tax(
             db, lines_total, payload.tax_type_code, payload.tax_calc_method, exempt_total
@@ -1402,6 +1451,7 @@ def update_sales_invoice(inv_number: str, payload: SalesInvoiceEditIn, db: Sessi
             inv.invoice_discount_pct = payload.invoice_discount_pct or 0
             lines_total, exempt_total, cogs_total = _add_direct_lines(db, inv, prepared, payload.inv_date, payload.warehouse_id, payload.location_id, calc)
             inv.cogs_total = round(cogs_total, 2)
+        lines_total += _apply_charges(db, inv, payload.charges)
         subtotal, tax_amount, total, tax_type = _resolve_invoice_tax(db, lines_total, payload.tax_type_code, payload.tax_calc_method, exempt_total)
         total = _finalize_round(db, inv, total)
         inv.subtotal, inv.tax_amount, inv.total = subtotal, tax_amount, total
@@ -1449,6 +1499,8 @@ def delete_sales_invoice(inv_number: str, db: Session = Depends(get_db), current
         db.flush()
         _drop_entry(db, e1)
         _drop_entry(db, e2)
+        from app.models.models import SalesInvoiceCharge
+        db.query(SalesInvoiceCharge).filter(SalesInvoiceCharge.inv_number == inv.inv_number).delete()
         db.query(SalesInvoiceLine).filter(SalesInvoiceLine.inv_number == inv.inv_number).delete()
         db.query(SalesInvoice).filter(SalesInvoice.inv_number == inv.inv_number).delete()
         from app.routers.purchasing import _audit

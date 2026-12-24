@@ -94,7 +94,7 @@
     partyLabel: 'العميل', qr: true, words: true, thermal: true, titleTax: true,
     cols: colDefs(['no', 'code', 'name', 'unit', 'qty', 'price', 'taxable', 'vat', 'total'], ['disc']),
     meta: META([['number', 'رقم الفاتورة'], ['date', 'التاريخ'], ['time', 'الوقت', false], ['due', 'الاستحقاق'], ['terms', 'مدة السداد', false], ['ref', 'مرجع العميل', false], ['so', 'أمر البيع', false]]),
-    totals: TOT([['disc', 'إجمالي الخصم (مُطبَّق على الأسعار)'], ['subtotal', 'الإجمالي بدون ضريبة'], ['vat', 'ضريبة القيمة المضافة'], ['total', 'الإجمالي شامل الضريبة']]),
+    totals: TOT([['disc', 'إجمالي الخصم (مُطبَّق على الأسعار)'], ['subtotal', 'الإجمالي بدون ضريبة'], ['vat', 'ضريبة القيمة المضافة'], ['total', 'الإجمالي شامل الضريبة'], ['outside', 'رسوم أخرى على العميل (خارج الفاتورة)'], ['due', 'المستحق على العميل']]),
     sigs: ['المستلم', 'البائع'],
     sample: function () { return { title: 'فاتورة ضريبية مبسطة', titleEn: 'Simplified Tax Invoice', number: 'INV-000123', meta: { number: 'INV-000123', date: today(), time: '14:35', due: today(), terms: '30 يوم', ref: 'PO-778', so: 'SO-000045' },
       party: { label: 'العميل', name: 'شركة الأفق التجارية', vat: '310122393500003', address: '1234 الملك فهد، العليا، الرياض 12345', phone: '0501234567' },
@@ -102,13 +102,13 @@
       totals: [{ key: 'subtotal', value: 846 }, { key: 'vat', value: 126.9 }, { key: 'total', value: 972.9, strong: true }], amount: 972.9, vatAmount: 126.9, date: today(), qrOn: true, notes: 'ملاحظة تجريبية على الفاتورة' }; },
     build: function (inv) {
       var SE = window.SalesExt, cl = SE && SE.computeLines ? SE.computeLines(inv) : null, tax = Number(inv.tax_amount) || 0, cust = custParty(inv.customer_code);
-      var rows = (inv.lines || []).map(function (l, i) { var x = cl ? cl.rows[i] : null, q = Number(l.qty) || 0, p = Number(l.unit_price) || 0;
+      var rows = (window.SalesExt && SalesExt.allLines ? SalesExt.allLines(inv) : (inv.lines || [])).map(function (l, i) { var x = cl ? cl.rows[i] : null, q = Number(l.qty) || 0, p = Number(l.unit_price) || 0;
         var f = Number(l.unit_factor) || 1, mu = l.unit_name && f > 1; return { no: i + 1, code: itCode(l), name: itName(l), unit: mu ? l.unit_name : itUnit(l), qty: mu ? q / f : q, price: (x ? x.unitEx : p) * (mu ? f : 1), taxable: x ? x.taxable : q * p, vat: x ? x.vat : 0, total: x ? x.total : q * p }; });
       var commercial = (custByCode(inv.customer_code) || {}).customer_type === 'commercial';
       return { title: tax > 0 ? (commercial ? 'فاتورة ضريبية' : 'فاتورة ضريبية مبسطة') : 'فاتورة مبيعات', titleEn: tax > 0 ? (commercial ? 'Tax Invoice' : 'Simplified Tax Invoice') : 'Sales Invoice', number: inv.inv_number,
         meta: { number: inv.inv_number, date: inv.inv_date, time: inv.created_at ? new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(inv.created_at) ? inv.created_at : inv.created_at + 'Z').toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }) : '', due: inv.due_date, terms: inv.payment_terms_days ? inv.payment_terms_days + ' يوم' : '', ref: inv.customer_ref_number, so: inv.so_number },
         party: cust, rows: rows, hasTax: tax > 0,
-        totals: [{ key: 'disc', value: inv.discount_total, hideIfZero: true }, { key: 'subtotal', value: inv.subtotal, hideIfNoTax: true }, { key: 'vat', value: tax, hideIfNoTax: true }, { key: 'total', value: inv.total, strong: true }],
+        totals: [{ key: 'disc', value: inv.discount_total, hideIfZero: true }, { key: 'subtotal', value: inv.subtotal, hideIfNoTax: true }, { key: 'vat', value: tax, hideIfNoTax: true }, { key: 'total', value: inv.total, strong: true }, { key: 'outside', value: inv.outside_charges_total, hideIfZero: true }, { key: 'due', value: (Number(inv.total) || 0) + (Number(inv.outside_charges_total) || 0), strong: true, hideIfZero: !(Number(inv.outside_charges_total) > 0) }],
         amount: Number(inv.total) || 0, vatAmount: tax, date: inv.inv_date, created: inv.created_at, qrOn: inv.status !== 'cancelled', status: inv.status, notes: inv.notes }; }
   });
   reg('sales_return', {

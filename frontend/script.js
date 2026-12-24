@@ -6356,6 +6356,7 @@ function recalcSiTotals(){
   }else{
     linesTotal = window.SalesDisc ? SalesDisc.calc().total : siLines.reduce((s,l)=>s+l.qty*l.price,0);
   }
+  if(window.SalesCharges) linesTotal += SalesCharges.inside();
   const taxTypeCode=document.getElementById('siTaxType')?.value||'';
   const calcMethod=document.getElementById('siTaxCalcMethod')?.value||'exclusive';
   const exemptTotal = (!dnNumber && taxTypeCode) ? (window.SalesDisc ? SalesDisc.calc().exempt : siLines.reduce((s,l)=>s+(l.exempt?l.qty*l.price:0),0)) : 0;
@@ -6366,6 +6367,7 @@ function recalcSiTotals(){
   const taxLabel=document.getElementById('siTaxLabel'); if(taxLabel) taxLabel.textContent = r.taxType ? `الضريبة (${taxLbl(r.taxType)})` : 'الضريبة';
   const totalEl=document.getElementById('siTotal'); if(totalEl) totalEl.textContent=fmt(r.total);
   try{ if(window.SalesDisc) SalesDisc.paint(); }catch(e){}
+  try{ if(window.SalesCharges) SalesCharges.paint(r.total); }catch(e){}
 }
 window.recalcSiTotals = recalcSiTotals;
 
@@ -6396,6 +6398,7 @@ async function submitSalesInvoice(){
       notes: (document.getElementById('siNotes')?.value||'').trim()||null,
       ...(_editing ? {} : (window.__advPayload||{})),
       ...(window.SalesDisc && !delivery_number ? SalesDisc.payload() : {}),
+      ...(window.SalesCharges ? SalesCharges.payload() : {}),
       lines: delivery_number ? [] : valid.map(l=>{
         if(l.free) return {free:true, description:String(l.description).trim(), revenue_account_code:l.revAcc||null, qty:l.qty, unit_price:l.price, tax_exempt: !!(l.exempt && tax_type_code), unit_factor:1, ...(window.SalesDisc?SalesDisc.linePayload(l):{})};
         // المخزون والقيود بالوحدة الأساسية: الكمية × المعامل، والسعر ÷ المعامل
@@ -6547,7 +6550,7 @@ function openSalesInvoiceView(invNumber){
       <td class="num">${fmt(v.price)}</td>
       <td class="num">${fmt(l.qty*l.unit_price)}</td>
     </tr>`;
-  }).join('');
+  }).join('') + (inv.charges||[]).map(c=>`<tr style="background:#f4f8ff"><td class="num">🚚</td><td colspan="4" style="white-space:normal">${siEsc(c.name)} <span class="badge" style="background:${c.mode==='outside'?'#fde8e8':'#e8f3ff'};color:#444">${c.mode==='outside'?'خارج الفاتورة — على العميل (بلا ضريبة)':'رسم ضمن الفاتورة'}</span></td><td class="num">${fmt(c.amount)}</td></tr>`).join('');
   const taxRowsHtml = `<div class="row"><span>الصافي قبل الضريبة</span><span>${fmt(inv.subtotal)}</span></div>
        <div class="row"><span>${hasTax?'ضريبة القيمة المضافة':'الضريبة'}${taxType?` (${siEsc(taxType.name_ar||taxType.code)} ${fmt(taxType.rate)}%)`:''}</span><span>${hasTax?fmt(inv.tax_amount):'بدون ضريبة'}</span></div>`;
   const jIds=[[inv.journal_entry_id,'قيد المبيعات'],[inv.cogs_journal_entry_id,'قيد التكلفة']].filter(x=>x[0]);
@@ -6568,6 +6571,7 @@ function openSalesInvoiceView(invNumber){
     <div class="totals-box" style="margin-top:12px">
       ${taxRowsHtml}
       <div class="row grand"><span>إجمالي الفاتورة</span><span>${fmt(inv.total)}</span></div>
+      ${Number(inv.outside_charges_total)>0?`<div class="row"><span>رسوم خارج الفاتورة (على العميل)</span><span>${fmt(inv.outside_charges_total)}</span></div><div class="row grand"><span>المستحق على العميل</span><span>${fmt(Number(inv.total)+Number(inv.outside_charges_total))}</span></div>`:''}
     </div>
     ${jIds.length ? `<div class="hint pinv-journal-link" style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
       <span>✅ القيود المحاسبية: ${jIds.map(x=>`${x[1]} <b>#${x[0]}</b>`).join(' · ')}.</span>

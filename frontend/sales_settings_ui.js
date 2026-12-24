@@ -76,7 +76,7 @@
     document.head.appendChild(s);
   }
 
-  var bcOpen = false, casesOpen = false, ICONS = ['', '⭐', '🔥', '⚠️', '✅', '❗', '💎', '🕒', '🎁', '🔒', '📌', '🚩', '❤️', '🛑'], PAL = ['#e11d48', '#f97316', '#eab308', '#16a34a', '#0ea5e9', '#6366f1', '#a855f7', '#64748b'],
+  var chgOpen = false, bcOpen = false, casesOpen = false, ICONS = ['', '⭐', '🔥', '⚠️', '✅', '❗', '💎', '🕒', '🎁', '🔒', '📌', '🚩', '❤️', '🛑'], PAL = ['#e11d48', '#f97316', '#eab308', '#16a34a', '#0ea5e9', '#6366f1', '#a855f7', '#64748b'],
     SHAPES = [['pill', 'كبسولة'], ['square', 'مربع'], ['outline', 'إطار'], ['tag', 'علم']];
   function styleOf(name, st) {
     st = st || (S.settings.specialCaseStyles || {})[name] || {}; var c = st.color || '#b45309', sh = st.shape || 'pill';
@@ -89,6 +89,16 @@
     if (S.settings.specialCasesEnabled === false) return '';
     var x = st || (S.settings.specialCaseStyles || {})[name] || {};
     return '<span class="si-badge" style="' + styleOf(name, x) + ';display:inline-block;padding:1px 8px;font-size:11.5px;margin-inline-start:4px;font-weight:600">' + (x.icon ? esc(x.icon) + ' ' : '') + esc(name) + '</span>';
+  }
+  function chargeRows() {
+    var accs = (typeof accounts !== 'undefined' ? accounts : []).filter(function (a) { return !a.is_header && a.account_type !== 'assets' || true; });
+    var opt = function (sel) { return '<option value="">' + (sel === 'outside' ? '— اختر الحساب —' : '— إيرادات المبيعات الافتراضي —') + '</option>' + accs.map(function (a) { return '<option value="' + esc(a.code) + '">' + esc(a.code + ' — ' + (a.name_ar || a.name || '')) + '</option>'; }).join(''); };
+    return (draft.chargeTypes || []).map(function (t, i) {
+      return '<div class="ssc-r ssch-r" data-i="' + i + '"><input class="ssch-nm" maxlength="60" value="' + esc(t.name) + '" placeholder="اسم الرسم (مثل: رسوم شحن)" style="width:170px;padding:6px 8px;border:1px solid #d5dde8;border-radius:8px;font:inherit">' +
+        '<select class="ssch-mo"><option value="inside"' + (t.mode === 'inside' ? ' selected' : '') + '>ضمن الفاتورة (بضريبة)</option><option value="outside"' + (t.mode === 'outside' ? ' selected' : '') + '>خارج الفاتورة (على العميل)</option></select>' +
+        '<select class="ssch-ac" style="max-width:260px">' + opt(t.mode).replace('value="' + esc(t.account || '') + '"', 'value="' + esc(t.account || '') + '" selected') + '</select>' +
+        '<input type="number" class="ssch-da" min="0" step="any" value="' + (t.default_amount || '') + '" placeholder="مبلغ افتراضي" style="width:110px;padding:6px 8px;border:1px solid #d5dde8;border-radius:8px;font:inherit"><button type="button" class="ssc-rm ssch-rm" title="حذف">✕</button></div>';
+    }).join('') || '<small style="color:#889">لا توجد أنواع — أضف نوع رسم جديد.</small>';
   }
   function caseRows() {
     draft.specialCaseStyles = draft.specialCaseStyles || {};
@@ -124,6 +134,11 @@
       '<div class="ss2-sec"><div class="ss2-sh"><b>💸 الخصومات</b><div>خصم النسبة أو المبلغ على كل بند، أو على كامل الفاتورة قبل الضريبة. يظهر الخصم في الفاتورة المطبوعة وتُحتسب الضريبة على الصافي.</div></div>' +
       '<div class="ss2-row"><div><b>تفعيل الخصومات</b><small>عند الإيقاف لا تظهر حقول الخصم في الفاتورة ويرفضها النظام.</small></div><label class="ss2-sw"><input type="checkbox" id="ssDiscOn"' + (draft.discountsEnabled ? ' checked' : '') + '><i></i></label></div>' +
       (draft.discountsEnabled ? '<div class="ss2-row"><div><b>نطاق الخصم</b><small>«على البند»: حقل خصم لكل بند. «على الفاتورة»: خصم واحد على الإجمالي يُوزَّع على البنود.</small></div><div class="ss2-seg" id="ssDiscScope">' + [['line', 'على البند'], ['invoice', 'على الفاتورة'], ['both', 'الاثنان']].map(function (o) { return '<button type="button" data-v="' + o[0] + '"' + ((draft.discountScope || 'both') === o[0] ? ' class="on"' : '') + '>' + o[1] + '</button>'; }).join('') + '</div></div>' : '') + '</div>' +
+      '<div class="ss2-sec"><div class="ss2-sh"><b>🚚 الرسوم الإضافية (شحن / توصيل …)</b><div>تعرّف أنواع الرسوم هنا ثم تضيفها على الفاتورة. «ضمن الفاتورة»: تدخل في الإجمالي وتخضع للضريبة كأنها بند. «خارج الفاتورة»: على ذمة العميل لكنها لا تدخل في إجمالي الفاتورة ولا ضريبتها، وتُرحَّل لحساب إيراد تختاره (مثل إيرادات أخرى).</div></div>' +
+      '<div class="ss2-row"><div><b>تفعيل الرسوم الإضافية</b><small>عند الإيقاف لا يظهر حقل الرسوم في الفاتورة ويرفضها النظام.</small></div>' +
+      '<div style="display:flex;gap:10px;align-items:center"><label class="ss2-sw"><input type="checkbox" id="ssChgOn"' + (draft.chargesEnabled ? ' checked' : '') + '><i></i></label>' +
+      '<button type="button" class="btn secondary" id="ssChgBtn"' + (draft.chargesEnabled ? '' : ' disabled') + '>📋 أنواع الرسوم (' + (draft.chargeTypes || []).length + ') ' + (chgOpen ? '▴' : '▾') + '</button></div></div>' +
+      (chgOpen && draft.chargesEnabled ? '<div class="ss2-row" style="display:block"><div id="ssChgList">' + chargeRows() + '</div><button type="button" class="btn secondary" id="ssChgAdd" style="margin-top:8px">➕ نوع رسم جديد</button></div>' : '') + '</div>' +
       '<div class="ss2-sec"><div class="ss2-sh"><b>📉 البيع بأقل من التكلفة</b><div>عند الإيقاف يرفض النظام حفظ فاتورة فيها صنف سعره الفعلي (بعد الخصم) أقل من متوسط تكلفته، إلا الأصناف التي تضيفها في قائمة المسموح لها.</div></div>' +
       '<div class="ss2-row"><div><b>السماح بالبيع بأقل من التكلفة</b><small>' + (canBc ? '' : '🔒 للعرض فقط — تعديلها يحتاج صلاحية خاصة. ') + (draft.allowBelowCost === false ? 'غير مسموح إلا للأصناف في القائمة.' : 'مسموح لكل الأصناف (يظهر تنبيه فقط).') + '</small></div>' +
       '<div style="display:flex;gap:10px;align-items:center"><label class="ss2-sw"><input type="checkbox" id="ssBcOn"' + (draft.allowBelowCost !== false ? ' checked' : '') + (canBc ? '' : ' disabled') + '><i></i></label>' +
@@ -160,6 +175,9 @@
     var sg = t.closest('#ssMethod button'); if (sg) { draft.taxCalcMethod = sg.dataset.v; render(); return; }
     if (t.closest('#ssSave')) save();
     if (!canBc && t.closest('#ssBcAdd, #ssBcList b')) { if (typeof toast === 'function') toast('ليس لديك صلاحية تعديل هذه القائمة', 'error'); return; }
+    if (t.closest('#ssChgBtn')) { chgOpen = !chgOpen; render(); return; }
+    if (t.closest('#ssChgAdd')) { (draft.chargeTypes = draft.chargeTypes || []).push({ code: '', name: 'رسوم شحن', mode: 'inside', account: '', default_amount: 0 }); render(); return; }
+    var chrm = t.closest('.ssch-rm'); if (chrm) { draft.chargeTypes.splice(+chrm.closest('.ssch-r').dataset.i, 1); render(); return; }
     if (t.closest('#ssBcBtn')) { bcOpen = !bcOpen; render(); return; }
     if (t.closest('#ssBcAdd')) {
       var inp = $('ssBcIn'), v = (inp.value || '').trim(), it = (typeof items !== 'undefined' ? items : []).find(function (x) { return x.code === v || x.name === v; });
@@ -185,6 +203,13 @@
   document.addEventListener('change', function (e) {
     var t = e.target; if (!t.closest || !t.closest('#ssRoot') || !draft) return;
     if (t.id === 'ssCasesOn') { draft.specialCasesEnabled = t.checked; render(); return; }
+    if (t.id === 'ssChgOn') { draft.chargesEnabled = t.checked; if (t.checked) chgOpen = true; render(); return; }
+    var chr = t.closest('.ssch-r');
+    if (chr) {
+      var ct = draft.chargeTypes[+chr.dataset.i];
+      if (t.classList.contains('ssch-nm')) ct.name = t.value.trim(); else if (t.classList.contains('ssch-mo')) { ct.mode = t.value; render(); } else if (t.classList.contains('ssch-ac')) ct.account = t.value; else if (t.classList.contains('ssch-da')) ct.default_amount = parseFloat(t.value) || 0;
+      return;
+    }
     if (t.id === 'ssBcOn') { draft.allowBelowCost = t.checked; if (!t.checked) bcOpen = true; render(); return; }
     if (t.id === 'ssDiscOn') { draft.discountsEnabled = t.checked; render(); return; }
     var rw = t.closest('.ssc-r');
