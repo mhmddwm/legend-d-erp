@@ -150,6 +150,7 @@ async function safeLoad(name,url){
     }catch(e){
       lastErr=e;
       if(/not found/i.test(String(e&&e.message))) return [];   // المسار غير موجود: لا فائدة من إعادة المحاولة ولا داعي للتنبيه
+      if(/لا تملك صلاحية/.test(String(e&&e.message))) return [];   // رفض صلاحية متوقع لدور محدود: قائمة فارغة بلا لافتة خطأ حمراء
       if(/401|403|غير مصرح|صلاحي/.test(String(e&&e.message))) break;   // لا فائدة من إعادة المحاولة عند رفض الصلاحية
       if(attempt<__delays.length) await new Promise(r=>setTimeout(r, __delays[attempt]));   // إعادة المحاولة (إقلاع Render البارد / ازدحام الاتصالات)
     }
