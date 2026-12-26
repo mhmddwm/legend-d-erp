@@ -496,8 +496,21 @@ async function uzSaveMatrix() {
 // ============================================================
 // تفعيل التحميل عند فتح أي من التبويبين لأول مرة
 // ============================================================
-document.addEventListener('DOMContentLoaded', function () {
-  document.querySelectorAll('[data-tab="users_list"], [data-tab="roles_permissions"]').forEach(btn => {
-    btn.addEventListener('click', function () { uzEnsureLoaded(); });
-  });
-});
+// تحميل مضمون: (1) نقرة مفوَّضة على أي زر للتبويبين، (2) التفاف حول activateTab
+// حتى يعمل التحميل مهما كان مسار فتح الشاشة (قائمة أفقية/جانبية/استدعاء برمجي)
+const UZ_TABS = ['users_list', 'roles_permissions'];
+document.addEventListener('click', function (e) {
+  const b = e.target.closest && e.target.closest('[data-tab]');
+  if (b && UZ_TABS.includes(b.dataset.tab)) uzEnsureLoaded();
+}, true);
+(function hookActivateTab() {
+  if (typeof window.activateTab !== 'function' || window.activateTab.__uzHooked) return;
+  const orig = window.activateTab;
+  const wrapped = function (tabKey) {
+    const r = orig.apply(this, arguments);
+    if (UZ_TABS.includes(tabKey)) uzEnsureLoaded();
+    return r;
+  };
+  wrapped.__uzHooked = true;
+  window.activateTab = wrapped;
+})();
