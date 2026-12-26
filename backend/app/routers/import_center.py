@@ -19,7 +19,7 @@ from app.account_defaults import get_default_account
 from app.core.permissions import has_permission
 from app.core.security import get_current_user, user_permissions
 from app.database import get_db
-from app.models.models import AppSetting, Category, Customer, Item, Supplier
+from app.models.models import AppSetting, Brand, Category, Customer, Item, Supplier
 
 router = APIRouter(prefix="/api/import-center", tags=["Import"])
 
@@ -72,16 +72,17 @@ ENT = {
     "customers": {"label": "العملاء", "module": "customers", "fields": _PARTY[:3] + _PARTY[3:] + _CUST_ONLY,
                   "match": ["vat", "mobile", "name", "code"], "update": True},
     "suppliers": {"label": "الموردون", "module": "purchasing", "fields": _PARTY, "match": ["vat", "mobile", "name", "code"], "update": True},
-    "items": {"label": "الأصناف والمنتجات", "module": "inventory", "match": ["code", "barcode", "name"], "update": False, "fields": [
+    "items": {"label": "الأصناف والمنتجات", "module": "inventory", "match": ["code", "barcode", "name"], "update": True, "fields": [
         F("code", "كود الصنف", syn=["كود", "كود الصنف", "كود المنتج", "رقم الصنف", "sku", "code", "itemcode", "productcode", "item", "itemnumber"]),
         F("name", "اسم الصنف", True, ["الاسم", "اسم", "اسم الصنف", "اسم المنتج", "المنتج", "الصنف", "name", "itemname", "productname", "product", "title", "description"]),
-        F("name_en", "الاسم بالإنجليزية", syn=["الاسم بالانجليزي", "nameen", "englishname", "name_en"]),
+        F("name_en", "الاسم بالإنجليزية", syn=["الاسم بالانجليزي", "الاسم الانجليزي", "nameen", "englishname", "name_en"]),
         F("barcode", "الباركود", syn=["الباركود", "باركود", "barcode", "ean", "upc", "gtin"]),
         F("price", "سعر البيع", syn=["سعر البيع", "السعر", "سعر", "price", "sellingprice", "saleprice", "unitprice", "retailprice"]),
         F("default_cost", "التكلفة / سعر الشراء", syn=["التكلفه", "سعر الشراء", "سعر التكلفه", "تكلفه", "cost", "purchaseprice", "buyprice", "costprice", "buyingprice"]),
         F("opening_qty", "الكمية الافتتاحية", syn=["الكميه", "كميه", "الرصيد", "المخزون", "الكميه الافتتاحيه", "qty", "quantity", "stock", "onhand", "openingqty", "stockqty"]),
         F("unit", "الوحدة", syn=["الوحده", "وحده", "unit", "uom", "unitname"]),
         F("category", "التصنيف", syn=["التصنيف", "الفئه", "القسم", "category", "categoryname", "group"]),
+        F("brand", "الماركة (اختياري)", syn=["الماركه", "ماركه", "العلامه التجاريه", "brand", "brandname", "manufacturer"]),
         F("description", "الوصف", syn=["الوصف", "وصف", "ملاحظات", "details", "notes"]),
         F("min_price", "أقل سعر بيع", syn=["اقل سعر", "الحد الادنى للسعر", "minprice", "minimumprice"]),
         F("reorder_level", "حد إعادة الطلب", syn=["حد اعاده الطلب", "حد الطلب", "reorderlevel", "minstock", "reorderpoint"]),
@@ -108,11 +109,11 @@ PRESETS = [
      "skip_names": []},
     {"id": "daftra_products", "label": "دفترة — المنتجات", "entities": ["items"],
      "signature": ["ProductCode", "Name", "UnitTemplate", "StockBalance"],
-     "mapping": {"code": "ProductCode", "name": "Name", "barcode": "Barcode", "category": "Category", "unit": "UnitTemplate",
+     "mapping": {"code": "ProductCode", "name": "Name", "barcode": "Barcode", "category": "Category", "brand": "Brand", "unit": "UnitTemplate",
                  "price": "UnitPrice", "default_cost": "BuyPrice", "opening_qty": "StockBalance", "min_price": "MinimumPrice",
                  "description": "Description", "name_en": None, "reorder_level": None},
      "skip_names": [],
-     "defaults": {"detect_units": True, "create_categories": True, "include_inactive": False, "use_ai": True}},
+     "defaults": {"detect_units": True, "create_categories": True, "create_brands": True, "include_inactive": False, "use_ai": True}},
 ]
 
 
@@ -357,7 +358,7 @@ def _records(entity: str, rows: list[dict], mapping: dict, options: dict):
         if entity == "items":
             rec = {"_row": rid, "name": name[:200], "code": val(row, "code")[:30] or None, "name_en": val(row, "name_en")[:200] or None,
                    "barcode": _barcode(val(row, "barcode")), "unit": val(row, "unit") or None,
-                   "category": val(row, "category") or None, "description": val(row, "description") or None, "warnings": warns}
+                   "category": val(row, "category") or None, "brand": val(row, "brand")[:200] or None, "description": val(row, "description") or None, "warnings": warns}
             if preset and preset["id"] == "daftra_products":
                 rec["_x"] = {"status": _s(row.get("Status")), "type": _s(row.get("Type"))}
                 avg = _money(_s(row.get("AverageCost"))) if _s(row.get("AverageCost")) else None
@@ -558,12 +559,71 @@ def _check_access(entity, user):
         raise HTTPException(403, "لا تملك صلاحية إضافة هذا النوع من البيانات")
 
 
+ITEM_UPD = [("name", "الاسم", "name"), ("name_en", "الاسم الإنجليزي", "name_en"), ("category", "التصنيف", "category_code"),
+            ("brand", "الماركة", "brand_code"), ("price", "سعر البيع", "price"), ("default_cost", "سعر الشراء", "default_cost"),
+            ("min_price", "أقل سعر", "min_price"), ("reorder_level", "حد الطلب", "reorder_level"), ("barcode", "الباركود", "barcode"),
+            ("description", "الوصف", "description")]
+_NUMF = {"price", "default_cost", "min_price", "reorder_level"}
+
+
+def _item_lookup(db):
+    cats, brands = {}, {}
+    for c in db.query(Category).all():
+        cats[_nk(c.name_ar)] = (c.code, c.name_ar)
+        cats[_nk(c.code)] = (c.code, c.name_ar)
+    for b in db.query(Brand).all():
+        for v in (b.name_ar, b.name_en, b.code):
+            if v:
+                brands[_nk(v)] = (b.code, b.name_ar)
+    bcs = {str(b).lower(): c for b, c in db.query(Item.barcode, Item.code).all() if b}
+    return {"cats": cats, "brands": brands, "barcodes": bcs}
+
+
+def _item_changes(r, hit, mode, lk):
+    """{الحقل: (القديم، الجديد)} — الفارغ في الملف لا يمحو شيئاً. الكمية والوحدة والقالب لا تُحدَّث أبداً."""
+    ch = {}
+    for key, label, attr in ITEM_UPD:
+        v = r.get(key)
+        if v in (None, ""):
+            continue
+        cur = getattr(hit, attr, None)
+        if key == "category":
+            f = lk["cats"].get(_nk(v)); new = f[0] if f else None
+            if new is None:
+                if mode == "fill_empty" and cur:
+                    continue
+                ch[key] = (cur, "جديد: " + v, None); continue
+            v = new
+        elif key == "brand":
+            f = lk["brands"].get(_nk(v)); new = f[0] if f else None
+            if new is None:
+                if mode == "fill_empty" and cur:
+                    continue
+                ch[key] = (cur, "جديد: " + v, None); continue
+            v = new
+        elif key == "barcode":
+            owner = lk["barcodes"].get(str(v).lower())
+            if owner and owner != hit.code:
+                r.setdefault("warnings", []).append(f"الباركود {v} مستخدم لصنف آخر ({owner}) — لم يُحدَّث")
+                continue
+        if key in _NUMF:
+            same = abs(float(cur or 0) - float(v)) < 1e-9
+            empty = not float(cur or 0)
+        else:
+            same = str(cur or "").strip() == str(v).strip()
+            empty = not cur
+        if same or (mode == "fill_empty" and not empty):
+            continue
+        ch[key] = (cur, v, v)
+    return ch
+
+
 def _item_opts(o):
     """خيارات الأصناف: الافتراضي يأتي من قالب النظام المصدر (دفترة) وإلا مُعطَّل."""
     preset = next((p for p in PRESETS if o.get("preset") == p["id"]), None)
     d = (preset or {}).get("defaults") or {}
     out = dict(o)
-    for k in ("detect_units", "create_categories", "include_inactive", "use_ai"):
+    for k in ("detect_units", "create_categories", "create_brands", "include_inactive", "use_ai"):
         if k not in out:
             out[k] = d.get(k, k == "use_ai")
     return out
@@ -575,7 +635,9 @@ def _items_report(db, todo, info, o):
         cats[_nk(c.name_ar)] = c.name_ar
     new_cats = sorted({r["category"] for r in todo if r.get("category") and _nk(r["category"]) not in cats})
     packs = Counter(r["pack"] for r in todo if r.get("pack"))
-    return dict(info, new_categories=new_cats if o.get("create_categories") else [], missing_categories=[] if o.get("create_categories") else new_cats,
+    bs = {_nk(b.name_ar) for b in db.query(Brand).all()} | {_nk(b.name_en) for b in db.query(Brand).all() if b.name_en}
+    new_brands = sorted({r["brand"] for r in todo if r.get("brand") and _nk(r["brand"]) not in bs})
+    return dict(info, new_brands=new_brands if o.get("create_brands") else [], new_categories=new_cats if o.get("create_categories") else [], missing_categories=[] if o.get("create_categories") else new_cats,
                 templates=[{"name": f"حبة / كرتون {n}", "count": c} for n, c in sorted(packs.items(), key=lambda z: -z[1])],
                 with_pack=sum(packs.values()))
 
@@ -642,6 +704,7 @@ def _analyze(db: Session, p: ImportIn):
     exc = set(map(str, o.get("exclude") or []))
     drop_ids = {x["_row"] for x in dropped if x["_row"] not in inc}
     todo, exists, to_update, user_ex = [], [], [], []
+    lk = _item_lookup(db) if p.entity == "items" else None
     action = o.get("existing", "skip") if spec["update"] else "skip"
     for r in recs:
         if r["_row"] in exc:
@@ -650,12 +713,15 @@ def _analyze(db: Session, p: ImportIn):
             continue
         hit = _find_existing(idx, p.entity, r, fields) if fields else None
         if hit is not None:
+            if p.entity == "items" and action != "skip":
+                r["_ch"] = _item_changes(r, hit, action, lk)
+                (to_update if r["_ch"] else exists).append((r, hit)); continue
             (exists if action == "skip" else to_update).append((r, hit)); continue
         todo.append(r)
     res = {"kind": "entity", "recs": recs, "invalid": invalid, "groups": groups, "todo": todo, "exists": exists, "update": to_update,
            "dropped": [x for x in dropped if x["_row"] in drop_ids], "user_ex": user_ex, "action": action, "opts": o}
     if items_info is not None:
-        res["items_info"] = _items_report(db, todo, items_info, o)
+        res["items_info"] = _items_report(db, todo + [r for r, _ in to_update], items_info, o)
     return res
 
 
@@ -680,6 +746,9 @@ def preview(payload: ImportIn, db: Session = Depends(get_db), current_user=Depen
                     "dup_groups": len(a["groups"]), "dropped_dups": len(a["dropped"]), "already_exists": len(a["exists"]),
                     "invalid": len(inv), "with_warnings": len(warn_rows)},
         "items_info": a.get("items_info"),
+        "changes": [{"row": r["_row"], "code": h.code, "name": h.name,
+                     "ch": [{"f": next(x[1] for x in ITEM_UPD if x[0] == k), "old": v[0], "new": v[1]} for k, v in (r.get("_ch") or {}).items()]}
+                    for r, h in a["update"][:60]] if payload.entity == "items" else None,
         "groups": a["groups"][:400], "invalid": inv[:300], "warnings": warn_rows[:300],
         "exists": [{"row": r["_row"], "name": r["name"], "match": getattr(h, "code", None)} for r, h in a["exists"]][:200],
         "sample": [{"row": r["_row"], "name": r["name"], "code": r.get("code"), "vat": r.get("vat"), "mobile": r.get("mobile") or r.get("phone"),
@@ -782,6 +851,33 @@ def _commit_party(db, p: ImportIn, a, user):
             "first_code": created[0] if created else None, "last_code": created[-1] if created else None}
 
 
+def _ensure_brands(db, names, create):
+    have = {}
+    for b in db.query(Brand).all():
+        for v in (b.name_ar, b.name_en, b.code):
+            if v:
+                have[_nk(v)] = b.code
+    made = []
+    if create:
+        mx = 0
+        for (cd,) in db.query(Brand.code).all():
+            m = _re.fullmatch(r"BR-(\d+)", cd or "")
+            if m:
+                mx = max(mx, int(m.group(1)))
+        for name in names:
+            k = _nk(name)
+            if not k or k in have:
+                continue
+            mx += 1
+            code = f"BR-{mx:04d}"
+            db.add(Brand(code=code, name_ar=name[:200], is_active=True))
+            have[k] = code
+            made.append(name)
+        if made:
+            db.flush()
+    return have, made
+
+
 def _commit_items(db, p: ImportIn, a, user):
     from app.import_items import BASE_UNIT, PACK_UNIT, TemplateBook, ensure_categories
     from app.routers.inventory import import_items_batch, ItemImportBatch, _next_item_code
@@ -794,8 +890,9 @@ def _commit_items(db, p: ImportIn, a, user):
         cats[_nk(c.name_ar)] = c.code
     made_cats = []
     if o.get("create_categories"):
-        have, made_cats = ensure_categories(db, sorted({r["category"] for r in todo if r.get("category")}), _nk)
+        have, made_cats = ensure_categories(db, sorted({r["category"] for r in todo + [x for x, _ in a["update"]] if r.get("category")}), _nk)
         cats.update(have)
+    brands, made_brands = _ensure_brands(db, sorted({r["brand"] for r in todo + [x for x, _ in a["update"]] if r.get("brand")}), o.get("create_brands"))
     book = TemplateBook(db)
     for r in todo:                                  # قوالب الكرتون أولاً حتى تُكتشف القوالب المفردة بعدها بشكل صحيح
         if r.get("pack"):
@@ -818,21 +915,42 @@ def _commit_items(db, p: ImportIn, a, user):
         cat = None
         if r.get("category"):
             cat = cats.get(r["category"]) or cats.get(_nk(r["category"]))
+        brd = brands.get(_nk(r["brand"])) if r.get("brand") else None
         qty = r.get("opening_qty") or 0
         usp = {PACK_UNIT: r["carton_price"]} if r.get("pack") and r.get("carton_price") else None
         items.append(ItemIn(code=code, name=r["name"], name_en=r.get("name_en"), description=r.get("description"), barcode=r.get("barcode"),
-                            category_code=cat, unit=r.get("unit") or "حبة", unit_template=r.get("_tpl"), unit_sale_prices=usp,
+                            category_code=cat, brand_code=brd, unit=r.get("unit") or "حبة", unit_template=r.get("_tpl"), unit_sale_prices=usp,
                             default_cost=r.get("default_cost") or 0, price=r.get("price") or 0,
                             min_price=r.get("min_price"), opening_qty=qty, reorder_level=r.get("reorder_level") or 0,
                             default_warehouse_id=(wh.id if (wh and qty > 0) else None)))
         meta.append(r)
-    if not items:
-        raise HTTPException(400, "لا يوجد أصناف جديدة لاستيرادها")
-    res = import_items_batch(ItemImportBatch(source_name=(p.options or {}).get("source_label") or "مركز الاستيراد", items=items), db)
+    res = {"created": [], "failed": []}
+    if items:
+        res = import_items_batch(ItemImportBatch(source_name=(p.options or {}).get("source_label") or "مركز الاستيراد", items=items), db)
     for f in res["failed"]:
         r = meta[f["index"]]
         failed.append({"row": r["_row"], "name": r["name"], "reason": f["reason"]})
-    return {"created": len(res["created"]), "updated": 0, "failed": failed, "skipped_dups": len(a["dropped"]), "already_exists": len(a["exists"]),
+    updated = 0
+    for r, hit in a["update"]:
+        ch = r.get("_ch") or {}
+        for key, (old, disp, new) in ch.items():
+            attr = next(x[2] for x in ITEM_UPD if x[0] == key)
+            if key == "category":
+                new = new or cats.get(_nk(r["category"]))
+            elif key == "brand":
+                new = new or brands.get(_nk(r["brand"]))
+            if new is None:
+                continue
+            setattr(hit, attr, new)
+        updated += 1
+    if updated:
+        try:
+            from app.routers.purchasing import _audit
+            _audit(db, "item", "IMPORT", "import", user, f"تحديث {updated} صنفاً من ملف استيراد")
+        except Exception:
+            pass
+        db.commit()
+    return {"created": len(res["created"]), "updated": updated, "brands_created": len(made_brands), "failed": failed, "skipped_dups": len(a["dropped"]), "already_exists": len(a["exists"]),
             "categories_created": len(made_cats), "templates_created": len(book.created),
             "first_code": res["created"][0] if res["created"] else None, "last_code": res["created"][-1] if res["created"] else None}
 

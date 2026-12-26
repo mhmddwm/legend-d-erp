@@ -196,6 +196,7 @@
       h += ck('icDetect', 'detect_units', 'اكتشاف قوالب الوحدات (حبة ← كرتون) ودمج نسخ «كرتون» في الصنف الأساسي') +
         ck('icAi', 'use_ai', 'استعن بالذكاء الصناعي للأصناف التي لم تتضح من الاسم (إن كان مفعّلاً على الخادم)') +
         ck('icCats', 'create_categories', 'أنشئ التصنيفات غير الموجودة بالنظام بنفس أسمائها') +
+        ck('icBrands', 'create_brands', 'أنشئ الماركات غير الموجودة بالنظام (الماركة اختيارية)') +
         ck('icInactive', 'include_inactive', 'استورد أيضاً الأصناف غير النشطة (الافتراضي: النشطة فقط)');
     }
     return h + '</div></div>';
@@ -214,9 +215,13 @@
     }
     h += '<div class="ic-cards">' + card('سيُضاف', s.to_import, 'g') + (s.to_update ? card('سيُحدَّث', s.to_update, 'g') : '') + (s.commercial != null ? card('برقم ضريبي', s.commercial) : '') +
       card('مكرر داخل الملف', s.dropped_dups, 'o') + card('موجود بالنظام', s.already_exists, 'o') + card('أسطر غير صالحة', s.invalid, 'r') + '</div>';
+    if (p.changes && p.changes.length) {
+      h += det('التغييرات على الأصناف الموجودة (' + p.summary.to_update + ') — القديم ← الجديد', true, '<div style="max-height:260px;overflow:auto"><table class="ic-tbl"><tbody>' +
+        p.changes.map(function (c) { return '<tr><td><b>' + esc(c.code) + '</b> ' + esc(c.name) + '</td><td>' + c.ch.map(function (x) { return esc(x.f) + ': <span style="color:#b91c1c">' + esc(x.old == null ? '—' : x.old) + '</span> ← <span style="color:#15803d">' + esc(x.new) + '</span>'; }).join('<br>') + '</td></tr>'; }).join('') + '</tbody></table></div>');
+    }
     var ii = p.items_info;
     if (ii) {
-      h += '<div class="ic-cards">' + card('بقالب وحدات', ii.with_pack || 0, 'g') + card('قوالب كرتون مختلفة', (ii.templates || []).length) + card('تصنيفات ستُنشأ', (ii.new_categories || []).length, 'g') +
+      h += '<div class="ic-cards">' + card('بقالب وحدات', ii.with_pack || 0, 'g') + card('قوالب كرتون مختلفة', (ii.templates || []).length) + card('تصنيفات ستُنشأ', (ii.new_categories || []).length, 'g') + card('ماركات ستُنشأ', (ii.new_brands || []).length, 'g') +
         card('نسخ كرتون دُمجت', ii.merged || 0, 'o') + card('غير نشط (تُرك)', ii.inactive || 0, 'o') + card('محذوف في المصدر', ii.deleted || 0, 'o') + card('خدمات (تُركت)', ii.services || 0, 'o') + '</div>';
       var notes = [];
       if (ii.src) notes.push('مصدر عدد الحبات في الكرتون: الاسم ' + (ii.src['الاسم'] || 0) + '، الوصف ' + (ii.src['الوصف'] || 0) + '، نسخة كرتون ' + (ii.src['نسخة كرتون'] || 0) + '، الذكاء الصناعي ' + (ii.src['ذكاء'] || 0));
@@ -255,7 +260,7 @@
     var r = st.done, h = '<div class="ic-sec"><h4>اكتمل الاستيراد ✔</h4><div class="ic-note">' +
       (r.created ? 'أُضيف <b>' + r.created + '</b> سجل' + (r.first_code ? ' (' + esc(r.first_code) + ' … ' + esc(r.last_code) + ')' : '') + '. ' : '') +
       (r.updated ? (st.entity.indexOf('balances') > 0 ? 'حُفظ رصيد <b>' + r.updated + '</b> جهة. ' : 'حُدّث <b>' + r.updated + '</b> سجل. ') : '') +
-      (r.categories_created ? 'أُنشئ ' + r.categories_created + ' تصنيف. ' : '') + (r.templates_created ? 'أُنشئ ' + r.templates_created + ' قالب وحدات. ' : '') + (r.skipped_dups ? 'دُمج ' + r.skipped_dups + ' مكرر. ' : '') + (r.already_exists ? 'تُرك ' + r.already_exists + ' موجود. ' : '') + (r.unmatched ? r.unmatched + ' سطراً لم يُطابَق. ' : '') + '</div>';
+      (r.brands_created ? 'أُنشئت ' + r.brands_created + ' ماركة. ' : '') + (r.categories_created ? 'أُنشئ ' + r.categories_created + ' تصنيف. ' : '') + (r.templates_created ? 'أُنشئ ' + r.templates_created + ' قالب وحدات. ' : '') + (r.skipped_dups ? 'دُمج ' + r.skipped_dups + ' مكرر. ' : '') + (r.already_exists ? 'تُرك ' + r.already_exists + ' موجود. ' : '') + (r.unmatched ? r.unmatched + ' سطراً لم يُطابَق. ' : '') + '</div>';
     if (r.failed && r.failed.length) h += det('تعذّر ' + r.failed.length + ' سجل', true, invTbl(r.failed.map(function (f) { return { row: f.row, name: f.name, reason: f.reason }; })));
     h += '<div style="margin-top:12px;display:flex;gap:8px"><button class="ic-btn" id="icMore">استيراد نوع آخر</button><button class="ic-btn sec" id="icEnd">إغلاق</button></div></div>';
     return h;
@@ -277,7 +282,7 @@
     var lb = $('icLabel'); if (lb) lb.oninput = function () { st.opt.source_label = lb.value; };
     var od = $('icOpDate'); if (od) od.onchange = function () { st.opt.opening_date = od.value; };
     var fl = $('icFlip'); if (fl) fl.onchange = function () { st.opt.flip_sign = fl.checked; };
-    [['icDetect', 'detect_units'], ['icAi', 'use_ai'], ['icCats', 'create_categories'], ['icInactive', 'include_inactive']].forEach(function (a) { var el = $(a[0]); if (el) el.onchange = function () { st.opt[a[1]] = el.checked; }; });
+    [['icDetect', 'detect_units'], ['icAi', 'use_ai'], ['icCats', 'create_categories'], ['icBrands', 'create_brands'], ['icInactive', 'include_inactive']].forEach(function (a) { var el = $(a[0]); if (el) el.onchange = function () { st.opt[a[1]] = el.checked; }; });
     var shd = $('icShared'); if (shd) shd.onchange = function () { st.opt.drop_shared_phones = shd.checked; };
     var more = $('icMore'); if (more) more.onclick = function () { st = fresh(null); render(); };
     var en = $('icEnd'); if (en) en.onclick = close;
