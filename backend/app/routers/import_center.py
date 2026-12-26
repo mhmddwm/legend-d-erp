@@ -7,6 +7,7 @@
 الأنواع: customers / suppliers / items / customer_balances / supplier_balances."""
 import json
 import re as _re
+from collections import Counter
 from datetime import date
 from typing import Optional
 
@@ -105,6 +106,13 @@ PRESETS = [
                  "phone": "Phone1", "mobile": "Phone2", "email": "Email", "street": "Address1", "short_address": "Address2",
                  "district": "City", "city": "State", "postal_code": "PostalCode", "payment_terms_days": "CreditLimitPeriod", "notes": "Category"},
      "skip_names": []},
+    {"id": "daftra_products", "label": "دفترة — المنتجات", "entities": ["items"],
+     "signature": ["ProductCode", "Name", "UnitTemplate", "StockBalance"],
+     "mapping": {"code": "ProductCode", "name": "Name", "barcode": "Barcode", "category": "Category", "unit": "UnitTemplate",
+                 "price": "UnitPrice", "default_cost": "BuyPrice", "opening_qty": "StockBalance", "min_price": "MinimumPrice",
+                 "description": "Description", "name_en": None, "reorder_level": None},
+     "skip_names": [],
+     "defaults": {"detect_units": True, "create_categories": True, "include_inactive": False, "use_ai": True}},
 ]
 
 
@@ -136,6 +144,13 @@ def _s(v) -> str:
 
 def _digits(v) -> str:
     return _re.sub(r"\D", "", _s(v))
+
+
+def _barcode(v) -> Optional[str]:
+    """الباركود نص (قد يحوي حروفاً مثل WN1): نُزيل المسافات و«.0» التي يضيفها Excel للأرقام فقط."""
+    t = _s(v).replace(" ", "")
+    t = _re.sub(r"^(\d+)\.0+$", r"\1", t)
+    return t[:60] or None
 
 
 def _hn(h) -> str:
@@ -238,6 +253,8 @@ def detect(payload: DetectIn, db: Session = Depends(get_db)):
             break
     out = {"mapping": mapping, "preset": {"id": preset["id"], "label": preset["label"]} if preset else None, "confidence": conf,
            "template": saved["name"] if saved else None}
+    if preset and preset.get("defaults"):
+        out["options"] = dict(preset["defaults"])
     if saved and not preset:
         out["mapping"] = saved["mapping"]
         out["options"] = saved.get("options") or {}
@@ -339,8 +356,12 @@ def _records(entity: str, rows: list[dict], mapping: dict, options: dict):
             invalid.append({"row": rid, "name": name, "reason": "سجل نظام في المصدر (ليس بيانات حقيقية)"}); continue
         if entity == "items":
             rec = {"_row": rid, "name": name[:200], "code": val(row, "code")[:30] or None, "name_en": val(row, "name_en")[:200] or None,
-                   "barcode": _digits(val(row, "barcode")) or val(row, "barcode") or None, "unit": val(row, "unit") or None,
+                   "barcode": _barcode(val(row, "barcode")), "unit": val(row, "unit") or None,
                    "category": val(row, "category") or None, "description": val(row, "description") or None, "warnings": warns}
+            if preset and preset["id"] == "daftra_products":
+                rec["_x"] = {"status": _s(row.get("Status")), "type": _s(row.get("Type"))}
+                avg = _money(_s(row.get("AverageCost"))) if _s(row.get("AverageCost")) else None
+                rec["_avg"] = avg
             for k in ("price", "default_cost", "opening_qty", "min_price", "reorder_level"):
                 raw = val(row, k)
                 x = _money(raw) if raw else None
@@ -349,6 +370,8 @@ def _records(entity: str, rows: list[dict], mapping: dict, options: dict):
                 if x is not None and x < 0:
                     warns.append(f"قيمة سالبة في «{k}» — صُفّرت"); x = 0
                 rec[k] = x
+            if rec.get("_avg") and (rec.get("opening_qty") or 0) > 0:
+                rec["default_cost"] = max(rec["_avg"], 0)     # تكلفة الرصيد الافتتاحية = متوسط التكلفة إن وُجد
             recs.append(rec); continue
         # عميل / مورد
         vat_raw = _digits(val(row, "vat"))
@@ -535,6 +558,28 @@ def _check_access(entity, user):
         raise HTTPException(403, "لا تملك صلاحية إضافة هذا النوع من البيانات")
 
 
+def _item_opts(o):
+    """خيارات الأصناف: الافتراضي يأتي من قالب النظام المصدر (دفترة) وإلا مُعطَّل."""
+    preset = next((p for p in PRESETS if o.get("preset") == p["id"]), None)
+    d = (preset or {}).get("defaults") or {}
+    out = dict(o)
+    for k in ("detect_units", "create_categories", "include_inactive", "use_ai"):
+        if k not in out:
+            out[k] = d.get(k, k == "use_ai")
+    return out
+
+
+def _items_report(db, todo, info, o):
+    cats = {}
+    for c in db.query(Category).all():
+        cats[_nk(c.name_ar)] = c.name_ar
+    new_cats = sorted({r["category"] for r in todo if r.get("category") and _nk(r["category"]) not in cats})
+    packs = Counter(r["pack"] for r in todo if r.get("pack"))
+    return dict(info, new_categories=new_cats if o.get("create_categories") else [], missing_categories=[] if o.get("create_categories") else new_cats,
+                templates=[{"name": f"حبة / كرتون {n}", "count": c} for n, c in sorted(packs.items(), key=lambda z: -z[1])],
+                with_pack=sum(packs.values()))
+
+
 def _analyze(db: Session, p: ImportIn):
     if p.entity not in ENT:
         raise HTTPException(400, "نوع بيانات غير معروف")
@@ -556,6 +601,11 @@ def _analyze(db: Session, p: ImportIn):
     o = p.options or {}
     fields = [f for f in (o.get("match_fields") or []) if f in spec["match"]]
     recs, invalid = _records(p.entity, p.rows, mp, o)
+    items_info = None
+    if p.entity == "items":
+        from app.import_items import prepare_items
+        o = _item_opts(o)
+        recs, items_info = prepare_items(recs, o)
     idx = _existing_index(db, p.entity, fields or spec["match"]) if (fields or p.entity.endswith("_balances")) else {}
 
     # ---- أرصدة افتتاحية: مطابقة مع الموجود فقط
@@ -602,8 +652,11 @@ def _analyze(db: Session, p: ImportIn):
         if hit is not None:
             (exists if action == "skip" else to_update).append((r, hit)); continue
         todo.append(r)
-    return {"kind": "entity", "recs": recs, "invalid": invalid, "groups": groups, "todo": todo, "exists": exists, "update": to_update,
-            "dropped": [x for x in dropped if x["_row"] in drop_ids], "user_ex": user_ex, "action": action}
+    res = {"kind": "entity", "recs": recs, "invalid": invalid, "groups": groups, "todo": todo, "exists": exists, "update": to_update,
+           "dropped": [x for x in dropped if x["_row"] in drop_ids], "user_ex": user_ex, "action": action, "opts": o}
+    if items_info is not None:
+        res["items_info"] = _items_report(db, todo, items_info, o)
+    return res
 
 
 @router.post("/preview")
@@ -626,10 +679,12 @@ def preview(payload: ImportIn, db: Session = Depends(get_db), current_user=Depen
                     "commercial": sum(1 for r in a["todo"] if r.get("vat")) if payload.entity != "items" else None,
                     "dup_groups": len(a["groups"]), "dropped_dups": len(a["dropped"]), "already_exists": len(a["exists"]),
                     "invalid": len(inv), "with_warnings": len(warn_rows)},
+        "items_info": a.get("items_info"),
         "groups": a["groups"][:400], "invalid": inv[:300], "warnings": warn_rows[:300],
         "exists": [{"row": r["_row"], "name": r["name"], "match": getattr(h, "code", None)} for r, h in a["exists"]][:200],
         "sample": [{"row": r["_row"], "name": r["name"], "code": r.get("code"), "vat": r.get("vat"), "mobile": r.get("mobile") or r.get("phone"),
-                    "city": r.get("city"), "price": r.get("price"), "qty": r.get("opening_qty")} for r in a["todo"][:15]],
+                    "city": r.get("city"), "price": r.get("price"), "qty": r.get("opening_qty"), "unit": r.get("unit"),
+                    "pack": r.get("pack"), "pack_src": r.get("pack_src"), "carton_price": r.get("carton_price"), "category": r.get("category")} for r in a["todo"][:15]],
     }
 
 
@@ -728,18 +783,32 @@ def _commit_party(db, p: ImportIn, a, user):
 
 
 def _commit_items(db, p: ImportIn, a, user):
+    from app.import_items import BASE_UNIT, PACK_UNIT, TemplateBook, ensure_categories
     from app.routers.inventory import import_items_batch, ItemImportBatch, _next_item_code
     from app.schemas.inventory import ItemIn
     from app.models.warehouse import Warehouse
+    o = a.get("opts") or _item_opts(p.options or {})
+    todo = a["todo"]
     cats = {c.code: c.code for c in db.query(Category).all()}
     for c in db.query(Category).all():
         cats[_nk(c.name_ar)] = c.code
+    made_cats = []
+    if o.get("create_categories"):
+        have, made_cats = ensure_categories(db, sorted({r["category"] for r in todo if r.get("category")}), _nk)
+        cats.update(have)
+    book = TemplateBook(db)
+    for r in todo:                                  # قوالب الكرتون أولاً حتى تُكتشف القوالب المفردة بعدها بشكل صحيح
+        if r.get("pack"):
+            r["_tpl"] = book.pack(r.get("unit") or BASE_UNIT, r["pack"])
+    for r in todo:
+        if not r.get("pack") and r.get("unit") and o.get("detect_units"):
+            r["_tpl"] = book.single(r["unit"])
     wh = db.query(Warehouse).order_by(Warehouse.id).first()
     m = _re.fullmatch(r"SKU-(\d+)", _next_item_code(db))
     nxt, width = int(m.group(1)), len(m.group(1))
     taken = {c for (c,) in db.query(Item.code).all()}
     items, meta, failed = [], [], []
-    for r in a["todo"]:
+    for r in todo:
         code = r.get("code")
         if not code or code in taken:
             code = None
@@ -750,8 +819,10 @@ def _commit_items(db, p: ImportIn, a, user):
         if r.get("category"):
             cat = cats.get(r["category"]) or cats.get(_nk(r["category"]))
         qty = r.get("opening_qty") or 0
+        usp = {PACK_UNIT: r["carton_price"]} if r.get("pack") and r.get("carton_price") else None
         items.append(ItemIn(code=code, name=r["name"], name_en=r.get("name_en"), description=r.get("description"), barcode=r.get("barcode"),
-                            category_code=cat, unit=r.get("unit") or "حبة", default_cost=r.get("default_cost") or 0, price=r.get("price") or 0,
+                            category_code=cat, unit=r.get("unit") or "حبة", unit_template=r.get("_tpl"), unit_sale_prices=usp,
+                            default_cost=r.get("default_cost") or 0, price=r.get("price") or 0,
                             min_price=r.get("min_price"), opening_qty=qty, reorder_level=r.get("reorder_level") or 0,
                             default_warehouse_id=(wh.id if (wh and qty > 0) else None)))
         meta.append(r)
@@ -762,6 +833,7 @@ def _commit_items(db, p: ImportIn, a, user):
         r = meta[f["index"]]
         failed.append({"row": r["_row"], "name": r["name"], "reason": f["reason"]})
     return {"created": len(res["created"]), "updated": 0, "failed": failed, "skipped_dups": len(a["dropped"]), "already_exists": len(a["exists"]),
+            "categories_created": len(made_cats), "templates_created": len(book.created),
             "first_code": res["created"][0] if res["created"] else None, "last_code": res["created"][-1] if res["created"] else None}
 
 

@@ -191,6 +191,13 @@
     if (bal || (party && st.mapping.opening_balance)) h += '<div><label>تاريخ الرصيد الافتتاحي</label><input id="icOpDate" type="date" class="ic-in" value="' + esc(o.opening_date) + '"><small style="color:#64748b">فارغ = اليوم</small></div>' +
       '<div><label>&nbsp;</label><label style="font-weight:600"><input type="checkbox" id="icFlip"' + (o.flip_sign ? ' checked' : '') + '> اعكس إشارة الأرصدة (إذا كان نظامك القديم يرمز للمدين بالسالب)</label></div>';
     if (party) h += '<div><label>&nbsp;</label><label style="font-weight:600"><input type="checkbox" id="icShared"' + (o.drop_shared_phones ? ' checked' : '') + '> تجاهل رقم هاتف يتكرر عند 4 عملاء فأكثر (غالباً رقم افتراضي)</label></div>';
+    if (st.entity === 'items') {
+      var ck = function (id, key, txt) { return '<div><label>&nbsp;</label><label style="font-weight:600"><input type="checkbox" id="' + id + '"' + (o[key] ? ' checked' : '') + '> ' + txt + '</label></div>'; };
+      h += ck('icDetect', 'detect_units', 'اكتشاف قوالب الوحدات (حبة ← كرتون) ودمج نسخ «كرتون» في الصنف الأساسي') +
+        ck('icAi', 'use_ai', 'استعن بالذكاء الصناعي للأصناف التي لم تتضح من الاسم (إن كان مفعّلاً على الخادم)') +
+        ck('icCats', 'create_categories', 'أنشئ التصنيفات غير الموجودة بالنظام بنفس أسمائها') +
+        ck('icInactive', 'include_inactive', 'استورد أيضاً الأصناف غير النشطة (الافتراضي: النشطة فقط)');
+    }
     return h + '</div></div>';
   }
 
@@ -207,6 +214,22 @@
     }
     h += '<div class="ic-cards">' + card('سيُضاف', s.to_import, 'g') + (s.to_update ? card('سيُحدَّث', s.to_update, 'g') : '') + (s.commercial != null ? card('برقم ضريبي', s.commercial) : '') +
       card('مكرر داخل الملف', s.dropped_dups, 'o') + card('موجود بالنظام', s.already_exists, 'o') + card('أسطر غير صالحة', s.invalid, 'r') + '</div>';
+    var ii = p.items_info;
+    if (ii) {
+      h += '<div class="ic-cards">' + card('بقالب وحدات', ii.with_pack || 0, 'g') + card('قوالب كرتون مختلفة', (ii.templates || []).length) + card('تصنيفات ستُنشأ', (ii.new_categories || []).length, 'g') +
+        card('نسخ كرتون دُمجت', ii.merged || 0, 'o') + card('غير نشط (تُرك)', ii.inactive || 0, 'o') + card('محذوف في المصدر', ii.deleted || 0, 'o') + card('خدمات (تُركت)', ii.services || 0, 'o') + '</div>';
+      var notes = [];
+      if (ii.src) notes.push('مصدر عدد الحبات في الكرتون: الاسم ' + (ii.src['الاسم'] || 0) + '، الوصف ' + (ii.src['الوصف'] || 0) + '، نسخة كرتون ' + (ii.src['نسخة كرتون'] || 0) + '، الذكاء الصناعي ' + (ii.src['ذكاء'] || 0));
+      if (ii.converted) notes.push(ii.converted + ' صنفاً كان مسجلاً بالكرتون فحُوّل إلى حبة (الكمية والتكلفة والسعر بالحبة، وسعر الكرتون محفوظ)');
+      if (ii.dup_codes) notes.push(ii.dup_codes + ' كوداً مكرراً لأصناف مختلفة — يحتفظ الأول بكوده ويُولَّد كود للباقي');
+      if (ii.ai === 'no_key') notes.push('الذكاء الصناعي غير مفعّل على الخادم (لا ANTHROPIC_API_KEY) — ' + (ii.ai_asked || 0) + ' صنفاً لم يُحدَّد لها كرتون وستُستورد بوحدتها كما هي');
+      else if (ii.ai === 'error') notes.push('تعذّر الاتصال بالذكاء الصناعي الآن — أعد المعاينة لاحقاً');
+      else if (ii.ai === 'partial') notes.push('الذكاء الصناعي فحص دفعة أولى؛ اضغط «رجوع» ثم «معاينة» مرة أخرى لإكمال الباقي');
+      h += '<div class="ic-note" style="margin-bottom:10px">' + notes.map(esc).join('<br>') + '</div>';
+      if ((ii.templates || []).length) h += det('قوالب الوحدات المكتشفة', false, '<table class="ic-tbl"><tbody>' + ii.templates.map(function (t) { return '<tr><td>' + esc(t.name) + '</td><td>' + t.count + ' صنف</td></tr>'; }).join('') + '</tbody></table>');
+      if ((ii.new_categories || []).length) h += det('تصنيفات ستُنشأ (' + ii.new_categories.length + ')', false, '<div>' + ii.new_categories.map(esc).join('، ') + '</div>');
+      if ((ii.missing_categories || []).length) h += '<div class="ic-note" style="margin-bottom:10px">تصنيفات غير موجودة بالنظام وغير مفعّل إنشاؤها (' + ii.missing_categories.length + ') — ستُترك الأصناف بلا تصنيف</div>';
+    }
     h += '<div class="ic-note" style="margin-bottom:10px">إجمالي صفوف الملف: ' + p.total_rows + '</div>';
     if (p.groups.length) {
       h += det('السجلات المكررة داخل الملف (' + p.groups.length + ' مجموعة) — فعّل «أدرجه أيضاً» لإدراج سجل مستبعد (مثلاً فرع مستقل)', true, '<table class="ic-tbl"><thead><tr><th>الصف</th><th>الاسم</th><th>الرقم الضريبي / الكود</th><th>الجوال</th><th>البيانات</th><th>القرار</th></tr></thead><tbody>' +
@@ -219,8 +242,8 @@
     if (p.exists.length) h += det('موجودون بالنظام مسبقاً (' + s.already_exists + ') — تُركوا كما هم', false, '<table class="ic-tbl"><tbody>' + p.exists.map(function (w) { return '<tr><td>' + w.row + '</td><td>' + esc(w.name) + '</td><td>' + esc(w.match || '') + '</td></tr>'; }).join('') + '</tbody></table>');
     if (p.warnings.length) h += det('تنبيهات على بيانات بعض السجلات (' + s.with_warnings + ') — تُستورد دون الحقل المشكوك فيه', false, '<table class="ic-tbl"><tbody>' + p.warnings.map(function (w) { return '<tr><td>' + w.row + '</td><td>' + esc(w.name) + '</td><td>' + esc(w.warnings.join(' • ')) + '</td></tr>'; }).join('') + '</tbody></table>');
     if (p.invalid.length) h += det('أسطر لم تُستورد (' + s.invalid + ')', false, invTbl(p.invalid));
-    if (p.sample.length) h += det('عيّنة مما سيُضاف', false, '<table class="ic-tbl"><thead><tr><th>الصف</th><th>الاسم</th><th>الكود</th><th>الرقم الضريبي</th><th>الجوال</th><th>السعر</th><th>الكمية</th></tr></thead><tbody>' +
-      p.sample.map(function (w) { return '<tr><td>' + w.row + '</td><td>' + esc(w.name) + '</td><td>' + esc(w.code || '') + '</td><td>' + esc(w.vat || '') + '</td><td>' + esc(w.mobile || '') + '</td><td>' + (w.price == null ? '' : w.price) + '</td><td>' + (w.qty == null ? '' : w.qty) + '</td></tr>'; }).join('') + '</tbody></table>');
+    if (p.sample.length) h += det('عيّنة مما سيُضاف', false, '<table class="ic-tbl"><thead><tr><th>الصف</th><th>الاسم</th><th>الكود</th><th>' + (st.entity === 'items' ? 'الوحدة / القالب' : 'الرقم الضريبي') + '</th><th>' + (st.entity === 'items' ? 'سعر الكرتون' : 'الجوال') + '</th><th>السعر</th><th>الكمية</th></tr></thead><tbody>' +
+      p.sample.map(function (w) { return '<tr><td>' + w.row + '</td><td>' + esc(w.name) + '</td><td>' + esc(w.code || '') + '</td><td>' + (st.entity === 'items' ? esc((w.unit || '') + (w.pack ? ' / كرتون ' + w.pack : '')) : esc(w.vat || '')) + '</td><td>' + (st.entity === 'items' ? (w.carton_price || '') : esc(w.mobile || '')) + '</td><td>' + (w.price == null ? '' : w.price) + '</td><td>' + (w.qty == null ? '' : w.qty) + '</td></tr>'; }).join('') + '</tbody></table>');
     return h;
   }
   function invTbl(a) { return '<table class="ic-tbl"><tbody>' + a.map(function (w) { return '<tr><td>' + w.row + '</td><td>' + esc(w.name) + '</td><td>' + esc(w.reason) + '</td></tr>'; }).join('') + '</tbody></table>'; }
@@ -232,7 +255,7 @@
     var r = st.done, h = '<div class="ic-sec"><h4>اكتمل الاستيراد ✔</h4><div class="ic-note">' +
       (r.created ? 'أُضيف <b>' + r.created + '</b> سجل' + (r.first_code ? ' (' + esc(r.first_code) + ' … ' + esc(r.last_code) + ')' : '') + '. ' : '') +
       (r.updated ? (st.entity.indexOf('balances') > 0 ? 'حُفظ رصيد <b>' + r.updated + '</b> جهة. ' : 'حُدّث <b>' + r.updated + '</b> سجل. ') : '') +
-      (r.skipped_dups ? 'دُمج ' + r.skipped_dups + ' مكرر. ' : '') + (r.already_exists ? 'تُرك ' + r.already_exists + ' موجود. ' : '') + (r.unmatched ? r.unmatched + ' سطراً لم يُطابَق. ' : '') + '</div>';
+      (r.categories_created ? 'أُنشئ ' + r.categories_created + ' تصنيف. ' : '') + (r.templates_created ? 'أُنشئ ' + r.templates_created + ' قالب وحدات. ' : '') + (r.skipped_dups ? 'دُمج ' + r.skipped_dups + ' مكرر. ' : '') + (r.already_exists ? 'تُرك ' + r.already_exists + ' موجود. ' : '') + (r.unmatched ? r.unmatched + ' سطراً لم يُطابَق. ' : '') + '</div>';
     if (r.failed && r.failed.length) h += det('تعذّر ' + r.failed.length + ' سجل', true, invTbl(r.failed.map(function (f) { return { row: f.row, name: f.name, reason: f.reason }; })));
     h += '<div style="margin-top:12px;display:flex;gap:8px"><button class="ic-btn" id="icMore">استيراد نوع آخر</button><button class="ic-btn sec" id="icEnd">إغلاق</button></div></div>';
     return h;
@@ -254,6 +277,7 @@
     var lb = $('icLabel'); if (lb) lb.oninput = function () { st.opt.source_label = lb.value; };
     var od = $('icOpDate'); if (od) od.onchange = function () { st.opt.opening_date = od.value; };
     var fl = $('icFlip'); if (fl) fl.onchange = function () { st.opt.flip_sign = fl.checked; };
+    [['icDetect', 'detect_units'], ['icAi', 'use_ai'], ['icCats', 'create_categories'], ['icInactive', 'include_inactive']].forEach(function (a) { var el = $(a[0]); if (el) el.onchange = function () { st.opt[a[1]] = el.checked; }; });
     var shd = $('icShared'); if (shd) shd.onchange = function () { st.opt.drop_shared_phones = shd.checked; };
     var more = $('icMore'); if (more) more.onclick = function () { st = fresh(null); render(); };
     var en = $('icEnd'); if (en) en.onclick = close;
