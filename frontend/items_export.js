@@ -43,13 +43,60 @@
     var lines = [COLS.map(function (c) { return q(c[0]); }).join(',')].concat(m.map(function (r) { return COLS.map(function (c) { return q(r[c[1]]); }).join(','); }));
     return '﻿' + lines.join('\r\n');
   }
-  function toXlsx(m, label) {
-    if (!window.XLSX) return false;
+  var REF = 'القوائم';
+  function loadLib(url, test) {
+    return new Promise(function (res, rej) {
+      if (test()) return res();
+      var sc = document.createElement('script'); sc.src = url;
+      sc.onload = function () { test() ? res() : rej(new Error('lib')); }; sc.onerror = function () { rej(new Error('lib')); };
+      document.head.appendChild(sc); setTimeout(function () { test() ? res() : rej(new Error('timeout')); }, 12000);
+    });
+  }
+  function colL(n) { var s = ''; n++; while (n > 0) { var r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; }
+  function xesc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  async function refLists() {
+    var g = async function (u) { try { return await api('GET', u); } catch (e) { return []; } };
+    var r = await Promise.all([g('/api/categories'), g('/api/brands'), g('/api/unit-templates')]);
+    var nm = function (x) { return x.name_ar || x.name || x.code; };
+    var uniq = function (a) { var seen = {}; return a.filter(function (v) { v = String(v || '').trim(); if (!v || seen[v]) return false; seen[v] = 1; return true; }); };
+    return { cats: uniq(r[0].map(nm)), brands: uniq(r[1].map(nm)), tpls: uniq(r[2].map(nm)) };
+  }
+  /* ملف التصدير = ورقة المنتجات + ورقة «القوائم» (التصنيفات/الماركات/القوالب) + قوائم منسدلة للتصنيف والماركة */
+  async function toXlsx(m, label) {
+    if (!window.XLSX) { try { await loadLib('https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js', function () { return !!window.XLSX; }); } catch (e) { return false; } }
+    var L = await refLists();
     var aoa = [COLS.map(function (c) { return c[0]; })].concat(m.map(function (r) { return COLS.map(function (c) { return r[c[1]]; }); }));
     var ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = COLS.map(function (c) { return { wch: c[2] }; }); ws['!views'] = [{ RTL: true }];
     ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: aoa.length - 1, c: COLS.length - 1 } }) };
     var wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; XLSX.utils.book_append_sheet(wb, ws, 'المنتجات');
-    XLSX.writeFile(wb, 'products_' + stamp() + '.xlsx'); return true;
+    var cols = [['التصنيفات', L.cats], ['الماركات', L.brands], ['قوالب الوحدات (للاطلاع)', L.tpls]];
+    var mx = Math.max.apply(null, cols.map(function (c) { return c[1].length; }).concat([1]));
+    var ref = [cols.map(function (c) { return c[0]; })];
+    for (var i = 0; i < mx; i++) ref.push(cols.map(function (c) { return c[1][i] || ''; }));
+    var wr = XLSX.utils.aoa_to_sheet(ref); wr['!cols'] = cols.map(function () { return { wch: 34 }; }); wr['!views'] = [{ RTL: true }];
+    XLSX.utils.book_append_sheet(wb, wr, REF);
+    var help = [['تعليمات تحديث المنتجات'], ['1) عدّل في ورقة «المنتجات» فقط. لا تغيّر عمود «كود الصنف» لأنه أساس المطابقة.'],
+      ['2) التصنيف والماركة: اختر من القائمة المنسدلة (من المسجَّل في النظام). إن كتبت اسمًا جديدًا فسيُنشأ عند الاستيراد إن فعّلت الخيار.'],
+      ['3) الكمية والوحدة والقالب لا تتحدّث بالاستيراد. الخلية الفارغة لا تمسح القيمة الموجودة.'],
+      ['4) الرفع: شاشة المنتجات ← «استيراد من نظام آخر» ← الأصناف ← اختر «تحديث» في قواعد التكرار.']];
+    var wh = XLSX.utils.aoa_to_sheet(help); wh['!cols'] = [{ wch: 110 }]; XLSX.utils.book_append_sheet(wb, wh, 'تعليمات');
+    var data = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }), dd = true;
+    try {
+      await loadLib('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js', function () { return !!window.JSZip; });
+      var zip = await JSZip.loadAsync(data), path = 'xl/worksheets/sheet1.xml', xml = await zip.file(path).async('string');
+      var mk = function (c, n, t) { return n ? '<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" errorTitle="غير مسجَّل" error="هذه القيمة ليست في القائمة. هل تريد المتابعة (ستُنشأ عند الاستيراد)؟" promptTitle="' + t + '" prompt="اختر من القائمة" sqref="' + c + '2:' + c + '6000"><formula1>' + xesc("'" + REF + "'!$" + (t === 'التصنيف' ? 'A' : 'B') + '$2:$' + (t === 'التصنيف' ? 'A' : 'B') + '$' + (n + 1)) + '</formula1></dataValidation>' : ''; };
+      var ci = function (k) { for (var j = 0; j < COLS.length; j++) if (COLS[j][1] === k) return colL(j); };
+      var dv = mk(ci('cat'), L.cats.length, 'التصنيف') + mk(ci('brand'), L.brands.length, 'الماركة');
+      if (dv) {
+        var cnt = (dv.match(/<dataValidation /g) || []).length, body = '<dataValidations count="' + cnt + '">' + dv + '</dataValidations>';
+        var later = /<(hyperlinks|printOptions|pageMargins|pageSetup|headerFooter|rowBreaks|colBreaks|ignoredErrors|drawing|legacyDrawing|tableParts|extLst)[ >\/]/.exec(xml);
+        var at = later ? later.index : xml.lastIndexOf('</worksheet>');
+        zip.file(path, xml.slice(0, at) + body + xml.slice(at));
+        data = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+      }
+    } catch (e) { dd = false; }
+    download(new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'products_' + stamp() + '.xlsx');
+    return dd ? 'dd' : 'nodd';
   }
   function toPdf(m, label) {
     var w = window.open('', '_blank'); if (!w) { alert('يرجى السماح بالنوافذ المنبثقة حتى يمكن إنشاء ملف PDF'); return; }
@@ -73,10 +120,10 @@
     w.document.close();
   }
 
-  function run(kind) {
+  async function run(kind) {
     var s = scope(); if (!s.rows.length) { alert('لا توجد منتجات للتصدير'); return; }
     var m = model(s.rows); closeMenu();
-    if (kind === 'xlsx') { if (!toXlsx(m, s.label)) { download(new Blob([toCsv(m)], { type: 'text/csv;charset=utf-8' }), 'products_' + stamp() + '.csv'); alert('تعذّر تحميل مكتبة Excel، فتم التصدير بصيغة CSV بدلاً منها (يفتح في Excel).'); } }
+    if (kind === 'xlsx') { var ok = false; try { ok = await toXlsx(m, s.label); } catch (e) { console.error(e); } if (!ok) { download(new Blob([toCsv(m)], { type: 'text/csv;charset=utf-8' }), 'products_' + stamp() + '.csv'); alert('تعذّر تحميل مكتبة Excel، فتم التصدير بصيغة CSV بدلاً منها (يفتح في Excel).'); } }
     else if (kind === 'csv') download(new Blob([toCsv(m)], { type: 'text/csv;charset=utf-8' }), 'products_' + stamp() + '.csv');
     else toPdf(m, s.label);
   }
