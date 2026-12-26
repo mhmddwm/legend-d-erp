@@ -22,6 +22,7 @@ from app.routers import (
     users,
     roles,
     activity_log,
+    role_limits,
     permissions_catalog,
     warehouse,
     warehouse_locations,
@@ -309,6 +310,7 @@ app.include_router(
 )
 
 app.include_router(activity_log.router, dependencies=PROTECTED)
+app.include_router(role_limits.router, dependencies=PROTECTED)
 
 app.include_router(
     permissions_catalog.router,

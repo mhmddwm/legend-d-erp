@@ -222,6 +222,7 @@ ROUTE_MODULES = [
     ("/api/system", "general_settings"),
     ("/api/users", "users_permissions"),
     ("/api/activity-log", "users_permissions"),
+    ("/api/role-limits", "users_permissions"),
     ("/api/roles", "users_permissions"),
     ("/api/permissions", "users_permissions"),
 ]

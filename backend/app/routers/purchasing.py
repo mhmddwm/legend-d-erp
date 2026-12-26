@@ -2158,6 +2158,9 @@ def _create_purchase_invoice_core(payload, db, actor, current_user, line_meta=No
         invoice.tax_amount = tax_amount
         invoice.tax_type_code = tax_type.code if tax_type else None
         invoice.total = total
+        if hasattr(current_user, "role_rel"):
+            from app.role_limits import check_limits
+            check_limits(db, current_user, purchase_total=float(total or 0))
 
         # المطابقة الثلاثية: إجمالي فاتورة المورد الورقية مقابل إجمالي النظام
         match_note = ""

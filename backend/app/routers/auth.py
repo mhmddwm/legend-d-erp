@@ -142,8 +142,9 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
 
 
 @router.get("/me")
-def me(current_user: User = Depends(get_current_user)):
-    return _user_payload(current_user)
+def me(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.role_limits import limits_for_user
+    return {**_user_payload(current_user), "limits": limits_for_user(db, current_user)}
 
 
 @router.post("/change-password")

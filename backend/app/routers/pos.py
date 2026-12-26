@@ -529,6 +529,12 @@ def create_sale(body: SaleIn, db: Session = Depends(get_db), user=Depends(get_cu
     tax_code = s["tax_type"] or None
     method = s["tax_method"] or "inclusive"
     subtotal, tax_amount, total, _tt = _resolve_invoice_tax(db, round(lines_total, 2), tax_code, method)
+    if hasattr(user, "role_rel"):   # حدود الدور: خصم الكاشير وإجمالي البيع
+        from app.role_limits import check_limits
+        _gross = sum(r["gross"] for r in rows)
+        _eff = (total_disc / _gross * 100.0) if _gross > 0 else 0.0
+        _pct = max([_eff, float(body.discount_pct or 0)] + [float(l.discount_pct or 0) for l in body.lines])
+        check_limits(db, user, discount_pct=_pct, discount_amount=total_disc, sales_total=float(total or 0))
 
     # ---- سياسات السعر: أقل من التكلفة / أقل من آخر سعر شراء (قبل الضريبة) ----
     pin_reasons = []

@@ -4164,6 +4164,24 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
     </div>
   </div>
 
+  <div class="formcard" id="uzLimitsBox" style="display:none">
+    <div class="uz-form-head">
+      <h3>حدود الدور — <span id="uzLimitsRoleName" style="color:var(--accent)"></span></h3>
+      <button class="btn secondary small" onclick="uzCloseLimits()">إغلاق</button>
+    </div>
+    <div class="hint-inline" style="margin-bottom:10px">سقوف تشغيلية لمستخدمي هذا الدور: إن تجاوزها المستخدم يُمنع الحفظ برسالة واضحة ويُسجَّل في سجل النشاط. اترك الحقل فارغاً أو 0 = بلا حدّ. مدير النظام معفى دائماً.</div>
+    <div class="frow">
+      <div class="field"><label>أقصى نسبة خصم %</label><input id="uzLimPct" type="number" min="0" max="100" step="0.5" placeholder="مثال: 10"></div>
+      <div class="field"><label>أقصى مبلغ خصم (ريال)</label><input id="uzLimAmt" type="number" min="0" step="1" placeholder="مثال: 200"></div>
+      <div class="field"><label>أقصى مبلغ فاتورة مبيعات</label><input id="uzLimSales" type="number" min="0" step="1" placeholder="مثال: 5000"></div>
+      <div class="field"><label>أقصى مبلغ فاتورة مشتريات</label><input id="uzLimPurch" type="number" min="0" step="1" placeholder="مثال: 20000"></div>
+    </div>
+    <div style="display:flex;gap:8px">
+      <button class="btn" onclick="uzSaveLimits()">حفظ الحدود</button>
+      <button class="btn secondary" onclick="uzCloseLimits()">إلغاء</button>
+    </div>
+  </div>
+
   <div class="formcard" id="uzMatrixBox">
     <div class="uz-matrix-head">
       <h3>مصفوفة الصلاحيات — <span id="uzMatrixRoleName" style="color:var(--accent)"></span></h3>
@@ -4184,7 +4202,7 @@ table.uz-matrix input[type=checkbox]{width:16px;height:16px;cursor:pointer;accen
 <script src="i18n.js?v=20260806"></script>
 <script src="list_bar.js?v=20261330"></script>
 <script src="script.js?v=20261339"></script>
-<script src="users_roles.js?v=20261343"></script>
+<script src="users_roles.js?v=20261344"></script>
 <script>
 
 /* FIX v15: تفعيل حقول أسعار البيع اليدوية عند الإضافة أو التعديل */

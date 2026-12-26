@@ -7,6 +7,8 @@ let uzUsers = [];
 let uzRoles = [];
 let uzCatalog = { modules: [], actions: [] };
 let uzLoaded = false;
+let uzLimits = {};
+let uzLimitsRoleId = null;
 let uzEditUserId = null;
 let uzEditRoleId = null;
 let uzMatrixRoleId = null;
@@ -73,6 +75,7 @@ async function uzLoadAll() {
     uzCatalog = catalog || { modules: [], actions: [] };
     uzRoles = roles || [];
     uzUsers = users || [];
+    try { uzLimits = ((await api('GET', '/api/role-limits')) || {}).limits || {}; } catch (e) { uzLimits = {}; }
     uzLoaded = true;
     uzRenderAll();
   } catch (e) {
@@ -420,10 +423,12 @@ function uzRenderRoles() {
         ${r.is_system ? '<span class="uz-badge-system">دور أساسي</span>' : ''}
       </div>
       <div class="uz-role-desc">${uzEsc(r.description || 'لا يوجد وصف')}</div>
+      ${uzLimitsSummary(r.id)}
       <div class="uz-role-card-foot">
         <span class="uz-role-users-count">👤 ${r.users_count} مستخدم</span>
         <div class="uz-row-actions">
           <button class="uz-icon-btn" title="الصلاحيات" onclick="uzOpenMatrix(${r.id})">🛡️</button>
+          ${r.code === 'admin' ? '' : `<button class="uz-icon-btn" title="حدود الدور (خصم / مبالغ)" onclick="uzOpenLimits(${r.id})">⚖️</button>`}
           <button class="uz-icon-btn" title="تعديل بيانات الدور" onclick="uzOpenRoleForm(${r.id})">✏️</button>
           ${r.is_system ? '' : `<button class="uz-icon-btn uz-danger" title="حذف" onclick="uzDeleteRole(${r.id})">🗑️</button>`}
         </div>
@@ -436,6 +441,54 @@ function uzRenderRoles() {
       <span>+</span>
       <span>إضافة دور جديد</span>
     </div>`;
+}
+
+function uzLimitsSummary(roleId) {
+  const l = uzLimits[String(roleId)];
+  if (!l) return '';
+  const parts = [];
+  if (l.max_discount_pct) parts.push(`خصم ≤ ${l.max_discount_pct}%`);
+  if (l.max_discount_amount) parts.push(`خصم ≤ ${l.max_discount_amount}`);
+  if (l.max_sales_invoice) parts.push(`مبيعات ≤ ${l.max_sales_invoice}`);
+  if (l.max_purchase_invoice) parts.push(`مشتريات ≤ ${l.max_purchase_invoice}`);
+  return parts.length ? `<div style="margin:6px 0"><span class="uz-flag">⚖️ ${parts.join(' · ')}</span></div>` : '';
+}
+
+function uzOpenLimits(roleId) {
+  const r = uzRoles.find(x => x.id === roleId);
+  if (!r) return;
+  uzLimitsRoleId = roleId;
+  const l = uzLimits[String(roleId)] || {};
+  document.getElementById('uzLimitsRoleName').textContent = r.name_ar;
+  document.getElementById('uzLimPct').value = l.max_discount_pct || '';
+  document.getElementById('uzLimAmt').value = l.max_discount_amount || '';
+  document.getElementById('uzLimSales').value = l.max_sales_invoice || '';
+  document.getElementById('uzLimPurch').value = l.max_purchase_invoice || '';
+  const box = document.getElementById('uzLimitsBox');
+  box.style.display = 'block';
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function uzCloseLimits() {
+  uzLimitsRoleId = null;
+  const box = document.getElementById('uzLimitsBox');
+  if (box) box.style.display = 'none';
+}
+
+async function uzSaveLimits() {
+  if (!uzLimitsRoleId) return;
+  const n = id => { const v = parseFloat(document.getElementById(id).value); return v > 0 ? v : null; };
+  const body = {
+    max_discount_pct: n('uzLimPct'), max_discount_amount: n('uzLimAmt'),
+    max_sales_invoice: n('uzLimSales'), max_purchase_invoice: n('uzLimPurch'),
+  };
+  if (body.max_discount_pct && body.max_discount_pct > 100) { uzToast('نسبة الخصم لا تتجاوز 100%', false); return; }
+  try {
+    await api('PUT', `/api/role-limits/${uzLimitsRoleId}`, body);
+    uzToast('تم حفظ حدود الدور');
+    uzCloseLimits();
+    await uzLoadAll();
+  } catch (e) { uzToast('تعذر حفظ الحدود: ' + (e.message || e), false); }
 }
 
 function uzOpenRoleForm(roleId) {

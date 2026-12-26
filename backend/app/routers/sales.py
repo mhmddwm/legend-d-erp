@@ -1093,6 +1093,17 @@ def _check_below_cost(db: Session, prepared, calc):
         raise HTTPException(400, "البيع بأقل من التكلفة غير مسموح لهذه الأصناف: " + "، ".join(dict.fromkeys(bad)))
 
 
+def _enforce_role_limits(db, user, payload, disc_total, gross_est, total):
+    """حدود الدور: أقصى خصم (% بند/فاتورة/فعلي، ومبلغ) وأقصى إجمالي فاتورة."""
+    if user is None or not hasattr(user, "role_rel"):
+        return
+    from app.role_limits import check_limits
+    line_pcts = [float(getattr(l, "discount_pct", 0) or 0) for l in (getattr(payload, "lines", None) or [])]
+    eff = (float(disc_total or 0) / gross_est * 100.0) if gross_est and gross_est > 0 else 0.0
+    pct = max([eff, float(getattr(payload, "invoice_discount_pct", 0) or 0)] + line_pcts)
+    check_limits(db, user, discount_pct=pct, discount_amount=float(disc_total or 0), sales_total=float(total or 0))
+
+
 def _discount_cfg(db: Session):
     from app.routers.app_settings import _ss_get
     _, cur = _ss_get(db)
@@ -1227,7 +1238,7 @@ def create_sales_invoice(
     actor: Optional[str] = Query(None),
     current_user=Depends(get_current_user),
 ):
-    inv = _create_sales_invoice_core(payload, db, actor)
+    inv = _create_sales_invoice_core(payload, db, actor, current_user)
     from app.routers.purchasing import _audit
     _audit(db, "sales_invoice", inv.inv_number, "created", current_user,
            f"إنشاء فاتورة مبيعات — الإجمالي {float(inv.total or 0):,.2f}" + (f" (من إذن التسليم {inv.delivery_number})" if inv.delivery_number else ""),
@@ -1238,7 +1249,7 @@ def create_sales_invoice(
     return _out(inv, current_user)
 
 
-def _create_sales_invoice_core(payload, db, actor=None):
+def _create_sales_invoice_core(payload, db, actor=None, user=None):
     customer = db.query(Customer).filter(Customer.code == payload.customer_code, Customer.is_active.is_(True)).first()
     if not customer:
         raise HTTPException(404, "العميل غير موجود أو غير نشط")
@@ -1289,6 +1300,9 @@ def _create_sales_invoice_core(payload, db, actor=None):
             invoice.tax_type_code = tax_type.code if tax_type else None
             total = _finalize_round(db, invoice, total)
             invoice.total = total
+            if user is not None and hasattr(user, "role_rel"):
+                from app.role_limits import check_limits
+                check_limits(db, user, sales_total=float(total or 0))
 
             _post_sales_invoice_journal(db, invoice, subtotal, tax_amount, total, tax_type, 0, include_cogs_journal=False)
             delivery.invoice_status = "invoiced"
@@ -1333,6 +1347,7 @@ def _create_sales_invoice_core(payload, db, actor=None):
         invoice.discount_total, invoice.invoice_discount_amount = disc_total, inv_d
         invoice.invoice_discount_pct = payload.invoice_discount_pct or 0
         lines_total, exempt_total, cogs_total = _add_direct_lines(db, invoice, prepared_lines, payload.inv_date, payload.warehouse_id, payload.location_id, calc)
+        _gross_est = float(lines_total) + float(disc_total or 0)
         lines_total += _apply_charges(db, invoice, payload.charges)
 
         subtotal, tax_amount, total, tax_type = _resolve_invoice_tax(
@@ -1343,6 +1358,7 @@ def _create_sales_invoice_core(payload, db, actor=None):
         invoice.tax_type_code = tax_type.code if tax_type else None
         total = _finalize_round(db, invoice, total)
         invoice.total = total
+        _enforce_role_limits(db, user, payload, disc_total, _gross_est, total)
         invoice.cogs_total = round(cogs_total, 2)
 
         _post_sales_invoice_journal(db, invoice, subtotal, tax_amount, total, tax_type, invoice.cogs_total, include_cogs_journal=True)
@@ -1450,11 +1466,18 @@ def update_sales_invoice(inv_number: str, payload: SalesInvoiceEditIn, db: Sessi
             inv.discount_total, inv.invoice_discount_amount = disc_total, inv_d
             inv.invoice_discount_pct = payload.invoice_discount_pct or 0
             lines_total, exempt_total, cogs_total = _add_direct_lines(db, inv, prepared, payload.inv_date, payload.warehouse_id, payload.location_id, calc)
+            _gross_est_u = float(lines_total) + float(disc_total or 0)
+            _disc_u = disc_total
             inv.cogs_total = round(cogs_total, 2)
         lines_total += _apply_charges(db, inv, payload.charges)
         subtotal, tax_amount, total, tax_type = _resolve_invoice_tax(db, lines_total, payload.tax_type_code, payload.tax_calc_method, exempt_total)
         total = _finalize_round(db, inv, total)
         inv.subtotal, inv.tax_amount, inv.total = subtotal, tax_amount, total
+        if not inv.delivery_number:
+            _enforce_role_limits(db, current_user, payload, _disc_u, _gross_est_u, total)
+        else:
+            from app.role_limits import check_limits
+            check_limits(db, current_user, sales_total=float(total or 0))
         if payload.special_cases is not None:
             inv.special_cases = _sc_json(payload.special_cases)
         inv.tax_type_code = tax_type.code if tax_type else None
