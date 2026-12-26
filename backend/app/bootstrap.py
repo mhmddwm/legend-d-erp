@@ -52,6 +52,11 @@ def ensure_initial_admin() -> None:
     db = SessionLocal()
     try:
         if db.query(User).count() > 0:
+            # كل إقلاع: دور المدير (النظامي) يأخذ كل الوحدات الجديدة تلقائياً، وإلا ظهر «لا تملك صلاحية» بعد كل إضافة
+            role = db.query(Role).filter(Role.code == "admin", Role.is_system.is_(True)).first()
+            if role is not None and role.permissions != full_access():
+                role.permissions = full_access()
+                db.commit()
             return
         email = os.getenv("ADMIN_EMAIL", "").strip()
         password = os.getenv("ADMIN_PASSWORD", "")
