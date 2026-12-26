@@ -300,10 +300,12 @@ class TemplateBook:
         from app.models.models import UnitTemplate
         from app.routers.inventory import _norm_name
         self.db, self.UT, self.nn = db, UnitTemplate, _norm_name
-        self.cache, self.created = {}, []
+        self.cache, self.created, self._tpls = {}, [], None
 
     def _all(self):
-        return self.db.query(self.UT).all()
+        if self._tpls is None:
+            self._tpls = self.db.query(self.UT).all()
+        return self._tpls
 
     def pack(self, base, n):
         key = ("p", base, n)
@@ -350,4 +352,5 @@ class TemplateBook:
         from app.schemas.inventory import UnitTemplateIn, UnitTemplateLevelIn
         create_unit_template(UnitTemplateIn(name=name, base_unit=base,
                                             levels=[UnitTemplateLevelIn(unit=l["unit"], per_parent=l["per_parent"]) for l in levels]), self.db)
+        self._tpls = None
         self.created.append(name)

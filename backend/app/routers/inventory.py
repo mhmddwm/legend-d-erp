@@ -993,17 +993,31 @@ def import_items_batch(body: ItemImportBatch, db: Session = Depends(get_db)):
     في **قيد محاسبي واحد مجمّع** (مدين المخزون / دائن أرصدة افتتاحية) بدل قيد لكل صنف."""
     prepared, failed, seen = [], [], set()
     seen_cashier = set()
+    # أداء: كل الفحوص المرجعية تُحمَّل مرة واحدة بدل استعلام لكل صنف (الاتصال بقاعدة بعيدة يجعل كل استعلام مكلفاً)
+    codes_db = {c for (c,) in db.query(Item.code).all()}
+    cats_db = {c for (c,) in db.query(Category.code).all()}
+    brands_db = {c for (c,) in db.query(Brand.code).all()}
+    sups_db = {c for (c,) in db.query(Supplier.code).all()} if any(x.supplier_code for x in body.items) else set()
+    tpl_memo: dict = {}
     for idx, payload in enumerate(body.items):
         try:
-            if payload.code in seen or db.query(Item).filter(Item.code == payload.code).first():
+            if payload.code in seen or payload.code in codes_db:
                 raise HTTPException(400, "كود الصنف مستخدم من قبل")
-            if payload.category_code and not db.query(Category).filter(Category.code == payload.category_code).first():
+            if payload.category_code and payload.category_code not in cats_db:
                 raise HTTPException(404, "التصنيف غير موجود")
-            if payload.brand_code and not db.query(Brand).filter(Brand.code == payload.brand_code).first():
+            if payload.brand_code and payload.brand_code not in brands_db:
                 raise HTTPException(404, "الماركة غير موجودة")
-            if payload.supplier_code and not db.query(Supplier).filter(Supplier.code == payload.supplier_code).first():
+            if payload.supplier_code and payload.supplier_code not in sups_db:
                 raise HTTPException(404, "المورد غير موجود")
-            unit_template = _resolve_item_template(db, payload.unit, payload.unit_template)
+            tk = (payload.unit, payload.unit_template)
+            if tk not in tpl_memo:
+                try:
+                    tpl_memo[tk] = _resolve_item_template(db, payload.unit, payload.unit_template)
+                except HTTPException as e:
+                    tpl_memo[tk] = e
+            if isinstance(tpl_memo[tk], HTTPException):
+                raise tpl_memo[tk]
+            unit_template = tpl_memo[tk]
             cashier_code = _norm_cashier(db, payload.cashier_code, batch_seen=seen_cashier)
         except HTTPException as e:
             failed.append({"index": idx, "code": payload.code, "reason": str(e.detail)})
@@ -1024,12 +1038,19 @@ def import_items_batch(body: ItemImportBatch, db: Session = Depends(get_db)):
         prepared.append((item, payload, opening_qty, default_cost))
 
     batch = None
+    created_codes = [it.code for it, *_r in prepared]      # قبل commit: بعده تنتهي صلاحية الكائنات ويُعاد تحميل كل صنف
     if prepared:
         try:
             for item, *_rest in prepared:
                 db.add(item)
             db.flush()
-            locs = {id(pl): _resolve_location(db, pl.default_warehouse_id, pl.default_location_id) for _it, pl, _q, _c in prepared}
+            loc_memo: dict = {}
+            locs = {}
+            for _it, pl, _q, _c in prepared:
+                lk = (pl.default_warehouse_id, pl.default_location_id)
+                if lk not in loc_memo:
+                    loc_memo[lk] = _resolve_location(db, *lk)
+                locs[id(pl)] = loc_memo[lk]
             rows = [(it, q, c, pl.default_warehouse_id, locs[id(pl)]) for it, pl, q, c in prepared if q > 0]
             if rows:
                 batch = create_opening_batch(db, rows, (body.source_name or "ملف Excel")[:60])
@@ -1045,7 +1066,7 @@ def import_items_batch(body: ItemImportBatch, db: Session = Depends(get_db)):
             db.rollback()
             raise
     return {
-        "created": [it.code for it, *_r in prepared],
+        "created": created_codes,
         "failed": failed,
         "opening": batch,
     }
