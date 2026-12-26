@@ -13,7 +13,9 @@ from sqlalchemy.orm import Session, joinedload
 from app.database import get_db
 from app.models.user import User, Role
 from app.schemas.users import UserIn, UserOut, UserUpdate, UserPasswordReset
-from app.core.security import hash_password
+from datetime import datetime, timezone
+
+from app.core.security import hash_password, validate_password_strength
 
 router = APIRouter(prefix="/api/users", tags=["Users"])
 
@@ -34,6 +36,9 @@ def to_user_out(user: User) -> dict:
         } if role else None,
         "last_login_at": user.last_login_at,
         "created_at": user.created_at,
+        "must_change_password": bool(user.must_change_password),
+        "is_locked": bool(user.locked_until and user.locked_until > datetime.now(timezone.utc).replace(tzinfo=None)),
+        "locked_until": user.locked_until,
     }
 
 
@@ -100,6 +105,7 @@ def create_user(payload: UserIn, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="الدور المحدد غير موجود")
     if not role.is_active:
         raise HTTPException(status_code=400, detail="لا يمكن إسناد دور موقوف لمستخدم جديد")
+    validate_password_strength(payload.password, payload.email)
 
     user = User(
         full_name=payload.full_name,
@@ -109,6 +115,7 @@ def create_user(payload: UserIn, db: Session = Depends(get_db)):
         role_id=role.id,
         role="admin" if role.code == "admin" else "user",  # توافق خلفي فقط
         is_active=payload.is_active,
+        must_change_password=payload.must_change_password,
     )
 
     db.add(user)
@@ -160,7 +167,38 @@ def reset_password(user_id: int, payload: UserPasswordReset, db: Session = Depen
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="المستخدم غير موجود")
+    validate_password_strength(payload.new_password, user.email)
     user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = bool(payload.must_change_password)
+    user.token_version = int(user.token_version or 0) + 1   # تنتهي جلساته الحالية
+    user.failed_logins = 0
+    user.locked_until = None
+    db.commit()
+    db.refresh(user)
+    return to_user_out(user)
+
+
+# =========================
+# UNLOCK / FORCE LOGOUT
+# =========================
+@router.post("/{user_id}/unlock", response_model=UserOut)
+def unlock_user(user_id: int, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="المستخدم غير موجود")
+    user.failed_logins = 0
+    user.locked_until = None
+    db.commit()
+    db.refresh(user)
+    return to_user_out(user)
+
+
+@router.post("/{user_id}/force-logout", response_model=UserOut)
+def force_logout(user_id: int, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="المستخدم غير موجود")
+    user.token_version = int(user.token_version or 0) + 1
     db.commit()
     db.refresh(user)
     return to_user_out(user)
@@ -180,6 +218,8 @@ def toggle_active(user_id: int, db: Session = Depends(get_db)):
             raise HTTPException(status_code=400, detail="لا يمكن إيقاف آخر مدير نظام نشط بالنظام")
 
     user.is_active = not user.is_active
+    if not user.is_active:
+        user.token_version = int(user.token_version or 0) + 1
     db.commit()
     db.refresh(user)
     return to_user_out(user)

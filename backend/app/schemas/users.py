@@ -72,9 +72,10 @@ class UserIn(BaseModel):
     full_name: str = Field(min_length=2, max_length=150)
     email: EmailStr
     phone: Optional[str] = None
-    password: str = Field(min_length=6, max_length=128)
+    password: str = Field(min_length=1, max_length=128)
     role_id: int
     is_active: bool = True
+    must_change_password: bool = True
 
 
 class UserUpdate(BaseModel):
@@ -86,7 +87,8 @@ class UserUpdate(BaseModel):
 
 
 class UserPasswordReset(BaseModel):
-    new_password: str = Field(min_length=6, max_length=128)
+    new_password: str = Field(min_length=1, max_length=128)
+    must_change_password: bool = True
 
 
 class UserOut(BaseModel):
@@ -98,6 +100,9 @@ class UserOut(BaseModel):
     role: Optional[RoleSummaryOut] = None
     last_login_at: Optional[datetime] = None
     created_at: Optional[datetime] = None
+    must_change_password: bool = False
+    is_locked: bool = False
+    locked_until: Optional[datetime] = None
 
     class Config:
         from_attributes = True

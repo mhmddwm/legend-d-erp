@@ -47,6 +47,8 @@
   if (isLoginPage) return;
 
   if (!getToken()) { toLogin(); return; }
+  var _u0 = getUser();
+  if (_u0 && _u0.must_change_password) { location.replace('login.html'); return; }
 
   // ---- تغليف fetch ----
   var origFetch = window.fetch.bind(window);
@@ -63,6 +65,9 @@
     return origFetch(input, init).then(function (res) {
       if (isApi && res.status === 401 && url.indexOf('/api/auth/login') === -1) {
         clearSession(); toLogin();
+      }
+      if (isApi && res.status === 403 && res.headers.get('X-Must-Change-Password')) {
+        location.replace('login.html');
       }
       return res;
     });

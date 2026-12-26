@@ -78,6 +78,13 @@ class User(Base):
 
     last_login_at = Column(DateTime, nullable=True)
 
+    # --- أمان الحسابات (v112) ---
+    must_change_password = Column(Boolean, nullable=False, default=False, server_default="0")
+    token_version = Column(Integer, nullable=False, default=0, server_default="0")
+    failed_logins = Column(Integer, nullable=False, default=0, server_default="0")
+    locked_until = Column(DateTime, nullable=True)
+    password_changed_at = Column(DateTime, nullable=True)
+
     created_at = Column(
         DateTime,
         server_default=func.now()

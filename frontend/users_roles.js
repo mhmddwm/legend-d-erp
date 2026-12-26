@@ -31,6 +31,7 @@ function uzInitials(name) {
 
 function uzFmtDateTime(iso) {
   if (!iso) return 'لم يسجّل الدخول بعد';
+  if (typeof iso === 'string' && !/(Z|[+-]\d\d:?\d\d)$/i.test(iso)) iso += 'Z';   // الخادم يرسل UTC بدون لاحقة
   const d = new Date(iso);
   if (isNaN(d)) return '-';
   const date = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
@@ -101,6 +102,7 @@ function uzRenderKpis() {
     <div class="uz-kpi uz-kpi-success"><small>حسابات نشطة</small><b>${active}</b></div>
     <div class="uz-kpi uz-kpi-coral"><small>حسابات موقوفة</small><b>${suspended}</b></div>
     <div class="uz-kpi"><small>أدوار مُستخدَمة</small><b>${rolesUsed}</b></div>
+    ${uzUsers.some(u => u.is_locked) ? `<div class="uz-kpi uz-kpi-coral"><small>حسابات مقفلة</small><b>${uzUsers.filter(u => u.is_locked).length}</b></div>` : ''}
   `;
 }
 
@@ -153,9 +155,11 @@ function uzRenderUsers() {
     const roleBadge = u.role
       ? `<span class="uz-role-badge ${uzRoleColorClass(u.role.code)}">${uzEsc(u.role.name_ar)}</span>`
       : `<span class="uz-role-badge uz-role-c5">بدون دور</span>`;
-    const statusBadge = u.is_active
+    const statusBadge = (u.is_active
       ? `<span class="badge received">نشط</span>`
-      : `<span class="badge returned">موقوف</span>`;
+      : `<span class="badge returned">موقوف</span>`)
+      + (u.is_locked ? `<span class="uz-flag red" title="مقفل حتى ${uzEsc(uzFmtDateTime(u.locked_until))}">🔒 مقفل</span>` : '')
+      + (u.must_change_password ? `<span class="uz-flag" title="سيُطلب منه تغيير كلمة المرور عند الدخول">تغيير كلمة المرور مطلوب</span>` : '');
     return `
       <tr>
         <td>
@@ -172,6 +176,8 @@ function uzRenderUsers() {
           <div class="uz-row-actions">
             <button class="uz-icon-btn" title="تعديل" onclick="uzOpenUserForm(${u.id})">✏️</button>
             <button class="uz-icon-btn" title="إعادة تعيين كلمة المرور" onclick="uzResetPassword(${u.id})">🔑</button>
+            ${u.is_locked ? `<button class="uz-icon-btn" title="فك القفل" onclick="uzUnlock(${u.id})">🔓</button>` : ''}
+            <button class="uz-icon-btn" title="إنهاء جلساته (تسجيل خروج من كل الأجهزة)" onclick="uzForceLogout(${u.id})">⏏️</button>
             <button class="uz-icon-btn" title="${u.is_active ? 'إيقاف' : 'تفعيل'}" onclick="uzToggleActive(${u.id})">${u.is_active ? '⏸' : '▶️'}</button>
             <button class="uz-icon-btn uz-danger" title="حذف" onclick="uzDeleteUser(${u.id})">🗑️</button>
           </div>
@@ -197,6 +203,7 @@ function uzOpenUserForm(userId) {
     document.getElementById('uzRoleSelect').value = u.role ? u.role.id : '';
     document.getElementById('uzActiveToggle').checked = !!u.is_active;
     if (pwField) pwField.style.display = 'none';
+    const mc0 = document.getElementById('uzMustChangeRow'); if (mc0) mc0.style.display = 'none';
   } else {
     title.textContent = 'إضافة مستخدم جديد';
     document.getElementById('uzFullName').value = '';
@@ -204,6 +211,7 @@ function uzOpenUserForm(userId) {
     document.getElementById('uzPhone').value = '';
     document.getElementById('uzPassword').value = '';
     document.getElementById('uzActiveToggle').checked = true;
+    const mc1 = document.getElementById('uzMustChangeRow'); if (mc1) { mc1.style.display = ''; document.getElementById('uzMustChange').checked = true; }
     if (pwField) pwField.style.display = '';
   }
 
@@ -235,11 +243,10 @@ async function uzSaveUser() {
       uzToast('تم حفظ تعديلات المستخدم');
     } else {
       const password = document.getElementById('uzPassword').value;
-      if (!password || password.length < 6) {
-        uzToast('كلمة المرور يجب ألا تقل عن 6 أحرف', false);
-        return;
-      }
-      await api('POST', '/api/users', { full_name, email, phone, password, role_id, is_active });
+      const pwErr = uzPasswordError(password);
+      if (pwErr) { uzToast(pwErr, false); return; }
+      const must_change_password = !!document.getElementById('uzMustChange').checked;
+      await api('POST', '/api/users', { full_name, email, phone, password, role_id, is_active, must_change_password });
       uzToast('تم إضافة المستخدم بنجاح');
     }
     uzCloseUserForm();
@@ -258,16 +265,130 @@ async function uzToggleActive(id) {
   }
 }
 
+function uzPasswordError(pw) {
+  if (!pw || pw.length < 8) return 'كلمة المرور يجب ألا تقل عن 8 أحرف';
+  if (!/[A-Za-z\u0600-\u06FF]/.test(pw) || !/[0-9\u0660-\u0669]/.test(pw)) return 'كلمة المرور يجب أن تحتوي على حروف وأرقام معاً';
+  return '';
+}
+
 async function uzResetPassword(id) {
-  const pw = prompt('أدخل كلمة المرور الجديدة (6 أحرف على الأقل):');
+  const pw = prompt('أدخل كلمة المرور الجديدة (8 أحرف على الأقل، حروف وأرقام):');
   if (!pw) return;
-  if (pw.length < 6) { uzToast('كلمة المرور قصيرة جداً', false); return; }
+  const err = uzPasswordError(pw);
+  if (err) { uzToast(err, false); return; }
+  const must_change_password = confirm('هل تُلزم المستخدم بتغيير هذه كلمة المرور عند أول دخول؟\n(موصى به — اضغط "موافق")');
   try {
-    await api('POST', `/api/users/${id}/reset-password`, { new_password: pw });
-    uzToast('تم تحديث كلمة المرور');
+    await api('POST', `/api/users/${id}/reset-password`, { new_password: pw, must_change_password });
+    uzToast('تم تحديث كلمة المرور وإنهاء جلسات المستخدم الحالية');
+    await uzLoadAll();
   } catch (e) {
     uzToast('تعذر تحديث كلمة المرور: ' + (e.message || e), false);
   }
+}
+
+async function uzUnlock(id) {
+  try {
+    await api('POST', `/api/users/${id}/unlock`);
+    uzToast('تم فك قفل الحساب');
+    await uzLoadAll();
+  } catch (e) { uzToast('تعذر فك القفل: ' + (e.message || e), false); }
+}
+
+async function uzForceLogout(id) {
+  const u = uzUsers.find(x => x.id === id);
+  if (!confirm(`إنهاء كل جلسات "${u ? u.full_name : ''}"؟ سيُطلب منه تسجيل الدخول من جديد.`)) return;
+  try {
+    await api('POST', `/api/users/${id}/force-logout`);
+    uzToast('تم إنهاء جلسات المستخدم');
+  } catch (e) { uzToast('تعذر إنهاء الجلسات: ' + (e.message || e), false); }
+}
+
+// ============================================================
+// سجل النشاط
+// ============================================================
+let uzActOffset = 0, uzActTotal = 0, uzActLimit = 50, uzActLastItems = [];
+const UZ_ACT_LABELS = {
+  login: 'تسجيل دخول', login_failed: 'دخول فاشل', locked: 'قفل حساب', security: 'أمان الحسابات',
+  create: 'إنشاء', edit: 'تعديل', delete: 'حذف', post: 'ترحيل', approve: 'اعتماد', cancel: 'إلغاء', denied: 'محاولة مرفوضة',
+};
+
+function uzShowView(v) {
+  const act = v === 'activity';
+  document.getElementById('uzViewUsers').style.display = act ? 'none' : '';
+  document.getElementById('uzViewActivity').style.display = act ? '' : 'none';
+  document.getElementById('uzTabUsers').classList.toggle('on', !act);
+  document.getElementById('uzTabActivity').classList.toggle('on', act);
+  if (act) {
+    const sel = document.getElementById('uzActUser');
+    if (sel && sel.options.length <= 1) {
+      uzUsers.forEach(u => { const o = document.createElement('option'); o.value = u.id; o.textContent = u.full_name; sel.appendChild(o); });
+    }
+    uzActLoad(true);
+  }
+}
+
+function uzActQuery() {
+  const p = new URLSearchParams();
+  const q = document.getElementById('uzActQ').value.trim(); if (q) p.set('q', q);
+  const u = document.getElementById('uzActUser').value; if (u) p.set('user_id', u);
+  const a = document.getElementById('uzActAction').value; if (a) p.set('action', a);
+  const f = document.getElementById('uzActFrom').value; if (f) p.set('date_from', f);
+  const t = document.getElementById('uzActTo').value; if (t) p.set('date_to', t);
+  return p;
+}
+
+async function uzActLoad(reset) {
+  if (reset) uzActOffset = 0;
+  const p = uzActQuery(); p.set('limit', uzActLimit); p.set('offset', uzActOffset);
+  try {
+    const r = await api('GET', '/api/activity-log?' + p.toString());
+    uzActTotal = r.total || 0; uzActLastItems = r.items || [];
+    uzActRender();
+  } catch (e) { uzToast('تعذر تحميل سجل النشاط: ' + (e.message || e), false); }
+}
+
+function uzActPage(d) {
+  const n = uzActOffset + d * uzActLimit;
+  if (n < 0 || n >= uzActTotal) return;
+  uzActOffset = n; uzActLoad(false);
+}
+
+function uzActRender() {
+  const body = document.getElementById('uzActBody');
+  const empty = document.getElementById('uzActEmpty');
+  const items = uzActLastItems;
+  empty.style.display = items.length ? 'none' : 'block';
+  body.innerHTML = items.map(x => {
+    const bad = x.action === 'denied' || x.action === 'login_failed' || x.action === 'locked';
+    const lab = UZ_ACT_LABELS[x.action] || x.action;
+    return `<tr>
+      <td class="muted" style="white-space:nowrap">${uzEsc(uzFmtDateTime(x.created_at))}</td>
+      <td>${uzEsc(x.user_name || '—')}</td>
+      <td><span class="${bad ? 'uz-act-bad' : ''}">${uzEsc(lab)}</span></td>
+      <td>${uzEsc(x.summary || '')}<div class="muted" style="font-size:11px;direction:ltr;text-align:right">${uzEsc((x.method || '') + ' ' + (x.path || ''))}</div></td>
+      <td class="muted" style="direction:ltr">${uzEsc(x.ip || '')}</td>
+      <td>${bad ? '<span class="uz-act-bad">مرفوض</span>' : '<span class="uz-act-ok">نجح</span>'}</td>
+    </tr>`;
+  }).join('');
+  const from = uzActTotal ? uzActOffset + 1 : 0, to = Math.min(uzActOffset + uzActLimit, uzActTotal);
+  document.getElementById('uzActInfo').textContent = `${from}–${to} من ${uzActTotal}`;
+  document.getElementById('uzActPrev').disabled = uzActOffset <= 0;
+  document.getElementById('uzActNext').disabled = uzActOffset + uzActLimit >= uzActTotal;
+}
+
+async function uzActExport() {
+  const p = uzActQuery(); p.set('limit', 500); p.set('offset', 0);
+  try {
+    const r = await api('GET', '/api/activity-log?' + p.toString());
+    const esc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const rows = [['الوقت (UTC)', 'المستخدم', 'العملية', 'التفاصيل', 'الطريقة', 'المسار', 'IP', 'الرمز']]
+      .concat((r.items || []).map(x => [x.created_at, x.user_name, UZ_ACT_LABELS[x.action] || x.action, x.summary, x.method, x.path, x.ip, x.status_code]));
+    const csv = '\ufeff' + rows.map(r2 => r2.map(esc).join(',')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = 'activity_log.csv'; a.click();
+    if ((r.total || 0) > 500) uzToast('تم تصدير أحدث 500 سجل من ' + r.total + ' — ضيّق الفلترة للمزيد');
+  } catch (e) { uzToast('تعذر التصدير: ' + (e.message || e), false); }
 }
 
 async function uzDeleteUser(id) {

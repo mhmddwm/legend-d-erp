@@ -42,6 +42,22 @@
   <button id="btn" type="submit">دخول</button>
   <div class="err" id="err" role="alert"></div>
 </form>
+<form class="card" id="f2" autocomplete="off" style="display:none">
+  <div class="brand">
+    <img src="legend_logo.png" alt="" onerror="this.style.display='none'">
+    <h1>تغيير كلمة المرور</h1>
+    <p>يجب اختيار كلمة مرور جديدة قبل المتابعة</p>
+  </div>
+  <div id="curBox"><label for="cur">كلمة المرور الحالية</label>
+  <input id="cur" type="password" autocomplete="current-password"></div>
+  <label for="np1">كلمة المرور الجديدة</label>
+  <input id="np1" type="password" autocomplete="new-password">
+  <label for="np2">تأكيد كلمة المرور الجديدة</label>
+  <input id="np2" type="password" autocomplete="new-password">
+  <p style="font-size:12px;color:#5b6b82;margin:10px 0 0">8 أحرف على الأقل، وتحتوي على حروف وأرقام، وليست شائعة.</p>
+  <button id="btn2" type="submit">حفظ ومتابعة</button>
+  <div class="err" id="err2" role="alert"></div>
+</form>
 <script src="auth.js"></script>
 <script>
 (function(){
@@ -49,7 +65,9 @@
   // إن كان مسجّلاً أصلاً وجلسته صالحة، انتقل مباشرة
   if (LegendAuth.getToken()) {
     fetch(API + '/api/auth/me', {headers:{Authorization:'Bearer ' + LegendAuth.getToken()}})
-      .then(function(r){ if (r.ok) go(); else LegendAuth.clearSession(); }).catch(function(){});
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(u){ if (!u) { LegendAuth.clearSession(); return; } if (u.must_change_password) showChange(''); else go(); })
+      .catch(function(){});
   }
   function go(){
     var next = new URLSearchParams(location.search).get('next') || 'index.html';
@@ -57,6 +75,33 @@
     if (!/^[\w\-.]+(\?[\w\-.=&%]*)?(#\/([\w\-]+|(?:act|view)\/[\w\-]+\/[\w\-.%]+(?:\/print)?))?$/.test(next)) next = 'index.html';
     location.replace(next);
   }
+  var curPw = '';
+  function showChange(cur){
+    curPw = cur || '';
+    document.getElementById('f').style.display = 'none';
+    document.getElementById('f2').style.display = '';
+    document.getElementById('curBox').style.display = curPw ? 'none' : '';
+    document.getElementById('np1').focus();
+  }
+  document.getElementById('f2').addEventListener('submit', function(e){
+    e.preventDefault();
+    var err = document.getElementById('err2'), btn = document.getElementById('btn2');
+    var a = document.getElementById('np1').value, b = document.getElementById('np2').value;
+    var cur = curPw || document.getElementById('cur').value;
+    err.textContent = '';
+    if (!cur) { err.textContent = 'أدخل كلمة المرور الحالية'; return; }
+    if (a !== b) { err.textContent = 'تأكيد كلمة المرور غير مطابق'; return; }
+    btn.disabled = true;
+    fetch(API + '/api/auth/change-password', {
+      method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + LegendAuth.getToken()},
+      body: JSON.stringify({current_password: cur, new_password: a})
+    }).then(function(r){ return r.json().catch(function(){return {};}).then(function(j){ return {ok:r.ok, j:j}; }); })
+      .then(function(x){
+        if (!x.ok) { err.textContent = x.j.detail || 'تعذر تغيير كلمة المرور'; btn.disabled = false; return; }
+        LegendAuth.setSession(x.j.access_token, x.j.user);
+        go();
+      }).catch(function(){ err.textContent = 'تعذر الاتصال بالخادم'; btn.disabled = false; });
+  });
   document.getElementById('f').addEventListener('submit', function(e){
     e.preventDefault();
     var btn = document.getElementById('btn'), err = document.getElementById('err');
@@ -69,6 +114,7 @@
       .then(function(x){
         if (!x.ok) { err.textContent = x.j.detail || 'تعذر تسجيل الدخول'; btn.disabled = false; return; }
         LegendAuth.setSession(x.j.access_token, x.j.user);
+        if (x.j.user && x.j.user.must_change_password) { showChange(document.getElementById('pw').value); return; }
         go();
       }).catch(function(){ err.textContent = 'تعذر الاتصال بالخادم'; btn.disabled = false; });
   });

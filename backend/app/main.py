@@ -21,6 +21,7 @@ from app.routers import (
     localization,
     users,
     roles,
+    activity_log,
     permissions_catalog,
     warehouse,
     warehouse_locations,
@@ -64,6 +65,8 @@ _cors_origins = [
     o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",")
     if o.strip() and o.strip() != "*"
 ]
+from app.activity import activity_middleware
+app.middleware("http")(activity_middleware)
 app.add_middleware(GZipMiddleware, minimum_size=1024)   # ضغط الردود (JSON/JS/CSS) — يقلّل حجم النقل 70-85%
 
 app.add_middleware(
@@ -304,6 +307,8 @@ app.include_router(
     roles.router,
     dependencies=PROTECTED,
 )
+
+app.include_router(activity_log.router, dependencies=PROTECTED)
 
 app.include_router(
     permissions_catalog.router,

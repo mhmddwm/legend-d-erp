@@ -64,22 +64,51 @@ def verify_password(plain_password: str, password_hash: str) -> bool:
 
 
 # ---------------------------------------------------------------------- الرموز
-def create_access_token(user_id: int) -> str:
+def create_access_token(user_id: int, token_version: int = 0) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": str(user_id),
+        "tv": int(token_version or 0),
         "iat": now,
         "exp": now + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
-def decode_access_token(token: str) -> Optional[int]:
+def decode_token_payload(token: str) -> Optional[dict]:
+    """يرجع {"user_id", "tv"} أو None إن كان الرمز غير صالح."""
     try:
         data = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-        return int(data["sub"])
+        return {"user_id": int(data["sub"]), "tv": int(data.get("tv", 0))}
     except Exception:
         return None
+
+
+def decode_access_token(token: str) -> Optional[int]:
+    d = decode_token_payload(token)
+    return d["user_id"] if d else None
+
+
+# ----------------------------------------------------------- سياسة كلمة المرور
+_COMMON_PASSWORDS = {
+    "12345678", "123456789", "1234567890", "password", "password1", "password123",
+    "qwertyui", "qwerty123", "11111111", "00000000", "abc12345", "admin123", "admin1234",
+    "iloveyou1", "letmein123", "welcome1", "welcome123",
+}
+
+
+def validate_password_strength(pw: str, email: str = "") -> None:
+    """ترفع HTTPException(400) برسالة عربية واضحة إن كانت كلمة المرور ضعيفة."""
+    pw = pw or ""
+    if len(pw) < 8:
+        raise HTTPException(status_code=400, detail="كلمة المرور يجب ألا تقل عن 8 أحرف")
+    if not any(c.isalpha() for c in pw) or not any(c.isdigit() for c in pw):
+        raise HTTPException(status_code=400, detail="كلمة المرور يجب أن تحتوي على حروف وأرقام معاً")
+    if pw.lower() in _COMMON_PASSWORDS:
+        raise HTTPException(status_code=400, detail="كلمة المرور شائعة وسهلة التخمين — اختر غيرها")
+    local = (email or "").split("@")[0].strip().lower()
+    if local and len(local) >= 4 and local in pw.lower():
+        raise HTTPException(status_code=400, detail="كلمة المرور لا يجب أن تتضمن اسم البريد الإلكتروني")
 
 
 # ------------------------------------------------------------ المستخدم الحالي
@@ -95,9 +124,10 @@ def get_current_user(
     )
     if creds is None or creds.scheme.lower() != "bearer":
         raise unauthorized
-    user_id = decode_access_token(creds.credentials)
-    if user_id is None:
+    tp = decode_token_payload(creds.credentials)
+    if tp is None:
         raise unauthorized
+    user_id = tp["user_id"]
 
     from app.models.user import User  # تفادي الاستيراد الدائري
 
@@ -108,6 +138,9 @@ def get_current_user(
         .first()
     )
     if user is None:
+        raise unauthorized
+    # إنهاء الجلسات: رفع token_version يُبطل كل الرموز الأقدم
+    if int(getattr(user, "token_version", 0) or 0) != tp["tv"]:
         raise unauthorized
     if not user.is_active:
         raise HTTPException(status_code=403, detail="الحساب موقوف")
@@ -188,6 +221,7 @@ ROUTE_MODULES = [
     ("/api/branches", "general_settings"),
     ("/api/system", "general_settings"),
     ("/api/users", "users_permissions"),
+    ("/api/activity-log", "users_permissions"),
     ("/api/roles", "users_permissions"),
     ("/api/permissions", "users_permissions"),
 ]
@@ -230,6 +264,9 @@ def enforce_route_permission(
     if request.method == "OPTIONS":
         return current_user
     path = request.url.path.rstrip("/") or "/"
+    if getattr(current_user, "must_change_password", False) is True:
+        raise HTTPException(status_code=403, detail="يجب تغيير كلمة المرور أولاً قبل المتابعة",
+                            headers={"X-Must-Change-Password": "1"})
     resolved = resolve_route_permission(request.method, path)
     if resolved is None:
         # مسار غير مصنَّف: نرفضه بدل أن نتركه مفتوحاً (إغلاق افتراضي آمن)
