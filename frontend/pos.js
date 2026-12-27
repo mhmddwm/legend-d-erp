@@ -157,7 +157,7 @@
   }
   async function loadAll() {
     S.cfg = await window.api('GET', '/api/pos/settings');
-    S.session = await window.api('GET', '/api/pos/sessions/current');
+    S.session = await curSession();
   }
   function taxInfo() {
     var st = (S.cfg && S.cfg.settings) || {}, t = (S.cfg && S.cfg.tax_types || []).find(function (x) { return x.code === st.tax_type; });
@@ -466,7 +466,7 @@
       var sale = await window.api('POST', '/api/pos/sales', { session_id: S.session.id, lines: lines, payments: payments, customer_code: S.cust ? S.cust.code : null, discount_pct: tb.idt !== 'a' ? (parseFloat(tb.idv) || 0) : 0, discount_amount: tb.idt === 'a' ? (parseFloat(tb.idv) || 0) : 0, override_pin: pin || null });
       if (S.tabs.length > 1) { S.tabs.splice(S.cur, 1); S.cur = Math.max(0, S.cur - 1); } else { S.cart = []; S.cust = null; curTab().idv = 0; }
       S.lastSale = sale; S.busy = false;
-      S.session = await window.api('GET', '/api/pos/sessions/current');
+      S.session = await curSession();
       loadCatalog(true).catch(function () { });
       showReceipt(sale, true); var p = panel('pos_start'); if (p) renderCashier(p);
     } catch (e) {
@@ -697,7 +697,12 @@
         '<div class="r big"><span>' + (dif === 0 ? 'مطابق' : dif < 0 ? 'عجز' : 'زيادة') + '</span><span class="' + (dif === 0 ? 'pos-ok' : 'pos-bad') + '">' + fmt(Math.abs(dif)) + '</span></div></div><button class="pos-btn pri" onclick="Pos.closeModal();Pos.afterClose()">تم</button>');
     } catch (e) { $('cErr').innerHTML = '<div class="pos-err">' + esc(e.message || e) + '</div>'; }
   }
-  function afterClose() { S.session = null; resetTabs(); S._closeId = null; openStart(); if (panel('pos_sessions') && panel('pos_sessions').style.display !== 'none') openSessions(); }
+  /* الجلسة الحالية: جلسة المستخدم، أو جلسة مفتوحة اختارها من شاشة الجلسات (S.takeId) */
+  async function curSession() {
+    if (S.takeId) { try { var t = await window.api('GET', '/api/pos/sessions/' + S.takeId); if (t && t.status === 'open') return t; } catch (e) { } S.takeId = null; }
+    return await window.api('GET', '/api/pos/sessions/current');
+  }
+  function afterClose() { S.takeId = null; S.session = null; resetTabs(); S._closeId = null; openStart(); if (panel('pos_sessions') && panel('pos_sessions').style.display !== 'none') openSessions(); }
 
   /* ------------------------------------------------------------ الجلسات */
   var SF = { q: '', status: '', cashier: '', diff: '', of: '', ot: '', cf: '', ct: '', sort: '', page: 0 }, SPAGE = 20;
@@ -813,10 +818,12 @@
   }
   async function sessSell(id) {
     try {
-      var cur = await window.api('GET', '/api/pos/sessions/current');
-      if (cur && cur.id === id) { S.session = cur; activateTab('pos_start'); return; }
-      var s = S._sess && S._sess[id];
-      alert('هذه الجلسة' + (s ? ' (' + s.code + ')' : '') + ' تخص الكاشير «' + (s ? s.opened_by : '') + '» — يبيع عليها هو فقط من حسابه.' + (cur && cur.id ? '\nجلستك المفتوحة: ' + cur.code : ''));
+      var cur = await window.api('GET', '/api/pos/sessions/current'), x = S._sess && S._sess[id];
+      if (!(cur && cur.id === id)) {
+        if (!confirm('الجلسة ' + (x ? x.code : '') + ' مفتوحة باسم «' + (x ? x.opened_by : '') + '».\nستُسجَّل المبيعات عليها وعلى عهدته. متابعة البيع عليها؟')) return;
+        S.takeId = id;
+      } else S.takeId = null;
+      resetTabs(); activateTab('pos_start');
     } catch (e) { alert(e.message || e); }
   }
   async function sessDelete(id) {

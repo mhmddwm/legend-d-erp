@@ -445,6 +445,14 @@ def session_details(sid: int, db: Session = Depends(get_db)):
     return out
 
 
+@router.get("/sessions/{sid}")
+def get_session(sid: int, db: Session = Depends(get_db)):
+    s = db.get(PosSession, sid)
+    if not s:
+        raise HTTPException(404, "الجلسة غير موجودة")
+    return _session_out(db, s)
+
+
 @router.delete("/sessions/{sid}")
 def delete_session(sid: int, db: Session = Depends(get_db)):
     sess = db.query(PosSession).filter(PosSession.id == sid).first()
