@@ -175,6 +175,9 @@ def require_admin(current_user=Depends(get_current_user)):
 # ------------------------------------------------- الفرض المركزي على كل الراوترات
 # بادئة المسار ← مفتاح الوحدة في كتالوج الصلاحيات (app/core/permissions.py)
 ROUTE_MODULES = [
+    ("/api/app-settings/purchase", "purchasing"),
+    ("/api/app-settings/sales", "sales"),
+    ("/api/app-settings", "general_settings"),
     ("/api/accounts", "accounts"),
     ("/api/journal", "accounts"),
     ("/api/cost-centers", "accounts"),
@@ -233,7 +236,7 @@ LOOKUP_READ_PREFIXES = (
     "/api/accounts", "/api/cost-centers", "/api/tax-types", "/api/branches",
     "/api/items", "/api/categories", "/api/brands", "/api/unit-templates",
     "/api/price-lists", "/api/services", "/api/suppliers", "/api/customers",
-    "/api/warehouses", "/api/warehouse-locations",
+    "/api/warehouses", "/api/warehouse-locations", "/api/app-settings",
 )
 
 _METHOD_ACTIONS = {
