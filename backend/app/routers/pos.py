@@ -32,7 +32,7 @@ from app.models.warehouse import Warehouse
 router = APIRouter(prefix="/api/pos", tags=["POS"])
 
 SET_PREFIX = "pos_"
-SETTING_KEYS = ["discount_policy", "discount_free_pct", "void_policy", "return_policy", "below_cost_policy", "below_last_policy", "override_pin_hash", "cash_account", "card_account", "transfer_account", "customer", "tax_type", "tax_method", "warehouse_id"]
+SETTING_KEYS = ["discount_policy", "discount_free_pct", "void_policy", "return_policy", "below_cost_policy", "below_last_policy", "price_edit_policy", "override_pin_hash", "cash_account", "card_account", "transfer_account", "customer", "tax_type", "tax_method", "warehouse_id"]
 METHODS = {"cash": "نقدي", "card": "شبكة / بطاقة", "transfer": "تحويل بنكي"}
 CASH_CUSTOMER_CODE = "CASH"
 POLICIES = ("block", "pin", "allow")
@@ -122,6 +122,7 @@ class SettingsIn(BaseModel):
     return_policy: Optional[str] = None       # المرتجع
     below_cost_policy: Optional[str] = None   # block | pin | allow
     below_last_policy: Optional[str] = None
+    price_edit_policy: Optional[str] = None   # تعديل سعر البيع يدوياً: block | pin | allow
     override_pin: Optional[str] = None     # رمز اعتماد المدير (يُخزَّن مجزَّأً)؛ سلسلة فارغة = حذفه
 
 
@@ -136,6 +137,7 @@ def get_settings(db: Session = Depends(get_db)):
     s["tax_method"] = s["tax_method"] or "inclusive"
     for k in ("below_cost_policy", "below_last_policy"):
         s[k] = s[k] if s[k] in POLICIES else "block"
+    s["price_edit_policy"] = s["price_edit_policy"] if s["price_edit_policy"] in POLICIES else "allow"
     for k in ("void_policy", "return_policy", "discount_policy"):
         s[k] = s[k] if s[k] in POLICIES else "pin"
     s["discount_free_pct"] = s["discount_free_pct"] or "0"
@@ -163,7 +165,7 @@ def put_settings(body: SettingsIn, db: Session = Depends(get_db)):
                 raise ValueError
         except ValueError:
             raise HTTPException(400, "الحد الحر للخصم نسبة بين 0 و100")
-    for k in ("below_cost_policy", "below_last_policy", "void_policy", "return_policy", "discount_policy"):
+    for k in ("below_cost_policy", "below_last_policy", "price_edit_policy", "void_policy", "return_policy", "discount_policy"):
         if data.get(k) not in (None, "") + POLICIES:
             raise HTTPException(400, "السياسة: block أو pin أو allow")
     if data.get("tax_method") not in (None, "", "inclusive", "exclusive"):
@@ -250,13 +252,15 @@ def catalog(db: Session = Depends(get_db)):
     up = {(r.item_id, r.unit_name): r.price for r in db.query(ItemUnitPrice).all()}
     items = db.query(Item).filter(Item.is_active.is_(True), Item.status == "active").order_by(Item.code).all()
     last, ratio = _last_purchase_map(db), _net_ratio(db, _effective(db))
+    from app.models.models import Category
+    cats = {c.code: c.name_ar for c in db.query(Category).all()}
     out = []
     for i in items:
         units = item_units(i, templates, up)
         for u in units:      # أعلام فقط — لا تُكشف التكلفة للكاشير
             u.update(_price_flags(u, _f(i.avg_cost), last.get(i.id), ratio))
         out.append({"code": i.code, "name": i.name, "name_en": i.name_en, "barcode": i.barcode, "cashier_code": i.cashier_code,
-                    "category_code": i.category_code, "qty": _f(i.qty), "units": units})
+                    "category_code": i.category_code, "category_name": cats.get(i.category_code, ""), "qty": _f(i.qty), "units": units})
     return out
 
 
@@ -337,6 +341,7 @@ def search_sessions(q: Optional[str] = None, status: Optional[str] = None, cashi
                     diff: Optional[str] = Query(None, description="short | over | any | ok"),
                     opened_from: Optional[date_type] = None, opened_to: Optional[date_type] = None,
                     closed_from: Optional[date_type] = None, closed_to: Optional[date_type] = None,
+                    sort: Optional[str] = Query(None, description="newest | oldest | sales | diff"),
                     limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0), db: Session = Depends(get_db)):
     """بحث وترقيم الجلسات: الصفحة فقط تُحسب تفاصيلها، أما الملخص فبتجميع SQL على كل نتائج الفلتر."""
     f = []
@@ -364,7 +369,11 @@ def search_sessions(q: Optional[str] = None, status: Optional[str] = None, cashi
         f.append(PosSession.difference == 0)
     base = db.query(PosSession).filter(*f)
     total = base.count()
-    rows = base.order_by(PosSession.id.desc()).offset(offset).limit(limit).all()
+    order = {"oldest": PosSession.id.asc(), "diff": func.abs(func.coalesce(PosSession.difference, 0)).desc()}.get(sort)
+    if sort == "sales":
+        tot = db.query(func.coalesce(func.sum(PosSale.total), 0)).filter(PosSale.session_id == PosSession.id, PosSale.status == "completed").correlate(PosSession).scalar_subquery()
+        order = tot.desc()
+    rows = base.order_by(order if order is not None else PosSession.id.desc(), PosSession.id.desc()).offset(offset).limit(limit).all()
     ids = db.query(PosSession.id).filter(*f).subquery()
     sales_sum, sales_cnt = db.query(func.coalesce(func.sum(PosSale.total), 0), func.count(PosSale.id)).filter(
         PosSale.session_id.in_(db.query(ids.c.id)), PosSale.status == "completed").one()
@@ -373,7 +382,17 @@ def search_sessions(q: Optional[str] = None, status: Optional[str] = None, cashi
     n_open = db.query(func.count(PosSession.id)).filter(*f, PosSession.status == "open").scalar()
     n_diff = db.query(func.count(PosSession.id)).filter(*f, PosSession.difference != 0).scalar()
     cashiers = [c for (c,) in db.query(PosSession.opened_by).distinct().order_by(PosSession.opened_by).all()]
-    return {"total": total, "items": [_session_out(db, x) for x in rows], "cashiers": cashiers,
+    sid_sub = db.query(ids.c.id)
+    daily = [{"date": str(d), "sales": round(_f(t), 2), "invoices": int(n)} for d, t, n in
+             db.query(func.date(PosSale.created_at), func.sum(PosSale.total), func.count(PosSale.id))
+             .filter(PosSale.session_id.in_(sid_sub), PosSale.status == "completed")
+             .group_by(func.date(PosSale.created_at)).order_by(func.date(PosSale.created_at).desc()).limit(31).all()][::-1]
+    names = {m.code: m.name for m in db.query(PaymentMethod).all()}
+    methods = [{"code": k, "name": names.get(k, k), "total": round(_f(t), 2)} for k, t in
+               db.query(PosPayment.method, func.sum(PosPayment.amount)).join(PosSale, PosSale.id == PosPayment.sale_id)
+               .filter(PosSale.session_id.in_(sid_sub), PosSale.status == "completed").group_by(PosPayment.method).all()]
+    methods.sort(key=lambda x: -x["total"])
+    return {"total": total, "daily": daily, "methods": methods, "items": [_session_out(db, x) for x in rows], "cashiers": cashiers,
             "summary": {"sessions": total, "open": n_open, "sales_total": round(_f(sales_sum), 2), "invoices": int(sales_cnt or 0),
                         "short_total": round(_f(short), 2), "over_total": round(_f(over), 2), "with_difference": n_diff}}
 
@@ -488,6 +507,7 @@ class SaleLineIn(BaseModel):
     qty: float = Field(gt=0)
     discount_pct: float = Field(0, ge=0, le=100)     # خصم السطر % (الأولوية على المبلغ)
     discount_amount: float = Field(0, ge=0)          # أو مبلغ خصم على السطر
+    unit_price: Optional[float] = Field(None, ge=0)  # سعر وحدة يدوي (يخضع لسياسة تعديل السعر)
 
 
 class PaymentIn(BaseModel):
@@ -603,6 +623,7 @@ def create_sale(body: SaleIn, db: Session = Depends(get_db), user=Depends(get_cu
     templates = _templates_by_name(db)
     up = {(r.item_id, r.unit_name): r.price for r in db.query(ItemUnitPrice).all()}
     rows = []
+    manual_prices = []
     for ln in body.lines:
         item = db.query(Item).filter(Item.code == ln.item_code, Item.is_active.is_(True)).first()
         if not item:
@@ -610,6 +631,9 @@ def create_sale(body: SaleIn, db: Session = Depends(get_db), user=Depends(get_cu
         unit = next((u for u in item_units(item, templates, up) if u["name"] == ln.unit_name), None)
         if not unit:
             raise HTTPException(400, f"الوحدة «{ln.unit_name}» غير معرّفة للصنف {item.code}")
+        if ln.unit_price is not None and abs(ln.unit_price - unit["price"]) > 1e-9:
+            manual_prices.append(item.name)
+            unit = dict(unit, price=round(ln.unit_price, 4))
         if unit["price"] <= 0:
             raise HTTPException(400, f"لا يوجد سعر بيع للصنف {item.code} بوحدة «{unit['name']}»")
         gross = round(ln.qty * unit["price"], 2)
@@ -665,6 +689,14 @@ def create_sale(body: SaleIn, db: Session = Depends(get_db), user=Depends(get_cu
             raise HTTPException(400, msg + " — غير مسموح في إعدادات نقاط البيع")
         if pol(key) == "pin":
             pin_reasons.append((tag, msg))
+
+    if manual_prices:
+        ppol = _policy_of_s(s, "price_edit_policy", "allow")
+        msg = "تعديل السعر يدوياً: " + "، ".join(manual_prices[:5]) + ("…" if len(manual_prices) > 5 else "")
+        if ppol == "block":
+            raise HTTPException(400, msg + " — غير مسموح في إعدادات نقاط البيع")
+        if ppol == "pin":
+            pin_reasons.append(("PRICE", msg))
 
     # ---- الخصم: حدّ حرّ ثم سياسة (ممنوع / برمز المدير / مسموح) ----
     if total_disc > 0:
@@ -876,6 +908,11 @@ def reports(date_from: Optional[str] = None, date_to: Optional[str] = None, db: 
 
 
 # ------------------------------------------------------------------ مرتجع وإلغاء بيع
+def _policy_of_s(s, key, default):
+    v = s.get(key, "")
+    return v if v in POLICIES else default
+
+
 def _policy_of(db, key: str) -> str:
     v = _get_settings(db).get(key, "")
     return v if v in POLICIES else "pin"
