@@ -614,19 +614,19 @@ function uzRenderMatrixTable() {
     const checked = uzMatrixDraft[key] && uzMatrixDraft[key].has(a.key) ? 'checked' : '';
     return `<td><input type="checkbox" ${checked} onchange="uzToggleMatrixCell('${key}','${a.key}',this.checked)"></td>`;
   };
-  const rowOf = (m, indent) => `
-      <tr>
+  const rowOf = (m, indent, gk) => `
+      <tr data-g="${gk || ''}" style="${gk && !uzOpenGroups.has(gk) ? 'display:none' : ''}">
         <td style="padding-right:${indent ? 28 : 8}px">${indent ? '↳ ' : ''}${uzEsc(m.name_ar)} <span class="uz-matrix-row-all" onclick="uzToggleMatrixRow('${m.key}')">الكل</span></td>
         ${actions.map(a => cell(m.key, a)).join('')}
       </tr>`;
   const gcell = (g, a) => {
     const n = g.children.filter(c => uzMatrixDraft[c.key] && uzMatrixDraft[c.key].has(a.key)).length;
-    return `<td><input type="checkbox" ${n === g.children.length ? 'checked' : ''} ${n > 0 && n < g.children.length ? 'data-part="1"' : ''} title="${n} من ${g.children.length}" onchange="uzToggleGroupCell('${g.key}','${a.key}',this.checked)"></td>`;
+    return `<td onclick="event.stopPropagation()"><input type="checkbox" ${n === g.children.length ? 'checked' : ''} ${n > 0 && n < g.children.length ? 'data-part="1"' : ''} title="${n} من ${g.children.length}" onchange="uzToggleGroupCell('${g.key}','${a.key}',this.checked)"></td>`;
   };
   const rows = (leaves.length ? `<tr class="uz-grp"><td colspan="${actions.length + 1}">وحدات مستقلة</td></tr>` + leaves.map(m => rowOf(m, false)).join('') : '') +
     groups.map(g => `
-      <tr class="uz-grp"><td>📁 ${uzEsc(g.name_ar)} <span class="uz-matrix-row-all" onclick="uzToggleGroupRow('${g.key}')">كل الشاشات</span></td>${actions.map(a => gcell(g, a)).join('')}</tr>` +
-      g.children.map(c => rowOf(c, true)).join('')).join('');
+      <tr class="uz-grp" style="cursor:pointer" onclick="uzToggleGroupOpen('${g.key}')"><td><span class="uz-arrow">${uzOpenGroups.has(g.key) ? '▾' : '◂'}</span> 📁 ${uzEsc(g.name_ar)} <small style="font-weight:400;color:#64748b">(${g.children.length} شاشة)</small> <span class="uz-matrix-row-all" onclick="event.stopPropagation();uzToggleGroupRow('${g.key}')">كل الشاشات</span></td>${actions.map(a => gcell(g, a)).join('')}</tr>` +
+      g.children.map(c => rowOf(c, true, g.key)).join('')).join('');
 
   table.innerHTML = `
     <thead><tr><th>الوحدة</th>${headCells}</tr></thead>
@@ -639,6 +639,12 @@ function uzToggleMatrixCell(moduleKey, actionKey, checked) {
   if (!uzMatrixDraft[moduleKey]) uzMatrixDraft[moduleKey] = new Set();
   if (checked) uzMatrixDraft[moduleKey].add(actionKey);
   else uzMatrixDraft[moduleKey].delete(actionKey);
+}
+
+const uzOpenGroups = new Set();
+function uzToggleGroupOpen(gk) {
+  if (uzOpenGroups.has(gk)) uzOpenGroups.delete(gk); else uzOpenGroups.add(gk);
+  uzRenderMatrixTable();
 }
 
 function uzToggleGroupCell(gk, actionKey, checked) {
