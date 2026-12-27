@@ -23,7 +23,7 @@ def to_role_out(role: Role, users_count: int = 0) -> dict:
         "name_ar": role.name_ar,
         "name_en": role.name_en,
         "description": role.description,
-        "permissions": role.permissions or {},
+        "permissions": __import__("app.core.permissions", fromlist=["x"]).normalize_permissions(role.permissions or {}),
         "is_system": role.is_system,
         "is_active": role.is_active,
         "users_count": users_count,

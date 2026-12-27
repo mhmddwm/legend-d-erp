@@ -1545,7 +1545,7 @@ def split_legacy_journals(dry_run: bool = Query(True), db: Session = Depends(get
     from app.core import accounting_lock as acclock
     from app.core.permissions import has_permission
     from app.core.security import user_permissions
-    if not dry_run and not has_permission(user_permissions(current_user), "sales", "approve"):
+    if not dry_run and not has_permission(user_permissions(current_user), "sal_invoices", "approve"):
         raise HTTPException(403, "تحتاج صلاحية «اعتماد» في المبيعات لتنفيذ فصل القيود")
     lock = acclock.get_lock(db)
     cogs_code = get_default_account(db, "cogs"); inv_code = get_default_account(db, "inventory")

@@ -609,28 +609,50 @@ function uzRenderMatrixTable() {
     </th>
   `).join('');
 
-  const rows = modules.map(m => {
-    const cells = actions.map(a => {
-      const checked = uzMatrixDraft[m.key] && uzMatrixDraft[m.key].has(a.key) ? 'checked' : '';
-      return `<td><input type="checkbox" ${checked} onchange="uzToggleMatrixCell('${m.key}','${a.key}',this.checked)"></td>`;
-    }).join('');
-    return `
+  const groups = uzCatalog.groups || [], leaves = uzCatalog.leaves || [];
+  const cell = (key, a) => {
+    const checked = uzMatrixDraft[key] && uzMatrixDraft[key].has(a.key) ? 'checked' : '';
+    return `<td><input type="checkbox" ${checked} onchange="uzToggleMatrixCell('${key}','${a.key}',this.checked)"></td>`;
+  };
+  const rowOf = (m, indent) => `
       <tr>
-        <td>${uzEsc(m.name_ar)} <span class="uz-matrix-row-all" onclick="uzToggleMatrixRow('${m.key}')">الكل</span></td>
-        ${cells}
+        <td style="padding-right:${indent ? 28 : 8}px">${indent ? '↳ ' : ''}${uzEsc(m.name_ar)} <span class="uz-matrix-row-all" onclick="uzToggleMatrixRow('${m.key}')">الكل</span></td>
+        ${actions.map(a => cell(m.key, a)).join('')}
       </tr>`;
-  }).join('');
+  const gcell = (g, a) => {
+    const n = g.children.filter(c => uzMatrixDraft[c.key] && uzMatrixDraft[c.key].has(a.key)).length;
+    return `<td><input type="checkbox" ${n === g.children.length ? 'checked' : ''} ${n > 0 && n < g.children.length ? 'data-part="1"' : ''} title="${n} من ${g.children.length}" onchange="uzToggleGroupCell('${g.key}','${a.key}',this.checked)"></td>`;
+  };
+  const rows = (leaves.length ? `<tr class="uz-grp"><td colspan="${actions.length + 1}">وحدات مستقلة</td></tr>` + leaves.map(m => rowOf(m, false)).join('') : '') +
+    groups.map(g => `
+      <tr class="uz-grp"><td>📁 ${uzEsc(g.name_ar)} <span class="uz-matrix-row-all" onclick="uzToggleGroupRow('${g.key}')">كل الشاشات</span></td>${actions.map(a => gcell(g, a)).join('')}</tr>` +
+      g.children.map(c => rowOf(c, true)).join('')).join('');
 
   table.innerHTML = `
     <thead><tr><th>الوحدة</th>${headCells}</tr></thead>
     <tbody>${rows}</tbody>
   `;
+  table.querySelectorAll('input[data-part]').forEach(i => { i.indeterminate = true; });
 }
 
 function uzToggleMatrixCell(moduleKey, actionKey, checked) {
   if (!uzMatrixDraft[moduleKey]) uzMatrixDraft[moduleKey] = new Set();
   if (checked) uzMatrixDraft[moduleKey].add(actionKey);
   else uzMatrixDraft[moduleKey].delete(actionKey);
+}
+
+function uzToggleGroupCell(gk, actionKey, checked) {
+  const g = (uzCatalog.groups || []).find(x => x.key === gk); if (!g) return;
+  g.children.forEach(c => { if (!uzMatrixDraft[c.key]) uzMatrixDraft[c.key] = new Set(); checked ? uzMatrixDraft[c.key].add(actionKey) : uzMatrixDraft[c.key].delete(actionKey); });
+  uzRenderMatrixTable();
+}
+
+function uzToggleGroupRow(gk) {
+  const g = (uzCatalog.groups || []).find(x => x.key === gk); if (!g) return;
+  const actions = uzCatalog.actions || [];
+  const all = g.children.every(c => actions.every(a => uzMatrixDraft[c.key] && uzMatrixDraft[c.key].has(a.key)));
+  g.children.forEach(c => { uzMatrixDraft[c.key] = all ? new Set() : new Set(actions.map(a => a.key)); });
+  uzRenderMatrixTable();
 }
 
 function uzToggleMatrixRow(moduleKey) {

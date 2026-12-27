@@ -151,7 +151,8 @@ def user_permissions(user) -> dict:
     role = user.role_rel
     if role is None or not role.is_active:
         return {}
-    return role.permissions or {}
+    from app.core.permissions import migrate_legacy, derive_parents
+    return derive_parents(migrate_legacy(role.permissions or {}))
 
 
 def require_permission(module: str, action: str):
@@ -175,59 +176,74 @@ def require_admin(current_user=Depends(get_current_user)):
 # ------------------------------------------------- الفرض المركزي على كل الراوترات
 # بادئة المسار ← مفتاح الوحدة في كتالوج الصلاحيات (app/core/permissions.py)
 ROUTE_MODULES = [
-    ("/api/app-settings/purchase", "purchasing"),
-    ("/api/app-settings/sales", "sales"),
+    # ---- الإعدادات المشتركة (الأدق أولاً)
+    ("/api/app-settings/purchase", "pur_settings"),
+    ("/api/app-settings/sales", "sal_settings"),
+    ("/api/app-settings/print-templates", "ptm_print"),
+    ("/api/app-settings/company", "gen_account"),
     ("/api/app-settings", "general_settings"),
-    ("/api/accounts", "accounts"),
-    ("/api/journal", "accounts"),
-    ("/api/cost-centers", "accounts"),
-    ("/api/tax-types", "accounts"),
-    ("/api/account-settings", "accounts"),
+    # ---- الحسابات
+    ("/api/accounts", "acc_tree"),
+    ("/api/journal", "acc_journal"),
+    ("/api/cost-centers", "acc_cost"),
+    ("/api/tax-types", "acc_taxes"),
+    ("/api/account-settings", "acc_settings"),
+    # ---- المشتريات
+    ("/api/purchase-docs/pr", "pur_request"),
+    ("/api/purchase-docs/rfq", "pur_rfq"),
+    ("/api/purchase-orders", "pur_orders"),
+    ("/api/grn", "pur_grn"),
+    ("/api/purchase-invoices", "pur_invoices"),
+    ("/api/service-purchase-invoices", "pur_invoices"),
+    ("/api/purchase-returns", "pur_returns"),
+    ("/api/suppliers", "pur_suppliers"),
+    ("/api/supplier-payments", "pur_payments"),
     ("/api/ai", "purchasing"),
     ("/api/purchase-edits", "purchasing"),
     ("/api/doc-links", "purchasing"),
     ("/api/audit", "purchasing"),
     ("/api/purchase-docs", "purchasing"),
-    ("/api/purchase-orders", "purchasing"),
-    ("/api/grn", "purchasing"),
-    ("/api/purchase-invoices", "purchasing"),
-    ("/api/purchase-returns", "purchasing"),
-    ("/api/supplier-payments", "purchasing"),
-    ("/api/suppliers", "purchasing"),
-    ("/api/sales-invoices", "sales"),
-    ("/api/sales-smart", "sales"),
-    ("/api/sales-orders", "sales"),
-    ("/api/delivery-notes", "sales"),
-    ("/api/sales-quotes", "sales"),
-    ("/api/sales-returns", "sales"),
+    # ---- المبيعات
+    ("/api/sales-quotes", "sal_quotes"),
+    ("/api/sales-orders", "sal_orders"),
+    ("/api/delivery-notes", "sal_delivery"),
+    ("/api/sales-invoices", "sal_invoices"),
+    ("/api/service-sales-invoices", "sal_invoices"),
+    ("/api/sales-smart", "sal_invoices"),
+    ("/api/sales-returns", "sal_returns"),
+    ("/api/customer-receipts", "sal_payments"),
     ("/api/import-center", "data_import"),
-    ("/api/customers", "customers"),
-    ("/api/items", "inventory"),
-    ("/api/stock-moves", "inventory"),
-    ("/api/stocktakes", "inventory"),
-    ("/api/categories", "inventory"),
-    ("/api/brands", "inventory"),
-    ("/api/unit-templates", "inventory"),
-    ("/api/price-lists", "inventory"),
-    ("/api/services", "inventory"),
-    ("/api/service-sales-invoices", "sales"),
-    ("/api/service-purchase-invoices", "purchasing"),
-    ("/api/warehouses", "inventory"),
-    ("/api/warehouse-stock", "inventory"),
-    ("/api/warehouse-locations", "inventory"),
-    ("/api/health-check", "reports"),
-    ("/api/pos/customers", "customers"),
-    ("/api/pos", "sales"),
-    ("/api/payment-methods", "sales"),
-    ("/api/customer-receipts", "sales"),
-    ("/api/reports", "reports"),
+    # ---- العملاء
+    ("/api/pos/customers", "pos_cashier"),
+    ("/api/customers", "cus_manage"),
+    # ---- المخزون
+    ("/api/stock-moves/policy", "sal_settings"),
+    ("/api/stock-moves", "inv_moves"),
+    ("/api/items", "inv_items"),
+    ("/api/stocktakes", "inv_stocktake"),
+    ("/api/categories", "inv_settings"),
+    ("/api/brands", "inv_settings"),
+    ("/api/unit-templates", "inv_settings"),
+    ("/api/price-lists", "inv_prices"),
+    ("/api/services", "inv_services"),
+    ("/api/warehouses", "inv_warehouses"),
+    ("/api/warehouse-stock", "inv_warehouses"),
+    ("/api/warehouse-locations", "inv_warehouses"),
+    ("/api/health-check", "inv_health"),
+    # ---- المالية وطرق الدفع
+    ("/api/payment-methods", "fin_methods"),
+    # ---- نقاط البيع (تفصيل خاص في resolve_route_permission)
+    ("/api/pos", "pos_cashier"),
+    # ---- التقارير
+    ("/api/reports", "rep_gl"),
+    # ---- الإعدادات والمستخدمون
     ("/api/branches", "general_settings"),
     ("/api/system", "general_settings"),
-    ("/api/users", "users_permissions"),
-    ("/api/activity-log", "users_permissions"),
-    ("/api/role-limits", "users_permissions"),
-    ("/api/roles", "users_permissions"),
-    ("/api/permissions", "users_permissions"),
+    ("/api/users", "usr_users"),
+    ("/api/activity-log", "usr_users"),
+    ("/api/role-limits", "usr_roles"),
+    ("/api/roles", "usr_roles"),
+    ("/api/permissions", "usr_roles"),
 ]
 
 # بيانات مرجعية (قراءة فقط): تكفي المصادقة لقراءتها، لأن شاشات كثيرة تحتاجها
@@ -237,6 +253,7 @@ LOOKUP_READ_PREFIXES = (
     "/api/items", "/api/categories", "/api/brands", "/api/unit-templates",
     "/api/price-lists", "/api/services", "/api/suppliers", "/api/customers",
     "/api/warehouses", "/api/warehouse-locations", "/api/app-settings",
+    "/api/payment-methods", "/api/permissions/catalog", "/api/pos/settings",
 )
 
 _METHOD_ACTIONS = {
@@ -254,7 +271,16 @@ def resolve_route_permission(method: str, path: str):
     module = next((m for p, m in ROUTE_MODULES if _under(path, p)), None)
     if module is None:
         return None
-    action = _METHOD_ACTIONS.get(method.upper(), "edit")
+    method = method.upper()
+    if module == "pos_cashier" and not _under(path, "/api/pos/customers"):
+        if _under(path, "/api/pos/settings"):
+            module = "pos_settings" if method not in ("GET", "HEAD", "OPTIONS") else "pos_cashier"
+        elif _under(path, "/api/pos/reports"):
+            module = "pos_reports"
+        elif path in ("/api/pos/sessions", "/api/pos/sessions/search") or path.endswith("/details") or (path.startswith("/api/pos/sessions/") and path.endswith("/sales")) \
+                or (method == "DELETE" and path.startswith("/api/pos/sessions/")):
+            module = "pos_sessions"
+    action = _METHOD_ACTIONS.get(method, "edit")
     if "approve" in path.lower():
         action = "approve"
     return module, action

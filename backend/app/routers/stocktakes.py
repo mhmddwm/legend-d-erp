@@ -257,7 +257,7 @@ def _line_out(db, st, ln, item, wh, hide_system: bool, live: bool):
 
 def _detail(db, st, user, reveal=False, with_lines=True):
     wh = db.query(Warehouse).filter(Warehouse.id == st.warehouse_id).first()
-    can_reveal = has_permission(user_permissions(user), "inventory", "approve")
+    can_reveal = has_permission(user_permissions(user), "inv_stocktake", "approve")
     hide = bool(st.blind and st.status == "draft" and not (reveal and can_reveal))
     live = st.status == "draft" and not hide
     items = {i.id: i for i in db.query(Item).filter(Item.id.in_([l.item_id for l in st.lines] or [0])).all()}
@@ -439,7 +439,7 @@ def refresh_system(st_id: int, db: Session = Depends(get_db), current_user=Depen
 
 @router.post("/{st_id}/approve")
 def approve_stocktake(st_id: int, payload: ApproveIn = ApproveIn(), db: Session = Depends(get_db),
-                      current_user=Depends(require_permission("inventory", "approve"))):
+                      current_user=Depends(require_permission("inv_stocktake", "approve"))):
     """اعتماد الجرد وترحيله: حركات مخزون + أرصدة المستودع + قيد (مسار يحتوي approve ⇒ صلاحية «اعتماد»)."""
     st = _get(db, st_id)
     _draft(st)
@@ -499,7 +499,7 @@ def approve_stocktake(st_id: int, payload: ApproveIn = ApproveIn(), db: Session 
 
 @router.post("/{st_id}/cancel")
 def cancel_stocktake(st_id: int, db: Session = Depends(get_db),
-                     current_user=Depends(require_permission("inventory", "delete"))):
+                     current_user=Depends(require_permission("inv_stocktake", "delete"))):
     """إلغاء جرد معتمد: يعكس الحركات بحركات «إلغاء جرد» ويُلغي القيد. المسودة تُحذف بـ DELETE."""
     st = _get(db, st_id)
     if st.status == "cancelled":
@@ -535,7 +535,7 @@ def cancel_stocktake(st_id: int, db: Session = Depends(get_db),
 
 @router.delete("/{st_id}", status_code=204)
 def delete_draft(st_id: int, db: Session = Depends(get_db),
-                 current_user=Depends(require_permission("inventory", "delete"))):
+                 current_user=Depends(require_permission("inv_stocktake", "delete"))):
     st = _get(db, st_id)
     if st.status != "draft":
         raise HTTPException(400, "لا يُحذف إلا الجرد غير المعتمد (المعتمد يُلغى)")

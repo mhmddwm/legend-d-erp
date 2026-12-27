@@ -15,8 +15,10 @@ class CatalogItem(BaseModel):
 
 
 class PermissionsCatalogOut(BaseModel):
-    modules: List[CatalogItem]
+    modules: List[dict]
     actions: List[CatalogItem]
+    groups: List[dict] = []
+    leaves: List[dict] = []
 
 
 # ============================================================

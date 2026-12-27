@@ -80,6 +80,19 @@
     inventorySub: 'inventory', printTemplatesSub: 'print_templates', generalSettingsSub: 'general_settings'
   };
 
+  var TAB_MODULES = {"tree":"acc_tree","journal":"acc_journal","entry":"acc_journal","cost":"acc_cost","settings":"acc_settings","tax_settings":"acc_taxes","purchase_request":"pur_request","quotation_request":"pur_rfq","purchase_orders":"pur_orders","goods_receipt":"pur_grn","purchase_invoices":"pur_invoices","purchase_returns":"pur_returns","suppliers":"pur_suppliers","supplier_payments":"pur_payments","purchase_settings":"pur_settings","sales_quote":"sal_quotes","sales_order":"sal_orders","delivery_note":"sal_delivery","sales_invoice_create":"sal_invoices","sales_invoices":"sal_invoices","credit_notes":"sal_invoices","sales_returns":"sal_returns","customer_payments":"sal_payments","sales_settings":"sal_settings","pos_start":"pos_cashier","pos_sessions":"pos_sessions","pos_reports":"pos_reports","pos_settings":"pos_settings","customers":"cus_manage","customer_add":"cus_manage","customer_statement":"cus_statement","ar_aging":"cus_aging","contact_lists":"cus_contacts","customer_settings":"cus_settings","expenses":"fin_expenses","receipts":"fin_receipts","payments":"fin_payments","cash_banks":"fin_banks","payment_methods":"fin_methods","finance_settings":"fin_settings","asset_add":"ast_add","assets_list":"ast_list","items":"inv_items","services":"inv_services","stockmoves":"inv_moves","stocktake":"inv_stocktake","healthcheck":"inv_health","warehouses":"inv_warehouses","prices":"inv_prices","tracking":"inv_tracking","productsettings":"inv_settings","sales_reports":"rep_sales","purchase_reports":"rep_purchase","gl_reports":"rep_gl","customer_reports":"rep_customers","inventory_reports":"rep_inventory","activity_reports":"rep_activity","print_templates":"ptm_print","whatsapp_templates":"ptm_whatsapp","email_templates":"ptm_email","auto_send_rules":"ptm_rules","account_info":"gen_account","account_settings_general":"gen_account","sequence_settings":"gen_sequence","apps_management":"gen_apps","themes_backgrounds":"gen_themes","core_architecture":"gen_core","users_list":"usr_users","roles_permissions":"usr_roles"};
+  function hideDenied() {
+    var u = getUser(); if (!u || (u.role && u.role.code === 'admin')) return;
+    document.querySelectorAll('.nav-dd-item[data-tab]').forEach(function (b) {
+      var mod = TAB_MODULES[b.getAttribute('data-tab')];
+      if (mod && !can(mod, 'view')) b.style.display = 'none';
+    });
+    document.querySelectorAll('.nav-item[data-group]').forEach(function (g) {
+      var its = g.querySelectorAll('.nav-dd-item[data-tab]'); if (!its.length) return;
+      var any = Array.prototype.some.call(its, function (b) { return b.style.display !== 'none'; });
+      g.style.display = any ? '' : 'none';
+    });
+  }
   function decorate() {
     var u = getUser();
     if (!u) return;
@@ -99,6 +112,7 @@
       chip.appendChild(name); chip.appendChild(btn);
       slot.appendChild(chip);
     }
+    hideDenied(); setTimeout(hideDenied, 1500);
     document.querySelectorAll('.erp-module-card[onclick]').forEach(function (card) {
       var m = /toggleERPModule\('(\w+)'\)/.exec(card.getAttribute('onclick') || '');
       var mod = m && SUB_TO_MODULE[m[1]];

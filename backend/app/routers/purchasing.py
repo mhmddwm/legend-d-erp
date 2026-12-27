@@ -630,7 +630,7 @@ def list_purchase_orders(db: Session = Depends(get_db)):
 def approve_purchase_order(
     po_number: str,
     db: Session = Depends(get_db),
-    current_user=Depends(require_permission("purchasing", "approve")),
+    current_user=Depends(require_permission("pur_orders", "approve")),
 ):
     """اعتماد أمر شراء (مسودة ← معتمد). يتطلب صلاحية «اعتماد» على المشتريات."""
     po = db.query(PurchaseOrder).filter(PurchaseOrder.po_number == po_number).first()
@@ -1398,7 +1398,7 @@ def update_grn(
 def cancel_grn(
     grn_number: str,
     db: Session = Depends(get_db),
-    current_user=Depends(require_permission("purchasing", "delete")),
+    current_user=Depends(require_permission("pur_grn", "delete")),
 ):
     """إلغاء إذن استلام (بديل الحذف حفاظاً على الأثر والترقيم).
 
@@ -1489,7 +1489,7 @@ def _cancel_grn_effects(db: Session, grn, current_user):
 def purge_cancelled_grn(
     grn_number: str,
     db: Session = Depends(get_db),
-    current_user=Depends(require_permission("purchasing", "delete")),
+    current_user=Depends(require_permission("pur_grn", "delete")),
 ):
     """حذف نهائي لإذن استلام **ملغى** (لبيئات التجربة). معطّل افتراضياً ويُفعَّل بـ ALLOW_PURGE_CANCELLED."""
     if not _purge_enabled():
@@ -1818,7 +1818,7 @@ def _enrich_invoice_list(db: Session, rows):
 def purge_cancelled_invoice(
     inv_number: str,
     db: Session = Depends(get_db),
-    current_user=Depends(require_permission("purchasing", "delete")),
+    current_user=Depends(require_permission("pur_invoices", "delete")),
 ):
     """حذف نهائي لفاتورة مشتريات **ملغاة** (لبيئات التجربة). معطّل افتراضياً ويُفعَّل بـ ALLOW_PURGE_CANCELLED."""
     if not _purge_enabled():
@@ -2505,7 +2505,7 @@ def edit_direct_purchase_invoice(
     payload: DirectPurchaseInvoiceIn,
     db: Session = Depends(get_db),
     actor: Optional[str] = Query(None),
-    current_user=Depends(require_permission("purchasing", "delete")),
+    current_user=Depends(require_permission("pur_invoices", "delete")),
 ):
     """تعديل كامل لفاتورة مباشرة (بدون أمر شراء) **في مكانها**: نفس رقم الفاتورة والإذن والقيد، بلا فواتير ملغاة.
     المخزون يُعاد حسابه بالتاريخ: يُعاد تشغيل حركات كل صنف بترتيبها فيتغير المتوسط والأرصدة من تاريخ الفاتورة،
@@ -2776,7 +2776,7 @@ def cancel_purchase_invoice(
     inv_number: str,
     db: Session = Depends(get_db),
     actor: Optional[str] = Query(None, description="اسم مستخدم النظام الذي نفّذ العملية (لسجل النشاط)"),
-    current_user=Depends(require_permission("purchasing", "delete")),
+    current_user=Depends(require_permission("pur_invoices", "delete")),
 ):
     """إلغاء فاتورة مشتريات (وليس حذفها نهائياً) حفاظاً على سلامة السجل
     المحاسبي والترقيم المتسلسل.

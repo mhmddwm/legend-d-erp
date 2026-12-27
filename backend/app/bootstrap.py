@@ -57,6 +57,16 @@ def ensure_initial_admin() -> None:
             if role is not None and role.permissions != full_access():
                 role.permissions = full_access()
                 db.commit()
+            # تحويل الأدوار القديمة (وحدات أم) إلى صلاحيات تفصيلية بنفس الأثر — مرة واحدة وآمن للتكرار
+            from app.core.permissions import normalize_permissions
+            changed = False
+            for r in db.query(Role).filter(Role.code != "admin").all():
+                npm = normalize_permissions(r.permissions or {})
+                if npm != (r.permissions or {}):
+                    r.permissions = npm
+                    changed = True
+            if changed:
+                db.commit()
             return
         email = os.getenv("ADMIN_EMAIL", "").strip()
         password = os.getenv("ADMIN_PASSWORD", "")
