@@ -332,6 +332,52 @@ def list_sessions(limit: int = Query(100, le=500), db: Session = Depends(get_db)
     return [_session_out(db, s) for s in db.query(PosSession).order_by(PosSession.id.desc()).limit(limit).all()]
 
 
+@router.get("/sessions/search")
+def search_sessions(q: Optional[str] = None, status: Optional[str] = None, cashier: Optional[str] = None,
+                    diff: Optional[str] = Query(None, description="short | over | any | ok"),
+                    opened_from: Optional[date_type] = None, opened_to: Optional[date_type] = None,
+                    closed_from: Optional[date_type] = None, closed_to: Optional[date_type] = None,
+                    limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0), db: Session = Depends(get_db)):
+    """بحث وترقيم الجلسات: الصفحة فقط تُحسب تفاصيلها، أما الملخص فبتجميع SQL على كل نتائج الفلتر."""
+    f = []
+    if q and q.strip():
+        f.append(PosSession.code.ilike(f"%{q.strip()}%"))
+    if status in ("open", "closed"):
+        f.append(PosSession.status == status)
+    if cashier and cashier.strip():
+        f.append(PosSession.opened_by == cashier.strip())
+    if opened_from:
+        f.append(func.date(PosSession.opened_at) >= opened_from)
+    if opened_to:
+        f.append(func.date(PosSession.opened_at) <= opened_to)
+    if closed_from:
+        f.append(func.date(PosSession.closed_at) >= closed_from)
+    if closed_to:
+        f.append(func.date(PosSession.closed_at) <= closed_to)
+    if diff == "short":
+        f.append(PosSession.difference < 0)
+    elif diff == "over":
+        f.append(PosSession.difference > 0)
+    elif diff == "any":
+        f.append(PosSession.difference != 0)
+    elif diff == "ok":
+        f.append(PosSession.difference == 0)
+    base = db.query(PosSession).filter(*f)
+    total = base.count()
+    rows = base.order_by(PosSession.id.desc()).offset(offset).limit(limit).all()
+    ids = db.query(PosSession.id).filter(*f).subquery()
+    sales_sum, sales_cnt = db.query(func.coalesce(func.sum(PosSale.total), 0), func.count(PosSale.id)).filter(
+        PosSale.session_id.in_(db.query(ids.c.id)), PosSale.status == "completed").one()
+    short = db.query(func.coalesce(func.sum(PosSession.difference), 0)).filter(*f, PosSession.difference < 0).scalar()
+    over = db.query(func.coalesce(func.sum(PosSession.difference), 0)).filter(*f, PosSession.difference > 0).scalar()
+    n_open = db.query(func.count(PosSession.id)).filter(*f, PosSession.status == "open").scalar()
+    n_diff = db.query(func.count(PosSession.id)).filter(*f, PosSession.difference != 0).scalar()
+    cashiers = [c for (c,) in db.query(PosSession.opened_by).distinct().order_by(PosSession.opened_by).all()]
+    return {"total": total, "items": [_session_out(db, x) for x in rows], "cashiers": cashiers,
+            "summary": {"sessions": total, "open": n_open, "sales_total": round(_f(sales_sum), 2), "invoices": int(sales_cnt or 0),
+                        "short_total": round(_f(short), 2), "over_total": round(_f(over), 2), "with_difference": n_diff}}
+
+
 @router.post("/sessions/open", status_code=201)
 def open_session(body: OpenIn, db: Session = Depends(get_db), user=Depends(get_current_user)):
     me = _who(user)

@@ -621,18 +621,64 @@
   function afterClose() { S.session = null; resetTabs(); S._closeId = null; openStart(); if (panel('pos_sessions') && panel('pos_sessions').style.display !== 'none') openSessions(); }
 
   /* ------------------------------------------------------------ الجلسات */
-  async function openSessions() {
+  var SF = { q: '', status: '', cashier: '', diff: '', of: '', ot: '', cf: '', ct: '', page: 0 }, SPAGE = 20;
+  function sfQuery() {
+    var q = ['limit=' + SPAGE, 'offset=' + (SF.page * SPAGE)];
+    [['q', 'q'], ['status', 'status'], ['cashier', 'cashier'], ['diff', 'diff'], ['of', 'opened_from'], ['ot', 'opened_to'], ['cf', 'closed_from'], ['ct', 'closed_to']].forEach(function (k) { if (SF[k[0]]) q.push(k[1] + '=' + encodeURIComponent(SF[k[0]])); });
+    return q.join('&');
+  }
+  function sfRead() {
+    ['q', 'status', 'cashier', 'diff', 'of', 'ot', 'cf', 'ct'].forEach(function (k) { var e = $('sf_' + k); if (e) SF[k] = e.value; });
+  }
+  function sessionsFilter(reset) { sfRead(); if (reset !== false) SF.page = 0; openSessions(true); }
+  function sessionsClear() { SF = { q: '', status: '', cashier: '', diff: '', of: '', ot: '', cf: '', ct: '', page: 0 }; openSessions(true); }
+  function sessionsPage(d) { sfRead(); SF.page = Math.max(0, SF.page + d); openSessions(true); }
+  function fdt(v) { return v ? new Date(v).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '—'; }
+  function diffCell(s) {
+    if (s.difference == null) return '<span style="color:#94a3b8">—</span>';
+    if (!s.difference) return '<span class="pos-badge open">✔ مطابق</span>';
+    return '<span class="pos-badge" style="background:' + (s.difference < 0 ? '#fee2e2;color:#b91c1c' : '#fef3c7;color:#92400e') + '">' + (s.difference < 0 ? 'نقص ' : 'زيادة ') + fmt(Math.abs(s.difference)) + '</span>';
+  }
+  async function openSessions(keep) {
     css(); var p = panel('pos_sessions'); if (!p) return;
-    p.innerHTML = '<div class="pos-empty">⏳ جارٍ التحميل…</div>';
+    if (!keep) { sfRead(); }
+    var body = $('sessBody');
+    if (!body) {
+      var opt = function (v, t) { return '<option value="' + v + '">' + t + '</option>'; };
+      p.innerHTML = '<div class="pos-wrap"><div class="pos-card"><h3 style="margin:0 0 10px;color:#12304f">🧾 جلسات نقاط البيع</h3>' +
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:10px">' +
+        '<div class="pos-f"><label>رقم الجلسة</label><input id="sf_q" placeholder="POS-000012"></div>' +
+        '<div class="pos-f"><label>الحالة</label><select id="sf_status">' + opt('', 'أي حالة') + opt('open', 'مفتوحة') + opt('closed', 'مغلقة') + '</select></div>' +
+        '<div class="pos-f"><label>الكاشير</label><select id="sf_cashier">' + opt('', 'الكل') + '</select></div>' +
+        '<div class="pos-f"><label>الفرق</label><select id="sf_diff">' + opt('', 'الكل') + opt('any', 'بها فرق') + opt('short', 'نقص') + opt('over', 'زيادة') + opt('ok', 'مطابقة') + '</select></div>' +
+        '<div class="pos-f"><label>فُتحت من</label><input id="sf_of" type="date"></div><div class="pos-f"><label>إلى</label><input id="sf_ot" type="date"></div>' +
+        '<div class="pos-f"><label>أُغلقت من</label><input id="sf_cf" type="date"></div><div class="pos-f"><label>إلى</label><input id="sf_ct" type="date"></div></div>' +
+        '<div style="display:flex;gap:8px;margin-bottom:12px"><button class="pos-btn pri" onclick="Pos.sessionsFilter()">بحث</button><button class="pos-btn" onclick="Pos.sessionsClear()">إلغاء الفلتر</button></div>' +
+        '<div id="sessBody"><div class="pos-empty">⏳ جارٍ التحميل…</div></div></div></div>';
+      ['q', 'status', 'diff', 'of', 'ot', 'cf', 'ct'].forEach(function (k) { $('sf_' + k).value = SF[k]; });
+      $('sf_q').onkeydown = function (e) { if (e.key === 'Enter') sessionsFilter(); };
+      body = $('sessBody');
+    } else { body.style.opacity = '.5'; }
     try {
-      var list = await window.api('GET', '/api/pos/sessions');
-      p.innerHTML = '<div class="pos-wrap"><div class="pos-card"><h3 style="margin:0 0 10px;color:#12304f">🧾 جلسات نقاط البيع</h3>' + (list.length ?
-        '<div style="overflow:auto"><table class="pos-tbl"><thead><tr><th>الجلسة</th><th>الكاشير</th><th>الفتح</th><th>الحالة</th><th>فواتير</th><th>المبيعات</th><th>حسب طريقة الدفع</th><th>النقدية المتوقعة</th><th>المعدود</th><th>الفرق</th><th></th></tr></thead><tbody>' +
+      var r = await window.api('GET', '/api/pos/sessions/search?' + sfQuery()), list = r.items, sm = r.summary;
+      var cs = $('sf_cashier');
+      if (cs && cs.options.length <= 1) { r.cashiers.forEach(function (c) { var o = document.createElement('option'); o.value = c; o.textContent = c; cs.appendChild(o); }); cs.value = SF.cashier; }
+      var card = function (t, v, c) { return '<div style="background:#f8fafc;border-radius:10px;padding:8px 14px;min-width:120px"><div style="font-size:12px;color:#64748b">' + t + '</div><b style="font-size:17px;color:' + (c || '#12304f') + '">' + v + '</b></div>'; };
+      var pages = Math.max(1, Math.ceil(r.total / SPAGE));
+      body.style.opacity = '';
+      body.innerHTML = '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">' + card('الجلسات', sm.sessions) + card('مفتوحة', sm.open) + card('الفواتير', sm.invoices) + card('إجمالي المبيعات', fmt(sm.sales_total)) +
+        card('إجمالي النقص', fmt(Math.abs(sm.short_total)), sm.short_total ? '#b91c1c' : '') + card('إجمالي الزيادة', fmt(sm.over_total), sm.over_total ? '#92400e' : '') + card('جلسات بها فرق', sm.with_difference) + '</div>' +
+        (list.length ? '<div style="overflow:auto"><table class="pos-tbl"><thead><tr><th>الجلسة</th><th>الكاشير / المستودع</th><th>الفتح</th><th>الإغلاق</th><th>الحالة</th><th>فواتير</th><th>المبيعات</th><th>حسب طريقة الدفع</th><th>النقدية المتوقعة</th><th>المعدود</th><th>الفرق</th><th></th></tr></thead><tbody>' +
         list.map(function (s) {
-          return '<tr><td><b>' + esc(s.code) + '</b></td><td>' + esc(s.opened_by) + '</td><td>' + new Date(s.opened_at).toLocaleString('ar-EG') + '</td><td><span class="pos-badge ' + s.status + '">' + (s.status === 'open' ? 'مفتوحة' : 'مغلقة') + '</span></td><td>' + s.sales_count + '</td><td>' + fmt(s.sales_total) + '</td><td>' + Object.keys(s.by_method).map(function (k) { return esc((s.method_names || {})[k] || k) + ' ' + fmt(s.by_method[k]); }).join(' · ') + (s.refund_total ? '<div style="color:#b91c1c;font-size:11px">مرتجعات مصروفة: ' + Object.keys(s.refund_by_method).map(function (k) { return esc((s.method_names || {})[k] || k) + ' ' + fmt(s.refund_by_method[k]); }).join(' · ') + '</div>' : '') + (s.settle_total ? '<div style="color:#64748b;font-size:11px">تسديدات: ' + Object.keys(s.settle_by_method).map(function (k) { return esc((s.method_names || {})[k] || k) + ' ' + fmt(s.settle_by_method[k]); }).join(' · ') + '</div>' : '') + '</td><td>' + fmt(s.expected_cash) + '</td><td>' + (s.counted_cash == null ? '—' : fmt(s.counted_cash)) + '</td><td class="' + (s.difference ? 'pos-bad' : '') + '">' + (s.difference == null ? '—' : fmt(s.difference)) + '</td>' +
-            '<td><button class="pos-btn" onclick="Pos.sessionSales(' + s.id + ')">الفواتير</button>' + (s.status === 'open' ? ' <button class="pos-btn dan" onclick="Pos.closeFromList(' + s.id + ')">إغلاق</button>' : '') + '</td></tr>';
-        }).join('') + '</tbody></table></div>' : '<div class="pos-empty">لا توجد جلسات بعد — ابدأ من «بدء الجلسة»</div>') + '</div></div>';
-    } catch (e) { p.innerHTML = '<div class="pos-err">' + esc(e.message || e) + '</div>'; }
+          return '<tr><td><b>' + esc(s.code) + '</b></td><td>' + esc(s.opened_by) + '<div style="color:#64748b;font-size:11px">' + esc(s.warehouse_name || '') + '</div></td><td>' + fdt(s.opened_at) + '</td><td>' + fdt(s.closed_at) + (s.closed_by && s.closed_by !== s.opened_by ? '<div style="color:#64748b;font-size:11px">' + esc(s.closed_by) + '</div>' : '') + '</td><td><span class="pos-badge ' + s.status + '">' + (s.status === 'open' ? 'مفتوحة' : 'مغلقة') + '</span></td><td>' + s.sales_count + '</td><td><b>' + fmt(s.sales_total) + '</b>' +
+            (s.returns_total ? '<div style="color:#b91c1c;font-size:11px">مرتجعات ' + fmt(s.returns_total) + '</div>' : '') + '</td><td>' + Object.keys(s.by_method).map(function (k) { return esc((s.method_names || {})[k] || k) + ' ' + fmt(s.by_method[k]); }).join(' · ') +
+            (s.refund_total ? '<div style="color:#b91c1c;font-size:11px">مرتجعات مصروفة: ' + Object.keys(s.refund_by_method).map(function (k) { return esc((s.method_names || {})[k] || k) + ' ' + fmt(s.refund_by_method[k]); }).join(' · ') + '</div>' : '') +
+            (s.settle_total ? '<div style="color:#64748b;font-size:11px">تسديدات: ' + Object.keys(s.settle_by_method).map(function (k) { return esc((s.method_names || {})[k] || k) + ' ' + fmt(s.settle_by_method[k]); }).join(' · ') + '</div>' : '') + '</td><td>' + fmt(s.expected_cash) + '</td><td>' + (s.counted_cash == null ? '—' : fmt(s.counted_cash)) + '</td><td>' + diffCell(s) + (s.notes ? '<div style="color:#64748b;font-size:11px" title="' + esc(s.notes) + '">📝 ملاحظة</div>' : '') + '</td>' +
+            '<td style="white-space:nowrap"><button class="pos-btn" onclick="Pos.sessionSales(' + s.id + ')">الفواتير</button>' + (s.status === 'open' ? ' <button class="pos-btn dan" onclick="Pos.closeFromList(' + s.id + ')">إغلاق</button>' : '') + '</td></tr>';
+        }).join('') + '</tbody></table></div>' +
+        '<div style="display:flex;gap:10px;align-items:center;justify-content:center;margin-top:12px"><button class="pos-btn" ' + (SF.page <= 0 ? 'disabled' : '') + ' onclick="Pos.sessionsPage(-1)">السابق</button><span>' + (SF.page * SPAGE + 1) + ' - ' + (SF.page * SPAGE + list.length) + ' من ' + r.total + ' — صفحة ' + (SF.page + 1) + ' من ' + pages + '</span><button class="pos-btn" ' + (SF.page + 1 >= pages ? 'disabled' : '') + ' onclick="Pos.sessionsPage(1)">التالي</button></div>'
+        : '<div class="pos-empty">' + (r.total || SF.q || SF.status || SF.cashier || SF.diff || SF.of || SF.cf ? 'لا جلسات مطابقة للبحث' : 'لا توجد جلسات بعد — ابدأ من «بدء الجلسة»') + '</div>');
+    } catch (e) { body.style.opacity = ''; body.innerHTML = '<div class="pos-err">' + esc(e.message || e) + '</div>'; }
   }
   async function sessionSales(id) {
     try {
@@ -741,7 +787,7 @@
     settle: settle, stMethod: stMethod, stFull: stFull, doSettle: doSettle,
     tab: switchTab, newTab: addTab, closeTab: closeTab, pickCust: pickCust, setCust: setCust, newCust: newCust, saveCust: saveCust,
     closeDialog: closeDialog, doClose: doClose, afterClose: afterClose, closeFromList: closeFromList,
-    sessionSales: sessionSales, reprint: function (i) { showReceipt(S._sales[i], false); },
+    sessionSales: sessionSales, sessionsFilter: sessionsFilter, sessionsClear: sessionsClear, sessionsPage: sessionsPage, reprint: function (i) { showReceipt(S._sales[i], false); },
     saveSettings: saveSettings, runReport: runReport, _state: S
   };
   document.addEventListener('DOMContentLoaded', function () { setTimeout(hook, 800); });
