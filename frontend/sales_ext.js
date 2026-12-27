@@ -409,7 +409,9 @@
     if (act && !$('siDraftsTop')) {
       var b1 = document.createElement('button'); b1.className = 'btn secondary'; b1.id = 'siDraftsTop'; b1.innerHTML = '📂 المسودات<span class="si-draftcount"></span>'; b1.onclick = listDrafts;
       var b2 = document.createElement('button'); b2.className = 'btn secondary'; b2.id = 'siCompanyBtn'; b2.textContent = '🏢 بيانات المنشأة'; b2.title = 'تعديل بيانات المنشأة الرسمية (معلومات الحساب)'; b2.onclick = function () { companyForm(); };
-      act.insertBefore(b1, act.firstChild); act.insertBefore(b2, act.firstChild);
+      act.insertBefore(b1, act.firstChild);
+      /* بيانات المنشأة واحدة للنظام كله ومحفوظة على الخادم: الزر لمن يملك تعديلها فقط (الآخرون يستخدمونها تلقائياً في الطباعة) */
+      if (!window.LegendAuth || window.LegendAuth.can('gen_account', 'edit')) act.insertBefore(b2, act.firstChild);
     }
     updCount();
   }
