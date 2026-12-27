@@ -804,12 +804,20 @@
     var m = document.createElement('div'); m.className = 'sm-menu'; m.id = 'smMenu';
     m.innerHTML = '<button onclick="Pos.sessView(' + id + ')">👁 عرض تفاصيل الجلسة</button><button onclick="Pos.sessMoney(' + id + ')">💰 حركة المال</button>' +
       '<button onclick="Pos.sessPdf(' + id + ')">📄 طباعة / PDF</button><button onclick="Pos.sessionSales(' + id + ')">🧾 الفواتير</button>' +
-      (s.status === 'open' ? '<hr><button onclick="Pos.closeFromList(' + id + ')">⏹ إغلاق الجلسة</button>' : '') +
+      (s.status === 'open' ? '<hr><button onclick="Pos.sessSell(' + id + ')"><b>🛒 فتح شاشة البيع</b></button><button onclick="Pos.closeFromList(' + id + ')">⏹ إغلاق الجلسة</button>' : '') +
       (canDelSession(s) ? '<hr><button class="dg" onclick="Pos.sessDelete(' + id + ')">🗑 حذف (بلا فواتير)</button>' : '');
     document.body.appendChild(m);
     var r = ev.currentTarget.getBoundingClientRect();
     m.style.top = Math.min(r.bottom + 4, window.innerHeight - m.offsetHeight - 8) + 'px'; m.style.left = Math.max(8, r.left) + 'px';
     setTimeout(function () { document.addEventListener('click', function h() { var x = $('smMenu'); if (x) x.remove(); document.removeEventListener('click', h); }); }, 0);
+  }
+  async function sessSell(id) {
+    try {
+      var cur = await window.api('GET', '/api/pos/sessions/current');
+      if (cur && cur.id === id) { S.session = cur; activateTab('pos_start'); return; }
+      var s = S._sess && S._sess[id];
+      alert('هذه الجلسة' + (s ? ' (' + s.code + ')' : '') + ' تخص الكاشير «' + (s ? s.opened_by : '') + '» — يبيع عليها هو فقط من حسابه.' + (cur && cur.id ? '\nجلستك المفتوحة: ' + cur.code : ''));
+    } catch (e) { alert(e.message || e); }
   }
   async function sessDelete(id) {
     var s = S._sess && S._sess[id]; if (!s || !confirm('حذف الجلسة ' + s.code + ' نهائياً؟ (لا فواتير عليها)')) return;
@@ -987,7 +995,7 @@
     settle: settle, stMethod: stMethod, stFull: stFull, doSettle: doSettle,
     tab: switchTab, newTab: addTab, closeTab: closeTab, pickCust: pickCust, setCust: setCust, newCust: newCust, saveCust: saveCust,
     closeDialog: closeDialog, doClose: doClose, afterClose: afterClose, closeFromList: closeFromList,
-    sessionSales: sessionSales, sessMenu: sessMenu, sessRange: sessRange, sessExport: sessExport, newSession: newSession, newSessionGo: newSessionGo, sessView: sessView, sessMoney: sessMoney, sessPdf: sessPdf, sessDelete: sessDelete, sessionsFilter: sessionsFilter, sessionsClear: sessionsClear, sessionsPage: sessionsPage, reprint: function (i) { showReceipt(S._sales[i], false); },
+    sessionSales: sessionSales, sessMenu: sessMenu, sessSell: sessSell, sessRange: sessRange, sessExport: sessExport, newSession: newSession, newSessionGo: newSessionGo, sessView: sessView, sessMoney: sessMoney, sessPdf: sessPdf, sessDelete: sessDelete, sessionsFilter: sessionsFilter, sessionsClear: sessionsClear, sessionsPage: sessionsPage, reprint: function (i) { showReceipt(S._sales[i], false); },
     saveSettings: saveSettings, runReport: runReport, _state: S
   };
   document.addEventListener('DOMContentLoaded', function () { setTimeout(hook, 800); });
