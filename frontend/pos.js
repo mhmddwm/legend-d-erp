@@ -80,6 +80,14 @@
       '.pos-item{border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;background:#fff}.pos-item.hi{border-color:#1d4ed8;background:#eff6ff}',
       '.pos-item .nm{font-weight:800;color:#12304f;font-size:15px}.pos-item .mt{color:#64748b;font-size:12px;margin:2px 0 8px;display:flex;gap:12px;flex-wrap:wrap}',
       '.pos-seg{display:inline-flex;border:1px solid #1d4ed8;border-radius:8px;overflow:hidden}.pos-seg button{border:0;background:#fff;color:#1d4ed8;padding:4px 10px;cursor:pointer;font-family:inherit;font-size:13px}.pos-seg button.on{background:#1d4ed8;color:#fff}.pos-seg button:disabled{color:#cbd5e1;cursor:not-allowed}',
+      '.sf-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:12px}.sf-f{display:flex;flex-direction:column;gap:5px;min-width:0}',
+      '.sf-f label{font-size:12px;font-weight:700;color:#475569}.sf-f input,.sf-f select{width:100%;height:40px;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:10px;padding:0 12px;font-family:inherit;font-size:14px;background:#fff;color:#0f2742;text-align:right;transition:border-color .15s,box-shadow .15s}',
+      '.sf-f input:focus,.sf-f select:focus{outline:0;border-color:#1d4ed8;box-shadow:0 0 0 3px rgba(29,78,216,.15)}.sf-f input[type=date]{direction:ltr;text-align:center}',
+      '.sm-btn{border:1px solid #cbd5e1;background:#fff;border-radius:10px;width:36px;height:34px;cursor:pointer;font-size:18px;line-height:1;color:#334155}.sm-btn:hover{background:#eff6ff;border-color:#1d4ed8;color:#1d4ed8}',
+      '.sm-menu{position:fixed;z-index:100001;background:#fff;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 12px 32px rgba(15,39,66,.22);padding:6px;min-width:200px;direction:rtl}',
+      '.sm-menu button{display:flex;gap:10px;align-items:center;width:100%;border:0;background:none;padding:9px 12px;border-radius:8px;cursor:pointer;font-family:inherit;font-size:14px;color:#0f2742;text-align:right}.sm-menu button:hover{background:#eff6ff}.sm-menu button.dg{color:#b91c1c}.sm-menu button.dg:hover{background:#fef2f2}.sm-menu hr{border:0;border-top:1px solid #eef2f7;margin:4px 0}',
+      '.sd-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:14px}.sd-grid div{background:#f8fafc;border-radius:10px;padding:8px 12px}.sd-grid small{display:block;color:#64748b;font-size:11px}.sd-grid b{color:#12304f}',
+      '.sd-h{margin:16px 0 6px;font-size:15px;color:#12304f;border-right:4px solid #1d4ed8;padding-right:8px}',
       '.pos-chips{display:flex;gap:8px;flex-wrap:wrap}',
       '.pos-chip{border:1px solid #1d4ed8;color:#1d4ed8;background:#fff;border-radius:10px;padding:7px 14px;cursor:pointer;font-family:inherit;font-size:14px;line-height:1.3}',
       '.pos-chip:hover{background:#1d4ed8;color:#fff}.pos-chip small{display:block;opacity:.8;font-size:11px}',
@@ -683,22 +691,22 @@
     var body = $('sessBody');
     if (!body) {
       var opt = function (v, t) { return '<option value="' + v + '">' + t + '</option>'; };
-      p.innerHTML = '<div class="pos-wrap"><div class="pos-card"><h3 style="margin:0 0 10px;color:#12304f">🧾 جلسات نقاط البيع</h3>' +
-        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:10px">' +
-        '<div class="pos-f"><label>رقم الجلسة</label><input id="sf_q" placeholder="POS-000012"></div>' +
-        '<div class="pos-f"><label>الحالة</label><select id="sf_status">' + opt('', 'أي حالة') + opt('open', 'مفتوحة') + opt('closed', 'مغلقة') + '</select></div>' +
-        '<div class="pos-f"><label>الكاشير</label><select id="sf_cashier">' + opt('', 'الكل') + '</select></div>' +
-        '<div class="pos-f"><label>الفرق</label><select id="sf_diff">' + opt('', 'الكل') + opt('any', 'بها فرق') + opt('short', 'نقص') + opt('over', 'زيادة') + opt('ok', 'مطابقة') + '</select></div>' +
-        '<div class="pos-f"><label>فُتحت من</label><input id="sf_of" type="date"></div><div class="pos-f"><label>إلى</label><input id="sf_ot" type="date"></div>' +
-        '<div class="pos-f"><label>أُغلقت من</label><input id="sf_cf" type="date"></div><div class="pos-f"><label>إلى</label><input id="sf_ct" type="date"></div></div>' +
-        '<div style="display:flex;gap:8px;margin-bottom:12px"><button class="pos-btn pri" onclick="Pos.sessionsFilter()">بحث</button><button class="pos-btn" onclick="Pos.sessionsClear()">إلغاء الفلتر</button></div>' +
+      p.innerHTML = '<div class="pos-wrap"><div class="pos-card"><h3 style="margin:0 0 14px;color:#12304f">🧾 جلسات نقاط البيع</h3>' +
+        '<div class="sf-grid">' +
+        '<div class="sf-f"><label>رقم الجلسة</label><input id="sf_q" placeholder="POS-000012"></div>' +
+        '<div class="sf-f"><label>الحالة</label><select id="sf_status">' + opt('', 'أي حالة') + opt('open', 'مفتوحة') + opt('closed', 'مغلقة') + '</select></div>' +
+        '<div class="sf-f"><label>الكاشير</label><select id="sf_cashier">' + opt('', 'الكل') + '</select></div>' +
+        '<div class="sf-f"><label>الفرق</label><select id="sf_diff">' + opt('', 'الكل') + opt('any', 'بها فرق') + opt('short', 'نقص') + opt('over', 'زيادة') + opt('ok', 'مطابقة') + '</select></div>' +
+        '<div class="sf-f"><label>فُتحت من</label><input id="sf_of" type="date"></div><div class="sf-f"><label>فُتحت إلى</label><input id="sf_ot" type="date"></div>' +
+        '<div class="sf-f"><label>أُغلقت من</label><input id="sf_cf" type="date"></div><div class="sf-f"><label>أُغلقت إلى</label><input id="sf_ct" type="date"></div></div>' +
+        '<div style="display:flex;gap:8px;margin-bottom:14px"><button class="pos-btn pri" style="padding:9px 26px" onclick="Pos.sessionsFilter()">🔍 بحث</button><button class="pos-btn" style="padding:9px 18px" onclick="Pos.sessionsClear()">إلغاء الفلتر</button></div>' +
         '<div id="sessBody"><div class="pos-empty">⏳ جارٍ التحميل…</div></div></div></div>';
       ['q', 'status', 'diff', 'of', 'ot', 'cf', 'ct'].forEach(function (k) { $('sf_' + k).value = SF[k]; });
       $('sf_q').onkeydown = function (e) { if (e.key === 'Enter') sessionsFilter(); };
       body = $('sessBody');
     } else { body.style.opacity = '.5'; }
     try {
-      var r = await window.api('GET', '/api/pos/sessions/search?' + sfQuery()), list = r.items, sm = r.summary;
+      var r = await window.api('GET', '/api/pos/sessions/search?' + sfQuery()), list = r.items, sm = r.summary; S._sess = {}; list.forEach(function (x) { S._sess[x.id] = x; });
       var cs = $('sf_cashier');
       if (cs && cs.options.length <= 1) { r.cashiers.forEach(function (c) { var o = document.createElement('option'); o.value = c; o.textContent = c; cs.appendChild(o); }); cs.value = SF.cashier; }
       var card = function (t, v, c) { return '<div style="background:#f8fafc;border-radius:10px;padding:8px 14px;min-width:120px"><div style="font-size:12px;color:#64748b">' + t + '</div><b style="font-size:17px;color:' + (c || '#12304f') + '">' + v + '</b></div>'; };
@@ -712,11 +720,83 @@
             (s.returns_total ? '<div style="color:#b91c1c;font-size:11px">مرتجعات ' + fmt(s.returns_total) + '</div>' : '') + '</td><td>' + Object.keys(s.by_method).map(function (k) { return esc((s.method_names || {})[k] || k) + ' ' + fmt(s.by_method[k]); }).join(' · ') +
             (s.refund_total ? '<div style="color:#b91c1c;font-size:11px">مرتجعات مصروفة: ' + Object.keys(s.refund_by_method).map(function (k) { return esc((s.method_names || {})[k] || k) + ' ' + fmt(s.refund_by_method[k]); }).join(' · ') + '</div>' : '') +
             (s.settle_total ? '<div style="color:#64748b;font-size:11px">تسديدات: ' + Object.keys(s.settle_by_method).map(function (k) { return esc((s.method_names || {})[k] || k) + ' ' + fmt(s.settle_by_method[k]); }).join(' · ') + '</div>' : '') + '</td><td>' + fmt(s.expected_cash) + '</td><td>' + (s.counted_cash == null ? '—' : fmt(s.counted_cash)) + '</td><td>' + diffCell(s) + (s.notes ? '<div style="color:#64748b;font-size:11px" title="' + esc(s.notes) + '">📝 ملاحظة</div>' : '') + '</td>' +
-            '<td style="white-space:nowrap"><button class="pos-btn" onclick="Pos.sessionSales(' + s.id + ')">الفواتير</button>' + (s.status === 'open' ? ' <button class="pos-btn dan" onclick="Pos.closeFromList(' + s.id + ')">إغلاق</button>' : '') + '</td></tr>';
+            '<td style="white-space:nowrap"><button class="sm-btn" title="خيارات" onclick="Pos.sessMenu(' + s.id + ',event)">⋯</button></td></tr>';
         }).join('') + '</tbody></table></div>' +
         '<div style="display:flex;gap:10px;align-items:center;justify-content:center;margin-top:12px"><button class="pos-btn" ' + (SF.page <= 0 ? 'disabled' : '') + ' onclick="Pos.sessionsPage(-1)">السابق</button><span>' + (SF.page * SPAGE + 1) + ' - ' + (SF.page * SPAGE + list.length) + ' من ' + r.total + ' — صفحة ' + (SF.page + 1) + ' من ' + pages + '</span><button class="pos-btn" ' + (SF.page + 1 >= pages ? 'disabled' : '') + ' onclick="Pos.sessionsPage(1)">التالي</button></div>'
         : '<div class="pos-empty">' + (r.total || SF.q || SF.status || SF.cashier || SF.diff || SF.of || SF.cf ? 'لا جلسات مطابقة للبحث' : 'لا توجد جلسات بعد — ابدأ من «بدء الجلسة»') + '</div>');
     } catch (e) { body.style.opacity = ''; body.innerHTML = '<div class="pos-err">' + esc(e.message || e) + '</div>'; }
+  }
+  /* ------------------------------------------------------------ خيارات الجلسة: عرض / PDF / حركة المال / حذف */
+  function canDelSession(s) { return !s.sales_count && !s.returns_count && !s.settle_total && !s.refund_total; }
+  function sessMenu(id, ev) {
+    ev.stopPropagation(); var old = $('smMenu'); if (old) { old.remove(); return; }
+    var s = S._sess && S._sess[id]; if (!s) return;
+    var m = document.createElement('div'); m.className = 'sm-menu'; m.id = 'smMenu';
+    m.innerHTML = '<button onclick="Pos.sessView(' + id + ')">👁 عرض تفاصيل الجلسة</button><button onclick="Pos.sessMoney(' + id + ')">💰 حركة المال</button>' +
+      '<button onclick="Pos.sessPdf(' + id + ')">📄 طباعة / PDF</button><button onclick="Pos.sessionSales(' + id + ')">🧾 الفواتير</button>' +
+      (s.status === 'open' ? '<hr><button onclick="Pos.closeFromList(' + id + ')">⏹ إغلاق الجلسة</button>' : '') +
+      (canDelSession(s) ? '<hr><button class="dg" onclick="Pos.sessDelete(' + id + ')">🗑 حذف (بلا فواتير)</button>' : '');
+    document.body.appendChild(m);
+    var r = ev.currentTarget.getBoundingClientRect();
+    m.style.top = Math.min(r.bottom + 4, window.innerHeight - m.offsetHeight - 8) + 'px'; m.style.left = Math.max(8, r.left) + 'px';
+    setTimeout(function () { document.addEventListener('click', function h() { var x = $('smMenu'); if (x) x.remove(); document.removeEventListener('click', h); }); }, 0);
+  }
+  async function sessDelete(id) {
+    var s = S._sess && S._sess[id]; if (!s || !confirm('حذف الجلسة ' + s.code + ' نهائياً؟ (لا فواتير عليها)')) return;
+    try { await window.api('DELETE', '/api/pos/sessions/' + id); openSessions(true); }
+    catch (e) { alert(e.message || e); }
+  }
+  function moneyTable(d) {
+    var mo = d.money, rows = mo.rows.map(function (r) {
+      return '<tr><td>' + esc(r.name) + '</td><td>' + fmt(r.sales) + '</td><td>' + fmt(r.collections) + '</td><td style="color:#b91c1c">' + (r.refunds ? '-' + fmt(r.refunds) : '0.00') + '</td><td><b>' + fmt(r.net) + '</b></td></tr>';
+    }).join('');
+    return '<table class="pos-tbl"><thead><tr><th>طريقة الدفع</th><th>مدفوعات المبيعات</th><th>تحصيلات (تسديد آجل)</th><th>مرتجعات مصروفة</th><th>الصافي</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="5" class="pos-empty">لا حركة مال</td></tr>') + '</tbody><tfoot><tr style="font-weight:800;background:#f1f5f9"><td>الإجمالي</td><td>' + fmt(mo.sales) + '</td><td>' + fmt(mo.collections) + '</td><td>' + (mo.refunds ? '-' : '') + fmt(mo.refunds) + '</td><td>' + fmt(mo.net) + '</td></tr></tfoot></table>' +
+      '<div class="sd-grid" style="margin-top:12px"><div><small>رصيد افتتاح الدرج</small><b>' + fmt(mo.opening_cash) + '</b></div><div><small>النقدية المتوقعة بالدرج</small><b>' + fmt(d.expected_cash != null ? d.expected_cash : mo.expected_cash) + '</b></div>' +
+      '<div><small>المعدود فعلياً</small><b>' + (d.counted_cash == null ? '—' : fmt(d.counted_cash)) + '</b></div><div><small>الفرق</small><b>' + (d.difference == null ? '—' : fmt(d.difference)) + '</b></div></div>';
+  }
+  function wide(px) { var m = document.querySelector('#posMask .pos-modal'); if (m) m.style.maxWidth = px + 'px'; }
+  async function sessMoney(id) {
+    try {
+      var d = await window.api('GET', '/api/pos/sessions/' + id + '/details');
+      modal('<h3>💰 حركة المال — ' + esc(d.code) + '</h3>' + moneyTable(d) + '<div style="margin-top:12px;display:flex;gap:8px"><button class="pos-btn pri" onclick="Pos.sessPdf(' + id + ')">📄 طباعة / PDF</button><button class="pos-btn" onclick="Pos.closeModal()">إغلاق</button></div>'); wide(760);
+    } catch (e) { alert(e.message || e); }
+  }
+  function detailsHtml(d, forPrint) {
+    var dt = function (v) { return v ? new Date(v).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '—'; };
+    var info = [['الجلسة', d.code], ['الحالة', d.status === 'open' ? 'مفتوحة' : 'مغلقة'], ['الكاشير', d.opened_by], ['المستودع', d.warehouse_name], ['الفتح', dt(d.opened_at)], ['الإغلاق', dt(d.closed_at)],
+      ['أغلقها', d.closed_by || '—'], ['عدد الفواتير', d.sales_count], ['إجمالي المبيعات', fmt(d.sales_total)], ['الآجل', fmt(d.credit_total)], ['الخصومات', fmt(d.discount_total)], ['المرتجعات', fmt(d.returns_total)]];
+    var h = '<div class="sd-grid">' + info.map(function (x) { return '<div><small>' + x[0] + '</small><b>' + esc(x[1]) + '</b></div>'; }).join('') + '</div>' +
+      '<div class="sd-h">حركة المال</div>' + moneyTable(d);
+    h += '<div class="sd-h">الفواتير (' + d.sales.length + ')</div>' + (d.sales.length ? '<table class="pos-tbl"><thead><tr><th>الإيصال</th><th>الوقت</th><th>العميل</th><th>الأصناف</th><th>الإجمالي</th><th>الدفع</th><th>الحالة</th></tr></thead><tbody>' + d.sales.map(function (x) {
+      return '<tr' + (x.status === 'voided' ? ' style="color:#94a3b8;text-decoration:line-through"' : '') + '><td>' + esc(x.sale_no) + '</td><td>' + (x.created_at ? new Date(x.created_at).toLocaleTimeString('ar-EG') : '') + '</td><td>' + esc(x.customer_name || x.customer_code || '') + '</td><td style="font-size:12px">' +
+        x.lines.map(function (l) { return esc(l.name) + ' ×' + qfmt(l.qty) + ' ' + esc(l.unit_name); }).join('<br>') + '</td><td><b>' + fmt(x.total) + '</b></td><td>' + x.payments.map(function (p) { return esc(p.label) + ' ' + fmt(p.amount); }).join('<br>') + (x.credit_amount ? '<br>آجل ' + fmt(x.credit_amount) : '') + '</td><td>' + (x.status === 'voided' ? 'ملغاة' : 'مكتملة') + '</td></tr>';
+    }).join('') + '</tbody></table>' : '<div class="pos-empty">لا فواتير</div>');
+    if (d.returns.length) h += '<div class="sd-h">المرتجعات (' + d.returns.length + ')</div><table class="pos-tbl"><thead><tr><th>رقم</th><th>الإيصال</th><th>القيمة</th><th>المصروف</th><th>السبب</th></tr></thead><tbody>' + d.returns.map(function (x) { return '<tr><td>' + esc(x.return_no) + '</td><td>' + esc(x.sale_no || '') + '</td><td>' + fmt(x.total) + '</td><td>' + fmt(x.refund_amount) + '</td><td>' + esc(x.reason || '') + '</td></tr>'; }).join('') + '</tbody></table>';
+    if (d.settlements.length) h += '<div class="sd-h">تسديدات فواتير آجلة (' + d.settlements.length + ')</div><table class="pos-tbl"><thead><tr><th>السند</th><th>العميل</th><th>الطريقة</th><th>المبلغ</th></tr></thead><tbody>' + d.settlements.map(function (x) { return '<tr><td>' + esc(x.receipt_number) + '</td><td>' + esc(x.customer || '') + '</td><td>' + esc(x.method) + '</td><td>' + fmt(x.amount) + '</td></tr>'; }).join('') + '</tbody></table>';
+    if (d.notes) h += '<div class="sd-h">ملاحظات الإغلاق</div><div>' + esc(d.notes) + '</div>';
+    return h;
+  }
+  async function sessView(id) {
+    try {
+      var d = await window.api('GET', '/api/pos/sessions/' + id + '/details');
+      modal('<h3>🧾 تفاصيل الجلسة ' + esc(d.code) + '</h3>' + detailsHtml(d) + '<div style="margin-top:14px;display:flex;gap:8px"><button class="pos-btn pri" onclick="Pos.sessPdf(' + id + ')">📄 طباعة / PDF</button><button class="pos-btn" onclick="Pos.closeModal()">إغلاق</button></div>'); wide(1000);
+    } catch (e) { alert(e.message || e); }
+  }
+  async function sessPdf(id) {
+    var w = window.open('', '_blank'); if (!w) { alert('يرجى السماح بالنوافذ المنبثقة'); return; }
+    w.document.write('<p style="font-family:Tahoma;direction:rtl">جارٍ التجهيز…</p>');
+    try {
+      var d = await window.api('GET', '/api/pos/sessions/' + id + '/details'), co = (S.cfg && S.cfg.company_name) || '';
+      w.document.open();
+      w.document.write('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>تقرير الجلسة ' + esc(d.code) + '</title><style>@page{size:A4;margin:12mm}*{box-sizing:border-box}body{font-family:Tahoma,Arial,sans-serif;color:#0f2742;font-size:11px;margin:0}' +
+        'h1{font-size:19px;margin:0 0 2px;color:#0b3d7a}.sd-h{margin:14px 0 6px;font-size:13px;font-weight:800;color:#0b3d7a;border-right:4px solid #0b5db8;padding-right:8px}.sd-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px}.sd-grid div{border:1px solid #d6e2f0;border-radius:6px;padding:5px 9px}.sd-grid small{display:block;color:#64748b;font-size:9px}' +
+        'table{width:100%;border-collapse:collapse}th{background:#0b3d7a;color:#fff;padding:5px 6px;text-align:right;font-size:10px}td{padding:4px 6px;border-bottom:1px solid #e3ebf5;vertical-align:top}tfoot td{font-weight:800;background:#f1f5f9}' +
+        '.sig{display:flex;justify-content:space-around;margin-top:40px}.sig div{border-top:1px solid #0f2742;width:30%;text-align:center;padding-top:4px}.bar{position:fixed;top:8px;left:8px}.bar button{padding:8px 16px;border:0;border-radius:8px;background:#0b5db8;color:#fff;font-family:inherit;cursor:pointer}@media print{.bar{display:none}}</style></head><body>' +
+        '<div class="bar"><button onclick="window.print()">🖨 طباعة / حفظ PDF</button></div><h1>تقرير جلسة نقطة بيع ' + esc(d.code) + '</h1><div style="color:#64748b;margin-bottom:10px">' + esc(co) + ' — طُبع ' + new Date().toLocaleString('ar-EG') + '</div>' +
+        detailsHtml(d, true).replace(/class="pos-tbl"/g, '') + '<div class="sig"><div>الكاشير: ' + esc(d.opened_by) + '</div><div>المدير المالي / المراجع</div></div></body></html>');
+      w.document.close(); setTimeout(function () { try { w.focus(); w.print(); } catch (e) { } }, 500);
+    } catch (e) { w.close(); alert(e.message || e); }
   }
   async function sessionSales(id) {
     try {
@@ -830,7 +910,7 @@
     settle: settle, stMethod: stMethod, stFull: stFull, doSettle: doSettle,
     tab: switchTab, newTab: addTab, closeTab: closeTab, pickCust: pickCust, setCust: setCust, newCust: newCust, saveCust: saveCust,
     closeDialog: closeDialog, doClose: doClose, afterClose: afterClose, closeFromList: closeFromList,
-    sessionSales: sessionSales, sessionsFilter: sessionsFilter, sessionsClear: sessionsClear, sessionsPage: sessionsPage, reprint: function (i) { showReceipt(S._sales[i], false); },
+    sessionSales: sessionSales, sessMenu: sessMenu, sessView: sessView, sessMoney: sessMoney, sessPdf: sessPdf, sessDelete: sessDelete, sessionsFilter: sessionsFilter, sessionsClear: sessionsClear, sessionsPage: sessionsPage, reprint: function (i) { showReceipt(S._sales[i], false); },
     saveSettings: saveSettings, runReport: runReport, _state: S
   };
   document.addEventListener('DOMContentLoaded', function () { setTimeout(hook, 800); });

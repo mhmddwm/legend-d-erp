@@ -378,6 +378,69 @@ def search_sessions(q: Optional[str] = None, status: Optional[str] = None, cashi
                         "short_total": round(_f(short), 2), "over_total": round(_f(over), 2), "with_difference": n_diff}}
 
 
+def _session_receipts(db, sid, source):
+    from app.models.receipts import CustomerReceipt
+    return db.query(CustomerReceipt).filter(CustomerReceipt.pos_session_id == sid, CustomerReceipt.source == source,
+                                            CustomerReceipt.status == "posted").order_by(CustomerReceipt.created_at).all()
+
+
+@router.get("/sessions/{sid}/details")
+def session_details(sid: int, db: Session = Depends(get_db)):
+    """كل تفاصيل الجلسة: الفواتير والمرتجعات والتسديدات + حركة المال حسب طريقة الدفع."""
+    sess = db.query(PosSession).filter(PosSession.id == sid).first()
+    if not sess:
+        raise HTTPException(404, "الجلسة غير موجودة")
+    out = _session_out(db, sess)
+    kinds = {m.code: m.kind for m in db.query(PaymentMethod).all()}
+    names = out["method_names"]
+    sales = [_sale_out(db, x) for x in db.query(PosSale).filter(PosSale.session_id == sid).order_by(PosSale.id).all()]
+    rets = db.query(PosReturn).filter(PosReturn.session_id == sid).order_by(PosReturn.id).all()
+    settle, refunds = _session_receipts(db, sid, "pos_settle"), _session_receipts(db, sid, "pos_refund")
+    cust = {r.customer_code: _cust_name(db, r.customer_code) for r in settle + refunds}
+    rows = {}
+    def row(k):
+        return rows.setdefault(k, {"method": k, "name": names.get(k) or _method_name(db, k), "kind": kinds.get(k, ""), "sales": 0.0, "collections": 0.0, "refunds": 0.0})
+    for k, v in out["by_method"].items():
+        row(k)["sales"] = v
+    for k, v in out["settle_by_method"].items():
+        row(k)["collections"] = v
+    for k, v in out["refund_by_method"].items():
+        row(k)["refunds"] = v
+    money = sorted(rows.values(), key=lambda r: r["method"])
+    for r in money:
+        r["net"] = round(r["sales"] + r["collections"] - r["refunds"], 2)
+    tot = lambda k: round(sum(r[k] for r in money), 2)
+    out.update({
+        "sales": sales,
+        "returns": [{"return_no": x.return_no, "sale_no": x.sale.sale_no if x.sale else None, "total": _f(x.total), "refund_amount": _f(x.refund_amount),
+                     "refund_method": x.refund_method, "reason": x.reason, "status": x.status, "created_by": x.created_by,
+                     "created_at": x.created_at.isoformat() if x.created_at else None} for x in rets],
+        "settlements": [{"receipt_number": r.receipt_number, "customer": cust.get(r.customer_code), "method": names.get(r.method_code) or r.method_code,
+                         "amount": _f(r.amount), "created_at": r.created_at.isoformat() if r.created_at else None} for r in settle],
+        "refund_receipts": [{"receipt_number": r.receipt_number, "customer": cust.get(r.customer_code), "method": names.get(r.method_code) or r.method_code,
+                             "amount": abs(_f(r.amount))} for r in refunds],
+        "money": {"rows": money, "sales": tot("sales"), "collections": tot("collections"), "refunds": tot("refunds"), "net": tot("net"),
+                  "opening_cash": out["opening_cash"], "expected_cash": out["expected_cash"]},
+        "can_delete": not sales and not rets and not settle and not refunds,
+    })
+    return out
+
+
+@router.delete("/sessions/{sid}")
+def delete_session(sid: int, db: Session = Depends(get_db)):
+    sess = db.query(PosSession).filter(PosSession.id == sid).first()
+    if not sess:
+        raise HTTPException(404, "الجلسة غير موجودة")
+    from app.models.receipts import CustomerReceipt
+    if db.query(PosSale.id).filter(PosSale.session_id == sid).first() or db.query(PosReturn.id).filter(PosReturn.session_id == sid).first() \
+            or db.query(CustomerReceipt.receipt_number).filter(CustomerReceipt.pos_session_id == sid).first():
+        raise HTTPException(400, "لا يمكن حذف جلسة عليها فواتير أو مرتجعات أو تسديدات")
+    code = sess.code
+    db.delete(sess)
+    db.commit()
+    return {"deleted": code}
+
+
 @router.post("/sessions/open", status_code=201)
 def open_session(body: OpenIn, db: Session = Depends(get_db), user=Depends(get_current_user)):
     me = _who(user)
