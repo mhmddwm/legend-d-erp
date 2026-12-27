@@ -6,8 +6,9 @@
   var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
   var S = { settings: { defaultTaxType: '', taxCalcMethod: 'exclusive', confirmExempt: true }, loaded: false, saved: false, updated_by: '' }, draft = null;
 
-  var canBc = true;
+  var canBc = true, negOn = null;
   function load(force) {
+    api('GET', '/api/stock-moves/policy/negative').then(function (r) { negOn = !!r.allow_negative; if ($('ssNegOn')) $('ssNegOn').checked = negOn; }).catch(function () { });
     api('GET', '/api/sales-smart/below-cost').then(function (r) { canBc = !!r.can_edit; }).catch(function () { });
     if (S.loaded && !force) return Promise.resolve(S.settings);
     return api('GET', '/api/app-settings/sales').then(function (r) { S.settings = Object.assign(S.settings, r.settings || {}); S.saved = !!r.saved; S.updated_by = r.updated_by || ''; S.loaded = true; applyCases(); return S.settings; })
@@ -145,6 +146,8 @@
       '<button type="button" class="btn secondary" id="ssBcBtn"' + (draft.allowBelowCost !== false ? ' disabled title="القائمة تُستخدم عند إيقاف السماح العام"' : '') + '>📋 الأصناف المسموحة (' + (draft.belowCostItems || []).length + ') ' + (bcOpen ? '▴' : '▾') + '</button></div></div>' +
       (bcOpen && draft.allowBelowCost === false ? '<div class="ss2-row" style="display:block"><div style="display:flex;gap:6px;flex-wrap:wrap"><input id="ssBcIn" list="ssBcDl" placeholder="ابحث بكود أو اسم الصنف…" style="flex:1;min-width:220px;padding:7px 9px;border:1px solid #d5dde8;border-radius:8px;font:inherit"><datalist id="ssBcDl">' + (typeof items !== 'undefined' ? items : []).filter(function (i) { return !i.is_free_text; }).slice(0, 3000).map(function (i) { return '<option value="' + esc(i.code) + '">' + esc(i.name) + '</option>'; }).join('') + '</datalist><button type="button" class="btn secondary" id="ssBcAdd">➕ إضافة</button></div>' +
         '<div id="ssBcList" style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">' + ((draft.belowCostItems || []).map(function (c) { var it = (typeof items !== 'undefined' ? items : []).find(function (x) { return x.code === c; }); return '<span class="ssbc-chip">' + esc(c) + (it ? ' — ' + esc(it.name) : '') + ' <b data-c="' + esc(c) + '">✕</b></span>'; }).join('') || '<small style="color:#889">لا توجد أصناف مستثناة.</small>') + '</div></div>' : '') + '</div>' +
+      '<div class="ss2-sec"><div class="ss2-sh"><b>📦 البيع بدون رصيد (البيع بالسالب)</b><div>سياسة عامة للمخزون تسري على فواتير المبيعات ونقاط البيع معاً. عند الإيقاف يرفض النظام بيع كمية أكبر من الرصيد المتاح.</div></div>' +
+      '<div class="ss2-row"><div><b>السماح بالبيع عند عدم كفاية الرصيد</b><small>عند التفعيل يصبح رصيد الصنف بالسالب ويُسجَّل بتكلفته المتوسطة. يظهر تنبيه للكاشير فقط. يُحفظ فوراً عند التغيير.</small></div><label class="ss2-sw"><input type="checkbox" id="ssNegOn"' + (negOn ? ' checked' : '') + '><i></i></label></div></div>' +
       '<div class="ss2-sec"><div class="ss2-sh"><b>🧩 فصل القيود القديمة</b></div><div class="ss2-row"><div><b>فصل قيد التكلفة عن قيد المبيعات للفواتير والمرتجعات السابقة</b><small>الفواتير المنشأة قبل التحديث قيدها واحد مدمج. تُعاين الأعداد أولاً ثم تؤكد التنفيذ. الفترات المقفلة تُتخطّى والعملية آمنة للتكرار.</small></div><div><button type="button" class="btn secondary" id="ssSplitPrev">👁️ معاينة</button> <span id="ssSplitOut" style="margin-inline-start:8px"></span></div></div></div>' +
       '<div class="ss2-bar"><button type="button" class="btn" id="ssSave">💾 حفظ الإعدادات</button><span class="ss2-st" id="ssStat">' + (S.saved && S.updated_by ? 'آخر تعديل: ' + esc(S.updated_by) : '') + '</span></div></div>';
   }
@@ -170,6 +173,11 @@
       S.settings = Object.assign(S.settings, r.settings); S.saved = true; S.loaded = true; draft = null; applyCases(); render(); stat('✅ تم الحفظ' + (r.changed && r.changed.length ? ' (' + r.changed.length + ' تغيير)' : ''), 'ok');
     } catch (e) { var m = (e && e.message) || 'تعذّر الحفظ'; if (/403|صلاح/.test(m)) m = 'لا تملك صلاحية تعديل إعدادات المبيعات (تحتاج صلاحية «اعتماد» في المبيعات)'; stat('⚠ ' + m, 'err'); if (b) b.disabled = false; }
   }
+  document.addEventListener('change', function (e) {
+    var el = e.target; if (!el || el.id !== 'ssNegOn') return;
+    api('PUT', '/api/stock-moves/policy/negative', { allow_negative: el.checked }).then(function (r) { negOn = !!r.allow_negative; stat(negOn ? '✅ البيع بالسالب مسموح الآن' : '✅ البيع بالسالب غير مسموح الآن', 'ok'); })
+      .catch(function (err) { el.checked = !el.checked; stat('⚠ تعذر الحفظ: ' + ((err && err.message) || ''), 'err'); });
+  });
   document.addEventListener('click', function (e) {
     var t = e.target; if (!t.closest || !t.closest('#ssRoot')) return;
     var sg = t.closest('#ssMethod button'); if (sg) { draft.taxCalcMethod = sg.dataset.v; render(); return; }
